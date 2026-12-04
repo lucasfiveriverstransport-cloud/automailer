@@ -25,7 +25,7 @@ A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
 | **Send emails** | Pick a port, tick services, pick a template, fill in the shipment details, attach files if needed, press **Preview**, send a test to yourself, then **Send** |
 | **Templates & signature** | Write the email like in Outlook (bold, colours, fonts, lists, links, pictures), add shipment-detail boxes, attach files that always go with a template, and set up **My signature** |
 | **History** | See every campaign: how many sent, failed, when |
-| **Do-not-email list** | **Find bounced emails** in your inbox and block them; paste addresses that must never be emailed (unsubscribes) |
+| **Bounced & do-not-email** | The list of addresses that failed or bounced (taken off the carrier list automatically), **Put back** if one was a mistake; paste addresses that must never be emailed (unsubscribes) |
 | **Settings** | Microsoft app IDs, sign in or out, daily limit, upload an updated carrier Excel file |
 
 The first time, the **Getting ready** box at the top lists what is still needed.
@@ -51,6 +51,9 @@ version for people who prefer typing.
 | `signature.html` | Your signature, added under every email unless you switch it off for a send |
 | `backup\` | Your original plain-text `rate_request` template |
 | `unsubscribes.txt` | Addresses that are never emailed |
+| `bad_emails.csv` | Every address that failed to send or bounced: date, email, what happened, reason, port, campaign, status |
+| `backup\removed_carriers.csv` | The carrier-list rows taken out, so **Put back** can restore them |
+| `bounce_check.json` | When the inbox was last checked for bounces |
 | `sent_log.csv` | Created on first send: every email sent or failed |
 | `previews\` | Created on each run: the full recipient list with a status per address |
 
@@ -58,7 +61,8 @@ version for people who prefer typing.
 
 The GitHub copy has only the program. These stay private, listed in
 `.gitignore`: the carrier lists (`carrier_emails.csv`, `emails_by_port.csv`,
-`*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `settings.ini`
+`*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `bad_emails.csv`,
+`bounce_check.json`, `settings.ini`
 (Microsoft IDs), `signature.html`, `backup\` and files attached to templates.
 
 To set it up on another computer after downloading the code:
@@ -197,18 +201,27 @@ email, and sends only after you say yes.
 - **Opt-outs:** keep the unsubscribe line in your template, and add anyone who
   replies "unsubscribe" to `unsubscribes.txt`. US (CAN-SPAM) and Canadian (CASL)
   rules apply to commercial email, and many of these ports are in Canada.
-- **Bounces:** undeliverable notices arrive in your inbox. On the
-  **Do-not-email list** tab, press **Find bounced emails**: it opens only the
-  bounce notices received since your first send of the last 30 days, matches
-  them to carriers you emailed, and adds the ticked ones to the do-not-email list
-  (a "mailbox full" bounce may be temporary, so it is not ticked). The first time,
-  press **Allow reading bounce notices** and click **Accept** on the Microsoft
-  page (this adds the *Mail.Read* permission; if it says *Need admin approval*,
-  add **Mail.Read** under the app's **API permissions** in Entra, or ask IT).
+- **Failed and bounced emails (automatic):** after each send, and every 20 minutes
+  while the screen is open, Carrier Mailer:
+  - records every address Microsoft refused (for example *recipient isn't valid*)
+    and every carrier whose email came back as undeliverable in `bad_emails.csv`;
+  - takes those addresses off `carrier_emails.csv` and `emails_by_port.csv`, under
+    every port, and leaves them out when an updated Excel file is uploaded;
+  - skips them in every send, even while a carrier file is open in Excel.
+
+  A "mailbox full" bounce may be temporary: it is kept the first time and removed
+  when it happens again on another day. The **Bounced & do-not-email** tab shows
+  the list, with **Check now**, **Download the list (Excel)**, **Take off the
+  list** and **Put back**.
+
+  To find bounces it opens only the "Undeliverable" notices in your inbox and junk
+  folder. The first time, press **Allow reading bounce notices** and click
+  **Accept** on the Microsoft page (this adds the *Mail.Read* permission; if it
+  says *Need admin approval*, add **Mail.Read** under the app's **API
+  permissions** in Entra, or ask IT). Failed sends are handled without it.
   Command line: `python send_emails.py login --read-mail` once, then
-  `python send_emails.py bounces` to see them and `... bounces --add` to block them.
-  Lots of bounces can get a mailbox blocked from sending, so do this after every
-  big send.
+  `python send_emails.py bounces`. Lots of bounces can get a mailbox blocked from
+  sending, which is why bad addresses are removed straight away.
 
 ## Updating the carrier list
 
@@ -217,3 +230,5 @@ After editing the spreadsheet, rebuild the CSV files:
 ```
 python extract_emails.py "D:\Carrier List (updated).xlsx"
 ```
+
+Addresses in `bad_emails.csv` that were taken off the list stay out.

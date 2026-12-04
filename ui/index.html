@@ -141,7 +141,7 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
     <button data-tab="send" class="active">Send emails</button>
     <button data-tab="templates">Templates &amp; signature</button>
     <button data-tab="history">History</button>
-    <button data-tab="unsub">Do-not-email list</button>
+    <button data-tab="unsub">Bounced &amp; do-not-email</button>
     <button data-tab="settings">Settings</button>
   </nav>
 </header>
@@ -342,17 +342,17 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
   <!-- ============================== DO-NOT-EMAIL ============================== -->
   <section data-panel="unsub" class="hidden">
     <div class="card">
-      <h2>Bounced emails</h2>
-      <p class="hint" style="margin-top:0">When an address does not work, Microsoft sends you an
-        "Undeliverable" email. Carrier Mailer can find those notices in your inbox, match them to carriers you
-        emailed, and put those addresses on the do-not-email list so they are never emailed again.
-        Only the bounce notices are opened; your other emails are not read.</p>
+      <h2>Failed &amp; bounced emails</h2>
+      <p class="hint" style="margin-top:0">Every carrier address that failed to send, or came back as
+        "Undeliverable", is recorded here and taken off the carrier list automatically, so it is never emailed
+        again. Carrier Mailer checks after each send and every 20 minutes while it is open. To find bounces it
+        opens only the "Undeliverable" notices in your inbox; your other emails are not read.</p>
       <div id="bounceBox"></div>
     </div>
     <div class="card">
       <h2>Do-not-email list</h2>
       <p class="hint" style="margin-top:0">Anyone on this list is never emailed, by any campaign. Add carriers who reply
-        "unsubscribe", and addresses that bounce back as undeliverable.</p>
+        "unsubscribe". (Bounced addresses are handled for you above.)</p>
       <label class="field" style="margin-top:12px"><span>Add addresses</span>
         <textarea id="unsubText" placeholder="Paste one or more email addresses"></textarea>
       </label>
@@ -437,7 +437,7 @@ const $ = (id) => document.getElementById(id);
 const S = { state: null, preview: null, previewReq: null, attachments: [], jobTimer: null, loginTimer: null,
             portsKey: "", tplInfo: null, tplInfoName: null, sigTouched: false,
             tplLoaded: null, tplWasText: false, editorOpened: false, editorDirty: false,
-            savedRange: null, pickedImg: null, settingsDirty: false, bounces: null };
+            savedRange: null, pickedImg: null, settingsDirty: false, bad: null };
 
 // ---------------------------------------------------------------- helpers
 function h(tag, props, ...kids) {
@@ -491,7 +491,7 @@ function showTab(name) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll("[data-panel]").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== name));
   if (name === "history") loadHistory();
-  if (name === "unsub") loadUnsub();
+  if (name === "unsub") { loadUnsub(); loadBad(); }
   if (name === "templates") {
     renderTplList();
     if (!S.editorOpened) {
@@ -715,7 +715,7 @@ function renderPreview() {
       h("div", { class: "stat main" }, h("b", { text: fmt(p.to_send) }), h("span", { text: "will be emailed now" })),
       h("div", { class: "stat" }, h("b", { text: fmt(p.later_cap + p.later_limit) }), h("span", { text: "left for a later send" })),
       h("div", { class: "stat" }, h("b", { text: fmt(p.already) }), h("span", { text: "already emailed in this campaign" })),
-      h("div", { class: "stat" }, h("b", { text: fmt(p.unsub) }), h("span", { text: "on the do-not-email list" }))),
+      h("div", { class: "stat" }, h("b", { text: fmt(p.unsub + p.bad) }), h("span", { text: "skipped: do-not-email list or bounced before" }))),
   ];
   if (p.to_send) kids.push(h("p", { class: "hint", text:
     `Sending takes about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} (one email every ${p.delay} seconds).` }));
@@ -1070,77 +1070,94 @@ async function loadUnsub() {
     $("unsubList").style.whiteSpace = "pre-line";
   } catch (e) { toast(e.message, true); }
 }
-// bounced emails
+// failed and bounced emails
+async function loadBad(quiet = false) {
+  try { S.bad = await api("/api/bad-emails"); renderBounceBox(); }
+  catch (e) { if (!quiet) toast(e.message, true); }
+}
+setInterval(() => {  // the automatic check runs in the background; keep the table current while it is shown
+  if (!document.hidden && !document.querySelector('[data-panel="unsub"]').classList.contains("hidden")) loadBad(true);
+}, 60000);
+const BAD_STATUS = { removed: "Taken off the carrier list", waiting: "Being taken off the list",
+  "not removed": "Kept for now: may be temporary", "put back": "Put back by you" };
+function downloadBad(rows) {
+  const cols = ["date", "email", "what", "reason", "ports", "campaign", "status", "status_date"];
+  const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+  const csv = "﻿" + [cols.join(","), ...rows.map(r => cols.map(c => cell(r[c])).join(","))].join("\r\n");
+  const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })),
+                     download: `failed and bounced emails ${new Date().toISOString().slice(0, 10)}.csv` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+function badAction(r) {
+  if (r.status === "not removed") return h("button", { class: "btn small danger", type: "button", text: "Take off the list",
+    onclick: guard(async (ev) => {
+      S.bad = await busy(ev.target, "Removing…", () => api("/api/bad-emails/remove", { method: "POST", body: { email: r.email } }));
+      hidePreview(); renderBounceBox(); refreshState();
+      toast(`${r.email} was taken off the carrier list.`);
+    }) });
+  if (r.status === "removed" || r.status === "waiting") return h("button", { class: "btn small", type: "button", text: "Put back",
+    onclick: guard(async (ev) => {
+      if (!confirm(`Put ${r.email} back on the carrier list? It will be emailed again by future sends.`)) return;
+      const res = await busy(ev.target, "Putting back…", () => api("/api/bad-emails/put-back", { method: "POST", body: { email: r.email } }));
+      S.bad = res; hidePreview(); renderBounceBox(); refreshState();
+      toast(res.ports.length ? `${r.email} is back on the carrier list (${res.ports.join(", ")}).`
+                             : `${r.email} will not be skipped any more.`);
+    }) });
+  return null;
+}
 function renderBounceBox() {
   const st = S.state, box = $("bounceBox");
   if (!st) return;
-  if (!st.user) return box.replaceChildren(h("div", { class: "notice warn" }, "Sign in to Microsoft first. ",
+  const kids = [];
+  if (!st.user) kids.push(h("div", { class: "notice warn" }, "Sign in to Microsoft so bounced emails can be found. ",
     h("button", { class: "btn link", type: "button", text: "Go to Settings", onclick: () => showTab("settings") })));
-  if (!st.can_read_mail) {
+  else if (!st.can_read_mail) {
     const allow = h("button", { class: "btn primary", type: "button", text: "Allow reading bounce notices" });
     allow.disabled = st.login.running;
     allow.addEventListener("click", guard(() => startLogin(true)));
-    return box.replaceChildren(...[
-      h("div", { class: "notice info" }, h("b", { text: "One time only: " }),
-        "Carrier Mailer needs your permission to read bounce notices. A Microsoft page opens and asks to ",
-        h("b", { text: "Read your mail" }), ". Click ", h("b", { text: "Accept" }), ", then come back here."),
+    kids.push(h("div", { class: "notice info" }, h("b", { text: "One time only: " }),
+        "to find bounced emails, Carrier Mailer needs your permission to read the \"Undeliverable\" notices. ",
+        "A Microsoft page opens and asks to ", h("b", { text: "Read your mail" }), ". Click ", h("b", { text: "Accept" }),
+        ", then come back here. (Emails that fail to send are handled already, without this.)"),
       st.login.error ? h("div", { class: "notice err", text: st.login.error }) : null,
       h("div", { class: "actions" }, allow,
-        st.login.running ? h("span", { class: "hint", style: "margin:0", text: "Waiting for you to finish on the Microsoft page…" }) : null),
-    ].filter(Boolean));
+        st.login.running ? h("span", { class: "hint", style: "margin:0", text: "Waiting for you to finish on the Microsoft page…" }) : null));
   }
-  const find = h("button", { class: "btn primary", type: "button", text: S.bounces ? "Check again" : "Find bounced emails" });
-  find.addEventListener("click", guard(async () => {
-    S.bounces = await busy(find, "Checking your inbox…", () => api("/api/bounces", { method: "POST" }));
-    S.bounces.bounces.forEach(b => { b.ticked = !b.soft && !b.listed; });
-    renderBounceBox();
+  const d = S.bad;
+  if (!d) return box.replaceChildren(...kids.filter(Boolean), h("p", { class: "hint", text: "Loading…" }));
+  const c = d.check;
+  const check = h("button", { class: st.user && !st.can_read_mail ? "btn" : "btn primary", type: "button", text: "Check now" });
+  check.disabled = c.running;
+  check.addEventListener("click", guard(async () => {
+    S.bad = await busy(check, "Checking…", () => api("/api/bad-emails/check", { method: "POST" }));
+    renderBounceBox(); refreshState(); hidePreview();
+    toast(S.bad.check.message || "Checked.");
   }));
-  const kids = [h("div", { class: "actions" }, find,
-    h("span", { class: "hint", style: "margin:0", text: "Looks at mail received since your first send of the last 30 days." }))];
-  const r = S.bounces;
-  if (r) {
-    kids.push(h("p", { text: `Checked ${fmt(r.checked)} emails received since ${r.since}: ` +
-      `${fmt(r.notices)} bounce notice${r.notices === 1 ? "" : "s"}, ${fmt(r.bounces.length)} carrier address${r.bounces.length === 1 ? "" : "es"}.` }));
-    if (r.unmatched) kids.push(h("p", { class: "hint", text:
-      `${fmt(r.unmatched)} notice${r.unmatched === 1 ? " did" : "s did"} not name a carrier you emailed (for example a bounce of an email you wrote yourself), so ${r.unmatched === 1 ? "it was" : "they were"} skipped.` }));
-    const open = r.bounces.filter(b => !b.listed);
-    if (!r.bounces.length) kids.push(h("div", { class: "notice ok", text: "No bounced carrier addresses found." }));
-    else {
-      const rows = r.bounces.map(b => h("tr", {},
-        h("td", {}, b.listed ? "" : h("input", { type: "checkbox", value: b.email, checked: b.ticked,
-          onchange: (e) => { b.ticked = e.target.checked; updateCount(); } })),
-        h("td", {}, b.email, b.listed ? h("div", { class: "hint", text: "already on the do-not-email list" }) : null),
-        h("td", { text: b.ports.join(", ") }),
-        h("td", {}, b.reason, b.soft ? h("div", { class: "hint", text: "May be temporary (for example a full mailbox), so it is not ticked." }) : null),
-        h("td", { text: b.date ? new Date(b.date).toLocaleString() : "" })));
-      const addBtn = h("button", { class: "btn danger", type: "button" });
-      const ticked = () => r.bounces.filter(b => b.ticked && !b.listed).map(b => b.email);
-      function updateCount() {
-        const n = ticked().length;
-        addBtn.textContent = `Add ${n} ticked address${n === 1 ? "" : "es"} to the do-not-email list`;
-        addBtn.disabled = !n;
-      }
-      addBtn.addEventListener("click", guard(async () => {
-        const emails = ticked();
-        const res = await busy(addBtn, "Adding…", () => api("/api/unsubscribes", { method: "POST",
-          body: { text: emails.join("\n"), bounced: true } }));
-        r.bounces.forEach(b => { if (emails.includes(b.email)) { b.listed = true; b.ticked = false; } });
-        toast(`Added ${res.added.length} address${res.added.length === 1 ? "" : "es"}. They will never be emailed again.`);
-        hidePreview(); renderBounceBox(); loadUnsub();
-      }));
-      kids.push(h("div", { class: "tablewrap" }, h("table", {},
-          h("thead", {}, h("tr", {}, ["", "Email", "Port", "Why it bounced", "Received"].map(t => h("th", { text: t })))),
-          h("tbody", {}, rows))));
-      if (open.length) {
-        kids.push(h("div", { class: "actions", style: "margin-top:12px" }, addBtn,
-          h("button", { class: "btn small", type: "button", text: "Tick all", onclick: () => {
-            open.forEach(b => { b.ticked = true; }); box.querySelectorAll("tbody input").forEach(c => { c.checked = true; });
-            updateCount(); } })));
-        setTimeout(updateCount, 0);
-      } else kids.push(h("div", { class: "notice ok", text: "All of these are already on the do-not-email list." }));
-    }
+  const dl = h("button", { class: "btn small", type: "button", text: "Download the list (Excel)", onclick: () => downloadBad(d.rows) });
+  dl.disabled = !d.rows.length;
+  kids.push(h("div", { class: "actions" }, check, dl));
+  kids.push(h("p", { class: "hint", text: c.running ? "Checking now…" :
+    c.time ? `Last check ${c.time}: ${c.message}` : `Checked automatically every ${d.minutes} minutes while Carrier Mailer is open.` }));
+  if (c.error) kids.push(h("div", { class: "notice err", text: c.error }));
+  if (!d.rows.length) kids.push(h("div", { class: "notice ok", text: "No failed or bounced addresses so far." }));
+  else {
+    kids.push(h("p", { text: `${fmt(d.removed)} address${d.removed === 1 ? "" : "es"} taken off the carrier list so far.` }));
+    const shown = d.rows.slice(0, 300), seen = new Set();
+    kids.push(h("div", { class: "tablewrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["When", "Email", "Port", "What happened", "Status", ""].map(t => h("th", { text: t })))),
+      h("tbody", {}, shown.map(r => {
+        const first = !seen.has(r.email); seen.add(r.email);  // one button per address, on its latest row
+        return h("tr", {},
+          h("td", { text: r.date }), h("td", { text: r.email }), h("td", { text: r.ports }),
+          h("td", {}, r.what, h("div", { class: "hint", text: r.reason })),
+          h("td", { text: BAD_STATUS[r.status] || r.status }),
+          h("td", {}, first ? badAction(r) : null));
+      })))));
+    if (d.rows.length > shown.length) kids.push(h("p", { class: "hint",
+      text: `Showing the latest ${shown.length}. Download the list to see all ${fmt(d.rows.length)}.` }));
   }
-  box.replaceChildren(...kids);
+  box.replaceChildren(...kids.filter(Boolean));
 }
 
 $("unsubAdd").addEventListener("click", guard(async () => {
@@ -1190,7 +1207,11 @@ async function startLogin(readMail = false) {
     if (st && !st.login.running) {
       clearInterval(S.loginTimer); S.loginTimer = null;
       if (st.login.error) toast(st.login.error, true);
-      else if (readMail && st.can_read_mail) toast("Done. Now press Find bounced emails.");
+      else if (readMail && st.can_read_mail) {
+        toast("Done. Looking for bounced emails now; after this it happens automatically.");
+        S.bad = await api("/api/bad-emails/check", { method: "POST" }).catch(e => { toast(e.message, true); return S.bad; });
+        renderBounceBox(); hidePreview();
+      }
       else if (st.user) toast(`Signed in as ${st.user.email}.`);
     }
   }, 2000);
@@ -1210,7 +1231,8 @@ $("uploadInput").addEventListener("change", guard(async (ev) => {
   S.portsKey = "";
   await refreshState();
   hidePreview();
-  toast(`Carrier list updated: ${fmt(res.ports)} ports, ${fmt(res.unique_emails)} email addresses.`);
+  toast(`Carrier list updated: ${fmt(res.ports)} ports, ${fmt(res.unique_emails)} email addresses.` +
+    (res.excluded ? ` Left out ${fmt(res.excluded)} that failed or bounced before.` : ""));
 }));
 
 // ---------------------------------------------------------------- start

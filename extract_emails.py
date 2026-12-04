@@ -134,8 +134,40 @@ def extract(path):
     return records
 
 
-def rebuild(src):
+LONG_CSV = OUT_DIR / "carrier_emails.csv"
+PORT_CSV = OUT_DIR / "emails_by_port.csv"
+
+
+def write_lists(records):
+    """(Re)write carrier_emails.csv and emails_by_port.csv from rows with port, service, email, name.
+    Raises PermissionError when one of them is open in Excel."""
+    by_port = defaultdict(dict)  # port -> {email: None} (ordered set)
+    for r in records:
+        by_port[r["port"]][r["email"]] = None
+    tmp_long, tmp_port = LONG_CSV.with_suffix(".tmp"), PORT_CSV.with_suffix(".tmp")
+    try:
+        with tmp_long.open("w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=["port", "service", "email", "name"], extrasaction="ignore")
+            w.writeheader()
+            w.writerows(records)
+        with tmp_port.open("w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["port", "unique_emails", "emails"])
+            for port in sorted(by_port):
+                emails = list(by_port[port])
+                w.writerow([port, len(emails), "; ".join(emails)])
+        tmp_long.replace(LONG_CSV)  # swap in only after both files were written completely
+        tmp_port.replace(PORT_CSV)
+    finally:
+        tmp_long.unlink(missing_ok=True)
+        tmp_port.unlink(missing_ok=True)
+    return by_port
+
+
+def rebuild(src, exclude=()):
     """Read the workbook and (re)write both CSV files. Returns a summary dict.
+    exclude: addresses to leave out (ones that failed or bounced before); the rows left out
+    are returned as summary["excluded_rows"].
     Raises ValueError with a readable message if the file is not a usable carrier list;
     in that case the existing CSV files are left untouched."""
     try:
@@ -144,26 +176,16 @@ def rebuild(src):
         raise ValueError(f"Could not read that file as an Excel workbook (.xlsx): {e}") from None
     if not records:
         raise ValueError("No email addresses were found in that workbook.")
+    exclude = {e.lower() for e in exclude}
+    left_out = [r for r in records if r["email"] in exclude]
+    records = [r for r in records if r["email"] not in exclude]
+    if not records:
+        raise ValueError("Every address in that workbook failed or bounced before.")
 
-    by_port = defaultdict(dict)  # port -> {email: None} (ordered set)
-    for r in records:
-        by_port[r["port"]][r["email"]] = None
-
-    long_csv = OUT_DIR / "carrier_emails.csv"
-    port_csv = OUT_DIR / "emails_by_port.csv"
-    tmp_long, tmp_port = long_csv.with_suffix(".tmp"), port_csv.with_suffix(".tmp")
-    with tmp_long.open("w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=["port", "service", "email", "name"])
-        w.writeheader()
-        w.writerows(records)
-    with tmp_port.open("w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f)
-        w.writerow(["port", "unique_emails", "emails"])
-        for port in sorted(by_port):
-            emails = list(by_port[port])
-            w.writerow([port, len(emails), "; ".join(emails)])
-    tmp_long.replace(long_csv)  # swap in only after both files were written completely
-    tmp_port.replace(port_csv)
+    try:
+        by_port = write_lists(records)
+    except PermissionError:
+        raise ValueError("Close carrier_emails.csv and emails_by_port.csv in Excel, then try again.") from None
 
     services = defaultdict(int)
     for r in records:
@@ -173,20 +195,33 @@ def rebuild(src):
         "rows": len(records),
         "unique_emails": len({r["email"] for r in records}),
         "services": dict(sorted(services.items(), key=lambda x: -x[1])),
-        "files": [long_csv.name, port_csv.name],
+        "files": [LONG_CSV.name, PORT_CSV.name],
+        "excluded": len({r["email"] for r in left_out}),
+        "excluded_rows": left_out,
     }
+
+
+def bad_addresses():
+    """Addresses that failed or bounced before (bad_emails.csv), so a rebuild leaves them out."""
+    path = OUT_DIR / "bad_emails.csv"
+    if not path.exists():
+        return set()
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return {r["email"].lower() for r in csv.DictReader(f) if r.get("status") in ("removed", "waiting")}
 
 
 def main():
     src = Path(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_INPUT)
     try:
-        s = rebuild(src)
+        s = rebuild(src, exclude=bad_addresses())
     except ValueError as e:
         sys.exit(str(e))
     print(f"Ports: {s['ports']}")
     print(f"Rows (port + service + email): {s['rows']}")
     print(f"Unique emails overall: {s['unique_emails']}")
     print("Rows per service:", s["services"])
+    if s["excluded"]:
+        print(f"Left out {s['excluded']} addresses that failed or bounced before (see bad_emails.csv)")
     print(f"Wrote {' and '.join(s['files'])}")
 
 

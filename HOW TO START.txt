@@ -55,17 +55,25 @@ SENDING EMAILS (every time)
    Keep the black window open until it says Finished.
 
 
-REMOVING EMAILS THAT BOUNCE (after each big send)
--------------------------------------------------
-Addresses that do not work send you back an "Undeliverable" email.
-1. Do-not-email list tab > "Find bounced emails".
-   (First time only: press "Allow reading bounce notices", then click Accept on
-   the Microsoft page. Only bounce notices are opened, nothing else.)
-2. Check the list. Ticked addresses will be blocked. "Mailbox full" ones may be
-   temporary, so they are not ticked.
-3. Press "Add ... ticked addresses to the do-not-email list".
-   They are never emailed again, by any send.
-Bounces can arrive for a few hours after a send, so check again later too.
+FAILED AND BOUNCED EMAILS (automatic)
+-------------------------------------
+Carrier Mailer does this by itself, after each send and every 20 minutes
+while the black window is open:
+  - every address that failed to send, or came back as "Undeliverable", is
+    written to the list bad_emails.csv (date, email, port, reason, campaign)
+  - and it is taken off the carrier list (carrier_emails.csv and
+    emails_by_port.csv), so it is never emailed again
+  - it also stays out when you upload an updated Excel file later
+FIRST TIME ONLY: open the "Bounced & do-not-email" tab, press "Allow reading
+bounce notices" and click Accept on the Microsoft page. (Only the
+"Undeliverable" notices are opened, nothing else.)
+On that tab you can see the list, press "Check now", and "Download the list
+(Excel)".
+  - "Mailbox full" may be temporary: it is kept the first time and removed if
+    it happens again on another day. "Take off the list" removes it now.
+  - "Put back" puts an address back on the carrier list if it was a mistake.
+Tip: use "Download the list" instead of opening bad_emails.csv itself in Excel;
+while that file is open, Carrier Mailer cannot update it.
 
 
 HOW IT WORKS
@@ -80,6 +88,7 @@ HOW IT WORKS
     * carriers already emailed about the same shipment are skipped, so you can
       send again after a stop and it carries on where it left off
     * the Do-not-email list is always respected
+    * addresses that failed or bounced are taken off the list (see above)
     * every email sent is recorded in sent_log.csv (opens in Excel)
 - Only this computer can open the screen.
 

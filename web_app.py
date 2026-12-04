@@ -9,6 +9,7 @@ import math
 import secrets
 import sys
 import threading
+import time
 import traceback
 import urllib.parse
 import uuid
@@ -32,6 +33,7 @@ MAX_UPLOAD = 30 * 1024 * 1024
 RAW_BODY_PATHS = {"/api/upload-list", "/api/attachment", "/api/template-file"}
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
        "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+CHECK_MINUTES = 20  # how often failed sends and bounces are checked while the program is open
 
 
 class App:
@@ -41,6 +43,8 @@ class App:
     who = None                               # {"email", "name"} once known
     who_checked = False
     attachments = {}                         # id -> {"name", "data"}
+    check = {"running": False, "time": "", "message": "", "error": ""}  # last failed/bounced check
+    check_wake = threading.Event()           # set to run the automatic check now (e.g. after a send)
 
 
 # ------------------------------------------------------------------ helpers
@@ -113,6 +117,53 @@ def run_job(job, plan, client):
     finally:
         job["running"] = False
         job["finished"] = datetime.now().strftime("%H:%M:%S")
+        App.check_wake.set()  # record any failed addresses right away
+
+
+# ------------------------------------------------------------------ failed and bounced emails
+def mail_reader():
+    """A client that may read bounce notices, or None (not signed in, or not allowed yet)."""
+    s = mailer.load_settings()
+    if not (s["client_id"] and s["tenant_id"] and TOKEN_FILE.exists()):
+        return None
+    client = mailer.make_client(s)
+    return client if client.can_read_mail() else None
+
+
+def run_check(full=False):
+    """Record failed and bounced addresses and take them off the carrier list."""
+    with App.lock:
+        if App.check["running"]:
+            raise mailer.UserError("A check is already running. Try again in a minute.")
+        App.check["running"] = True
+    try:
+        res = mailer.check_bad_emails(mail_reader(), full=full)
+        n = len(res["new"])
+        msg = (f"Found {n} new failed or bounced address{'es' if n != 1 else ''}"
+               f"{f', took {res['removed']} off the carrier list' if res['removed'] else ''}." if n
+               else "Nothing new.")
+        if res["bounce"]:
+            msg += f" Looked at {res['bounce']['checked']:,} emails received since {res['bounce']['since']}."
+        App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message=msg, error=res["problem"])
+        return res
+    except Exception as e:
+        err = f"Microsoft said: {e}" if isinstance(e, GraphError) else str(e)
+        App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message="", error=err)
+        raise
+    finally:
+        App.check["running"] = False
+
+
+def auto_check_loop():
+    """Every CHECK_MINUTES (and right after each send), check for failed and bounced addresses."""
+    time.sleep(15)
+    while True:
+        App.check_wake.clear()
+        try:
+            run_check()
+        except Exception:
+            pass  # shown on the screen through App.check
+        App.check_wake.wait(CHECK_MINUTES * 60)
 
 
 # ------------------------------------------------------------------ API
@@ -192,7 +243,7 @@ def api_preview(h, q, b):
     return {
         "campaign": plan["campaign"], "port": plan["ports"][0], "services": plan["services"],
         "template": plan["template"]["name"], "html": e["html"],
-        "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"],
+        "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"], "bad": plan["n_bad"],
         "to_send": n, "later_cap": counts["later: daily limit reached"], "later_limit": counts["later: beyond limit"],
         "sent_today": plan["sent_today"], "cap": plan["cap"], "delay": plan["delay"],
         "minutes": math.ceil(n * (plan["delay"] + 0.5) / 60),
@@ -295,16 +346,29 @@ def api_unsub_get(h, q, b):
 
 
 def api_unsub_add(h, q, b):
-    note = f"Bounced (undeliverable), added {datetime.now():%Y-%m-%d}" if b.get("bounced") is True else ""
-    added, total = mailer.add_unsubscribes(b.get("text", ""), note=note)
+    added, total = mailer.add_unsubscribes(b.get("text", ""))
     return {"added": added, "total": total}
 
 
-def api_bounces(h, q, b):
-    client = mailer.make_client()
-    if not client.can_read_mail():
-        raise mailer.UserError("First allow Carrier Mailer to read bounce notices (button above).")
-    return mailer.find_bounces(client)
+def api_bad_get(h, q, b):
+    rows = sorted(mailer.load_bad(), key=lambda r: r["date"], reverse=True)
+    return {"rows": rows, "check": dict(App.check), "minutes": CHECK_MINUTES,
+            "removed": len(mailer.blocked_emails(rows)), "can_read_mail": mail_reader() is not None}
+
+
+def api_bad_check(h, q, b):
+    run_check(full=True)
+    return api_bad_get(h, q, b)
+
+
+def api_bad_put_back(h, q, b):
+    ports = mailer.put_back(b.get("email", ""))
+    return {"ports": ports, **api_bad_get(h, q, b)}
+
+
+def api_bad_remove(h, q, b):
+    mailer.remove_bad_now(b.get("email", ""))
+    return api_bad_get(h, q, b)
 
 
 def api_upload_list(h, q, raw):
@@ -314,7 +378,9 @@ def api_upload_list(h, q, raw):
     tmp = dest.with_suffix(".uploading")
     tmp.write_bytes(raw)
     try:
-        summary = extract_emails.rebuild(tmp)
+        with mailer._bad_lock:  # leave out addresses that failed or bounced before
+            summary = extract_emails.rebuild(tmp, exclude=mailer.blocked_emails())
+            mailer.backup_removed(summary.pop("excluded_rows"))
     except ValueError as e:
         tmp.unlink(missing_ok=True)
         raise mailer.UserError(str(e)) from None
@@ -357,7 +423,10 @@ ROUTES = {
     ("GET", "/api/history"): api_history,
     ("GET", "/api/unsubscribes"): api_unsub_get,
     ("POST", "/api/unsubscribes"): api_unsub_add,
-    ("POST", "/api/bounces"): api_bounces,
+    ("GET", "/api/bad-emails"): api_bad_get,
+    ("POST", "/api/bad-emails/check"): api_bad_check,
+    ("POST", "/api/bad-emails/put-back"): api_bad_put_back,
+    ("POST", "/api/bad-emails/remove"): api_bad_remove,
     ("POST", "/api/upload-list"): api_upload_list,
     ("POST", "/api/attachment"): api_attachment,
     ("POST", "/api/attachment/remove"): api_attachment_remove,
@@ -453,6 +522,7 @@ def main():
     print("Keep this window open while you use it. Close it to stop the program.")
     if "--no-browser" not in sys.argv:
         webbrowser.open(url)
+    threading.Thread(target=auto_check_loop, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

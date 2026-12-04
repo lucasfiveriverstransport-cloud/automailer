@@ -11,6 +11,9 @@ Run these from this folder:
                                                  DRY RUN: shows recipients and a sample, sends nothing
      ... add --test-to you@yourcompany.com       sends ONE sample email, to you only
      ... add --send                              really sends, one email per address
+  python send_emails.py bounces                  finds emails that bounced, lists them in bad_emails.csv
+                                                 and takes them off the carrier list
+                                                 (once first: python send_emails.py login --read-mail)
 
 Built-in safety: dry run by default, one email per address (never a big CC list),
 a pause between emails, a daily cap, unsubscribes.txt is always respected, and
@@ -45,23 +48,25 @@ def cmd_login(args):
     print(f"Signed in as {name} <{who}>. You can send now.")
 
 
+def report_bad(res):
+    for r in res["new"]:
+        note = "  (may be temporary, kept on the list)" if r["status"] == "not removed" else ""
+        print(f"  {r['email']:<40} {r['ports'][:22]:<22} {r['what']}: {r['reason'][:60]}{note}")
+    if res["removed"]:
+        print(f"Took {res['removed']} address(es) off the carrier list. All of them are in {mailer.BAD.name}.")
+    if res["problem"]:
+        print(res["problem"])
+
+
 def cmd_bounces(args):
     client = mailer.make_client()
     if not client.can_read_mail():
         sys.exit("First allow reading bounce notices: python send_emails.py login --read-mail")
-    r = mailer.find_bounces(client)
-    print(f"Checked {r['checked']} emails received since {r['since']}: {r['notices']} bounce notices, "
-          f"{len(r['bounces'])} carrier addresses ({r['unmatched']} notices matched no carrier).")
-    for b in r["bounces"]:
-        flag = "  [already listed]" if b["listed"] else "  [may be temporary]" if b["soft"] else ""
-        print(f"  {b['email']:<40} {', '.join(b['ports']):<22} {b['reason'][:70]}{flag}")
-    todo = [b["email"] for b in r["bounces"] if not b["listed"] and not b["soft"]]
-    if not args.add:
-        print(f"\n{len(todo)} to add. Run again with --add to put them on the do-not-email list "
-              "(ones that may be temporary are left out).")
-        return
-    added, total = mailer.add_unsubscribes("\n".join(todo), note=f"Bounced (undeliverable), added {mailer.date.today()}")
-    print(f"\nAdded {len(added)} addresses to {mailer.UNSUB.name} ({total} on the list now).")
+    res = mailer.check_bad_emails(client, full=True)
+    b = res["bounce"]
+    print(f"Checked {b['checked']} emails received since {b['since']}: {b['notices']} bounce notices "
+          f"({b['unmatched']} matched no carrier). {len(res['new'])} new failed or bounced addresses.")
+    report_bad(res)
 
 
 def parse_fields(items, details=""):
@@ -135,6 +140,8 @@ def cmd_send(args):
     if res["stopped"]:
         print("\n" + res["stopped"])
     print(f"\nDone: {res['sent']} sent, {res['failed']} failed. Every attempt is in {mailer.LOG.name}.")
+    if res["failed"]:
+        report_bad(mailer.check_bad_emails())  # addresses Microsoft refused come off the carrier list
     if res["left"]:
         print(f"{res['left']} address(es) still to go for this campaign. Run the same command again to "
               "continue; people already emailed are skipped.")
@@ -152,8 +159,8 @@ def main():
     p.add_argument("port", nargs="?", help="show the services for one port")
     lg = sub.add_parser("login", help="sign in to Microsoft 365 (opens your browser)")
     lg.add_argument("--read-mail", action="store_true", help="also allow reading bounce notices")
-    bo = sub.add_parser("bounces", help="find carriers whose emails bounced (reads bounce notices only)")
-    bo.add_argument("--add", action="store_true", help="put them on the do-not-email list")
+    sub.add_parser("bounces", help="find emails that bounced (reads bounce notices only), list them in "
+                                   "bad_emails.csv and take them off the carrier list")
     s = sub.add_parser("send", help="preview a campaign (default) or send it with --send")
     s.add_argument("--port", action="append", required=True, help='e.g. "Savannah, GA" (repeat for several ports)')
     s.add_argument("--service", action="append", help="e.g. Hazmat (repeat for several; default: all services)")

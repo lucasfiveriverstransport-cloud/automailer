@@ -1,20 +1,23 @@
 """Shared logic for Carrier Mailer, used by both the web screen (web_app.py) and the
 command line (send_emails.py): carrier list, templates (formatted HTML), signature,
 shipment-detail fields, planning a campaign, sending, the sent log, the do-not-email
-list and settings."""
+list, the failed-and-bounced list and settings."""
 import base64
 import configparser
 import csv
 import difflib
 import html
+import json
 import re
 import shutil
+import threading
 import time
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+import extract_emails
 from outlook_graph import GraphError, OutlookClient
 
 HERE = Path(__file__).resolve().parent
@@ -22,6 +25,9 @@ DATA = HERE / "carrier_emails.csv"
 SETTINGS = HERE / "settings.ini"
 LOG = HERE / "sent_log.csv"
 UNSUB = HERE / "unsubscribes.txt"
+BAD = HERE / "bad_emails.csv"                               # every address that failed or bounced
+REMOVED_BACKUP = HERE / "backup" / "removed_carriers.csv"  # carrier rows taken out, for "Put back"
+BOUNCE_STATE = HERE / "bounce_check.json"                  # when the inbox was last checked
 TEMPLATES = HERE / "templates"
 PREVIEWS = HERE / "previews"
 SIGNATURE = HERE / "signature.html"
@@ -528,41 +534,271 @@ def bounce_reason(text, subject=""):
     return ("Bounce notice: " + subject)[:180]
 
 
-def find_bounces(client, since=None):
-    """Read bounce notices in the inbox (and junk) since the first send of the last 30 days and
-    match them to carriers that were emailed. Only notices are opened; other mail is not read."""
+def find_bounces(client, after=None):
+    """Read bounce notices in the inbox (and junk) and match them to carriers that were emailed.
+    Looks at mail received since the first send of the last 30 days, or since `after` when that is
+    later. Only notices are opened; other mail is not read."""
     sent_rows = [r for r in read_log() if r["status"] == "sent"]
-    sent = {}
+    sent, last_campaign = {}, {}
     for r in sent_rows:
-        sent.setdefault(r["email"].lower(), set()).update(p for p in r["port"].split(" / ") if p)
-    if since is None:
-        cutoff = datetime.now() - timedelta(days=30)
-        recent = [t for t in (datetime.fromisoformat(r["timestamp"]) for r in sent_rows) if t >= cutoff]
-        since = min(recent) - timedelta(hours=1) if recent else cutoff
-    since_utc = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    unsub = load_unsubscribes()
+        e = r["email"].lower()
+        sent.setdefault(e, set()).update(p for p in r["port"].split(" / ") if p)
+        last_campaign[e] = r["campaign"]
+    cutoff = datetime.now() - timedelta(days=30)
+    recent = [t for t in (datetime.fromisoformat(r["timestamp"]) for r in sent_rows) if t >= cutoff]
+    since = min(recent) - timedelta(hours=1) if recent else datetime.now()
+    if after and after > since:
+        since = after
     found, checked, notices, unmatched = {}, 0, 0, 0
-    for folder in ("inbox", "junkemail"):
-        for msg in client.iter_messages(folder, since_utc):
-            checked += 1
-            subject = msg.get("subject") or ""
-            sender = ((msg.get("from") or {}).get("emailAddress") or {}).get("address") or ""
-            if not is_bounce_notice(subject, sender):
-                continue
-            notices += 1
-            text = client.message_text(msg["id"])
-            emails = {e.lower() for e in EMAIL_RE.findall(subject + "\n" + text)} & sent.keys()
-            if not emails:
-                unmatched += 1
-                continue
-            reason = bounce_reason(text, subject)
-            when = msg.get("receivedDateTime") or ""
-            for e in emails:
-                if e not in found or when > found[e]["date"]:
-                    found[e] = {"email": e, "ports": sorted(sent[e]), "reason": reason, "date": when,
-                                "soft": bool(SOFT_BOUNCE_RE.search(reason)), "listed": e in unsub}
+    if recent:  # nothing sent in the last 30 days: nothing to look for
+        since_utc = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for folder in ("inbox", "junkemail"):
+            for msg in client.iter_messages(folder, since_utc):
+                checked += 1
+                subject = msg.get("subject") or ""
+                sender = ((msg.get("from") or {}).get("emailAddress") or {}).get("address") or ""
+                if not is_bounce_notice(subject, sender):
+                    continue
+                notices += 1
+                text = client.message_text(msg["id"])
+                emails = {e.lower() for e in EMAIL_RE.findall(subject + "\n" + text)} & sent.keys()
+                if not emails:
+                    unmatched += 1
+                    continue
+                reason = bounce_reason(text, subject)
+                when = msg.get("receivedDateTime") or ""
+                for e in emails:
+                    if e not in found or when > found[e]["date"]:
+                        found[e] = {"email": e, "ports": sorted(sent[e]), "reason": reason, "date": when,
+                                    "soft": bool(SOFT_BOUNCE_RE.search(reason)), "campaign": last_campaign[e]}
     return {"since": since.strftime("%b %d, %Y %H:%M"), "checked": checked, "notices": notices,
             "unmatched": unmatched, "bounces": sorted(found.values(), key=lambda b: b["email"])}
+
+
+# ------------------------------------------------------------------ failed and bounced list
+# bad_emails.csv holds every address that failed to send (the address itself was refused) or
+# bounced. A row's status says what happened to the address in the carrier list:
+#   waiting      is being taken off the list (carrier_emails.csv was open in Excel)
+#   removed      taken off the carrier list; never emailed again
+#   not removed  bounced once in a way that may be temporary (for example a full mailbox);
+#                a second such bounce on another day removes it
+#   put back     you put it back on the list
+BAD_FIELDS = ["date", "email", "what", "reason", "ports", "campaign", "status", "status_date"]
+BLOCKED = ("removed", "waiting")
+BAD_ADDRESS_RE = re.compile(r"recipient[^.]{0,40}(?:isn't|is not|not) valid|invalid recipient|invalidrecipients|"
+                            r"invalid (?:smtp |e-?mail )?address|malformed (?:e-?mail )?address", re.I)
+_bad_lock = threading.RLock()
+
+
+def _stamp(dt=None):
+    return (dt or datetime.now()).strftime("%Y-%m-%d %H:%M")
+
+
+def _cell(text):
+    """Text from a bounce notice, made safe to open in Excel (no formulas)."""
+    text = " ".join(str(text or "").split())[:180]
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+def load_bad():
+    if not BAD.exists():
+        return []
+    with BAD.open(encoding="utf-8-sig", newline="") as f:
+        return [{k: (r.get(k) or "").strip() for k in BAD_FIELDS} for r in csv.DictReader(f)]
+
+
+def _save_bad(rows):
+    tmp = BAD.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=BAD_FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+    try:
+        tmp.replace(BAD)
+    except PermissionError:
+        tmp.unlink(missing_ok=True)
+        raise UserError(f"Close {BAD.name} in Excel so Carrier Mailer can update it.") from None
+
+
+def blocked_emails(rows=None):
+    """Addresses taken off the carrier list because they failed or bounced."""
+    return {r["email"] for r in (load_bad() if rows is None else rows) if r["status"] in BLOCKED}
+
+
+def _merge(rows, entry):
+    """Add one failure or bounce to rows unless it is already known. Returns the new row or None."""
+    soft = entry.pop("soft", False)
+    mine = [r for r in rows if r["email"] == entry["email"]]
+    if any(r["date"] == entry["date"] for r in mine) or any(r["status"] in BLOCKED for r in mine):
+        return None  # recorded before, or already off the list
+    put_back = max((r["status_date"] for r in mine if r["status"] == "put back"), default="")
+    if entry["date"] <= put_back:
+        return None  # happened before you put the address back
+    kept = [r for r in mine if r["status"] == "not removed" and r["date"] > put_back]
+    status = "waiting"
+    if soft:
+        if not kept:
+            status = "not removed"
+        elif all(r["date"][:10] == entry["date"][:10] for r in kept):
+            return None  # the same temporary problem again on the same day
+        else:
+            entry["what"] = "Bounced twice, may be temporary"
+    row = {**entry, "status": status, "status_date": _stamp()}
+    if status == "waiting":
+        for r in kept:
+            r.update(status="waiting", status_date=row["status_date"])
+    rows.append(row)
+    return row
+
+
+def _failure_entries():
+    """Sends that Microsoft refused because of the address itself (not sign-in or limit problems)."""
+    for r in read_log():
+        if r["status"] == "failed" and BAD_ADDRESS_RE.search(r["detail"] or ""):
+            yield {"date": r["timestamp"][:16].replace("T", " "), "email": r["email"].lower(),
+                   "what": "Failed to send", "reason": _cell(r["detail"]), "ports": r["port"],
+                   "campaign": r["campaign"]}
+
+
+def _bounce_entry(b):
+    try:
+        when = _stamp(datetime.fromisoformat(b["date"].replace("Z", "+00:00")).astimezone())
+    except ValueError:
+        when = _stamp()
+    return {"date": when, "email": b["email"], "what": "Bounced, may be temporary" if b["soft"] else "Bounced",
+            "reason": _cell(b["reason"]), "ports": " / ".join(b["ports"]), "campaign": b["campaign"],
+            "soft": b["soft"]}
+
+
+def _read_carriers():
+    with DATA.open(encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def backup_removed(carrier_rows):
+    """Keep the carrier rows that are taken out, so an address can be put back."""
+    new = not REMOVED_BACKUP.exists()
+    have = set()
+    if not new:
+        with REMOVED_BACKUP.open(encoding="utf-8-sig", newline="") as f:
+            have = {(r["port"], r["service"], r["email"]) for r in csv.DictReader(f)}
+    todo = {(c["port"], c["service"], c["email"].lower()): c.get("name", "") for c in carrier_rows}
+    todo = {k: v for k, v in todo.items() if k not in have}
+    if not todo:
+        return
+    REMOVED_BACKUP.parent.mkdir(exist_ok=True)
+    with REMOVED_BACKUP.open("a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(["removed_on", "port", "service", "email", "name"])
+        for (port, service, email), name in todo.items():
+            w.writerow([_stamp(), port, service, email, name])
+
+
+def _apply_removals(rows):
+    """Take every 'waiting' address off carrier_emails.csv and emails_by_port.csv.
+    Returns (number of addresses taken off, problem text or '')."""
+    waiting = {r["email"] for r in rows if r["status"] == "waiting"}
+    if not waiting:
+        return 0, ""
+    gone = []
+    if DATA.exists():
+        carriers = _read_carriers()
+        gone = [c for c in carriers if c["email"].lower() in waiting]
+        if gone:
+            try:
+                backup_removed(gone)
+                extract_emails.write_lists([c for c in carriers if c["email"].lower() not in waiting])
+            except PermissionError:
+                return 0, (f"Close {DATA.name} and emails_by_port.csv in Excel: {len(waiting)} bad address(es) "
+                           "will be taken off the list after that. They are not emailed in the meantime.")
+    now = _stamp()
+    for r in rows:
+        if r["status"] == "waiting":
+            r.update(status="removed", status_date=now)
+    return len({c["email"].lower() for c in gone}), ""
+
+
+def _load_state():
+    try:
+        return json.loads(BOUNCE_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def check_bad_emails(client=None, full=False):
+    """Record sends that failed and emails that bounced in bad_emails.csv, and take those addresses
+    off the carrier list. client: an OutlookClient allowed to read mail, or None to look at failed
+    sends only. full: look at all bounce notices since the first send of the last 30 days instead of
+    only the ones that came in since the last check."""
+    with _bad_lock:
+        rows = load_bad()
+        new = [row for e in _failure_entries() if (row := _merge(rows, e))]
+        bounce, started = None, datetime.now()
+        if client is not None:
+            last = _load_state().get("last")
+            after = None if full or not last else datetime.fromisoformat(last) - timedelta(hours=1)
+            bounce = find_bounces(client, after=after)
+            new += [row for b in bounce["bounces"] if (row := _merge(rows, _bounce_entry(b)))]
+        removed, problem = 0, ""
+        if new or any(r["status"] == "waiting" for r in rows):
+            _save_bad(rows)  # first, so nothing leaves the carrier list without being recorded
+            removed, problem = _apply_removals(rows)
+            _save_bad(rows)
+        if bounce is not None:
+            BOUNCE_STATE.write_text(json.dumps({"last": started.isoformat(timespec="seconds")}), encoding="utf-8")
+        return {"new": new, "removed": removed, "problem": problem, "bounce": bounce}
+
+
+def remove_bad_now(email):
+    """Take an address that bounced in a way that may be temporary off the carrier list anyway."""
+    email = (email or "").strip().lower()
+    with _bad_lock:
+        rows = load_bad()
+        mine = [r for r in rows if r["email"] == email and r["status"] == "not removed"]
+        if not mine:
+            raise UserError("That address is not waiting for a decision.")
+        for r in mine:
+            r.update(status="waiting", status_date=_stamp())
+        _save_bad(rows)
+        removed, problem = _apply_removals(rows)
+        _save_bad(rows)
+        if problem:
+            raise UserError(problem)
+        return removed
+
+
+def put_back(email):
+    """Put a removed address back on the carrier list, under the ports and services it had."""
+    email = (email or "").strip().lower()
+    with _bad_lock:
+        rows = load_bad()
+        mine = [r for r in rows if r["email"] == email and r["status"] in BLOCKED]
+        if not mine:
+            raise UserError("That address is not removed.")
+        saved = []
+        if REMOVED_BACKUP.exists():
+            with REMOVED_BACKUP.open(encoding="utf-8-sig", newline="") as f:
+                saved = [r for r in csv.DictReader(f) if r["email"].lower() == email]
+        added = []
+        if saved and DATA.exists():
+            carriers = _read_carriers()
+            have = {(c["port"], c["service"], c["email"].lower()) for c in carriers}
+            for s in saved:
+                key = (s["port"], s["service"], email)
+                if key not in have:
+                    have.add(key)
+                    added.append({"port": s["port"], "service": s["service"], "email": email, "name": s["name"]})
+            if added:
+                try:
+                    extract_emails.write_lists(carriers + added)
+                except PermissionError:
+                    raise UserError(f"Close {DATA.name} and emails_by_port.csv in Excel, then try again.") from None
+        now = _stamp()
+        for r in mine:
+            r.update(status="put back", status_date=now)
+        _save_bad(rows)
+        return sorted({a["port"] for a in added})
 
 
 def read_log():
@@ -645,6 +881,7 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     files = read_template_files(tpl["name"]) + list(extra_files)
 
     unsub = load_unsubscribes()
+    bad = blocked_emails()
     log_rows = read_log()
     already = {r["email"] for r in log_rows if r["campaign"] == campaign and r["status"] == "sent"}
     today_count = sent_today(log_rows)
@@ -656,6 +893,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     for rec in recips:
         if rec["email"] in unsub:
             status[rec["email"]] = "skip: on do-not-email list"
+        elif rec["email"] in bad:
+            status[rec["email"]] = "skip: failed or bounced before"
         elif rec["email"] in already:
             status[rec["email"]] = "skip: already sent in this campaign"
         else:
@@ -675,7 +914,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
         "attachments": encode_attachments(files), "attachment_names": [n for n, _ in files],
         "recips": recips, "todo": todo, "batch": batch, "status": status,
         "n_unsub": sum(1 for r in recips if r["email"] in unsub),
-        "n_done": sum(1 for r in recips if r["email"] in already and r["email"] not in unsub),
+        "n_bad": sum(1 for r in recips if r["email"] in bad and r["email"] not in unsub),
+        "n_done": sum(1 for r in recips if r["email"] in already and r["email"] not in unsub | bad),
         "sent_today": today_count, "cap": cap, "delay": settings["delay_seconds"],
         "sample_email": first, "sample_to": sample["email"],
         "problems": template_problems(first["subject"], first["check"] + "\n" + html_to_text(signature),
