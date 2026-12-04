@@ -19,6 +19,7 @@ import webbrowser
 from pathlib import Path
 
 SCOPES = "offline_access User.Read Mail.Send"
+READ_SCOPE = "Mail.Read"  # asked for only when you use "Find bounced emails"
 GRAPH = "https://graph.microsoft.com/v1.0"
 TOKEN_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "carrier-mailer" / "token.json"
 
@@ -43,6 +44,11 @@ def pkce_pair():
 def pkce_challenge(verifier):
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def has_read_scope(tok):
+    """True when the saved sign-in allows reading mail (for bounce notices)."""
+    return any(s.rsplit("/", 1)[-1].lower() == READ_SCOPE.lower() for s in (tok or {}).get("scope", "").split())
 
 
 def loopback_signin(make_auth_url, state, opener=webbrowser.open, timeout=300):
@@ -102,8 +108,8 @@ class OutlookClient:
             return None
         return data if data.get("client_id") == self.client_id else None
 
-    def _token_request(self, fields):
-        body = urllib.parse.urlencode({"client_id": self.client_id, "scope": SCOPES, **fields}).encode()
+    def _token_request(self, fields, scopes=SCOPES):
+        body = urllib.parse.urlencode({"client_id": self.client_id, "scope": scopes, **fields}).encode()
         req = urllib.request.Request(f"{self.authority}/token", data=body,
                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
         try:
@@ -125,13 +131,13 @@ class OutlookClient:
         self._token = tok
         return tok
 
-    def auth_url(self, redirect, state, challenge):
+    def auth_url(self, redirect, state, challenge, scopes=SCOPES):
         params = {
             "client_id": self.client_id,
             "response_type": "code",
             "redirect_uri": redirect,
             "response_mode": "query",
-            "scope": SCOPES,
+            "scope": scopes,
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
@@ -139,10 +145,16 @@ class OutlookClient:
         }
         return f"{self.authority}/authorize?{urllib.parse.urlencode(params)}"
 
-    def login(self):
+    def can_read_mail(self):
+        return has_read_scope(self._token or self._load())
+
+    def login(self, read_mail=False):
+        """read_mail=True also asks for permission to read mail (bounce notices).
+        A sign-in that already had it keeps it."""
+        scopes = SCOPES + (" " + READ_SCOPE if read_mail or self.can_read_mail() else "")
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(16)
-        result, redirect = loopback_signin(lambda r: self.auth_url(r, state, challenge), state)
+        result, redirect = loopback_signin(lambda r: self.auth_url(r, state, challenge, scopes), state)
         if not result:
             raise AuthError("Timed out waiting for the sign-in to finish. Please sign in again.")
         if "error" in result:
@@ -151,7 +163,7 @@ class OutlookClient:
             raise AuthError("Sign-in response did not match this request. Please sign in again.")
         try:
             self._token_request({"grant_type": "authorization_code", "code": result["code"],
-                                 "redirect_uri": redirect, "code_verifier": verifier})
+                                 "redirect_uri": redirect, "code_verifier": verifier}, scopes)
         except GraphError as e:
             raise AuthError(f"Sign-in failed while getting the token: {e}") from None
         return self.me()
@@ -167,18 +179,21 @@ class OutlookClient:
         if time.time() < tok.get("expires_at", 0):
             self._token = tok
             return tok["access_token"]
+        scopes = SCOPES + (" " + READ_SCOPE if has_read_scope(tok) else "")
         try:
             return self._token_request({"grant_type": "refresh_token",
-                                        "refresh_token": tok["refresh_token"]})["access_token"]
+                                        "refresh_token": tok["refresh_token"]}, scopes)["access_token"]
         except (GraphError, KeyError) as e:
             raise AuthError(f"Your Microsoft sign-in has expired ({e}). Please sign in again.") from None
 
     # ------------------------------------------------------------ Graph calls
-    def _graph(self, method, path, payload=None):
+    def _graph(self, method, path, payload=None, headers=None):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(GRAPH + path, data=data, method=method, headers={
+        url = path if path.startswith(GRAPH + "/") else GRAPH + path  # paging links are full URLs
+        req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": "Bearer " + self.access_token(),
             "Content-Type": "application/json",
+            **(headers or {}),
         })
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -196,6 +211,24 @@ class OutlookClient:
     def me(self):
         d = self._graph("GET", "/me?$select=displayName,mail,userPrincipalName")
         return d.get("mail") or d.get("userPrincipalName"), d.get("displayName") or ""
+
+    def iter_messages(self, folder, since_utc):
+        """Messages received since since_utc ("2026-12-04T13:00:00Z") in a mail folder
+        ("inbox", "junkemail"). Only subject, sender and date: no message text."""
+        query = urllib.parse.urlencode({"$filter": f"receivedDateTime ge {since_utc}",
+                                        "$select": "id,subject,from,receivedDateTime", "$top": "100"},
+                                       quote_via=urllib.parse.quote)
+        url = f"/me/mailFolders/{folder}/messages?{query}"
+        while url:
+            page = self._graph("GET", url)
+            yield from page.get("value", [])
+            url = page.get("@odata.nextLink")
+
+    def message_text(self, message_id):
+        """The text of one message, as plain text."""
+        d = self._graph("GET", f"/me/messages/{urllib.parse.quote(message_id, safe='')}?$select=body",
+                        headers={"Prefer": 'outlook.body-content-type="text"'})
+        return ((d or {}).get("body") or {}).get("content", "")
 
     def send_mail(self, to, subject, body, html=False, to_name="", attachments=(), inline=()):
         """Send one message. Retries on throttling.

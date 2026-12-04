@@ -41,8 +41,27 @@ def cmd_ports(args):
 
 
 def cmd_login(args):
-    who, name = mailer.make_client().login()
+    who, name = mailer.make_client().login(read_mail=args.read_mail)
     print(f"Signed in as {name} <{who}>. You can send now.")
+
+
+def cmd_bounces(args):
+    client = mailer.make_client()
+    if not client.can_read_mail():
+        sys.exit("First allow reading bounce notices: python send_emails.py login --read-mail")
+    r = mailer.find_bounces(client)
+    print(f"Checked {r['checked']} emails received since {r['since']}: {r['notices']} bounce notices, "
+          f"{len(r['bounces'])} carrier addresses ({r['unmatched']} notices matched no carrier).")
+    for b in r["bounces"]:
+        flag = "  [already listed]" if b["listed"] else "  [may be temporary]" if b["soft"] else ""
+        print(f"  {b['email']:<40} {', '.join(b['ports']):<22} {b['reason'][:70]}{flag}")
+    todo = [b["email"] for b in r["bounces"] if not b["listed"] and not b["soft"]]
+    if not args.add:
+        print(f"\n{len(todo)} to add. Run again with --add to put them on the do-not-email list "
+              "(ones that may be temporary are left out).")
+        return
+    added, total = mailer.add_unsubscribes("\n".join(todo), note=f"Bounced (undeliverable), added {mailer.date.today()}")
+    print(f"\nAdded {len(added)} addresses to {mailer.UNSUB.name} ({total} on the list now).")
 
 
 def parse_fields(items, details=""):
@@ -131,7 +150,10 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("ports", help="list ports and email counts")
     p.add_argument("port", nargs="?", help="show the services for one port")
-    sub.add_parser("login", help="sign in to Microsoft 365 (opens your browser)")
+    lg = sub.add_parser("login", help="sign in to Microsoft 365 (opens your browser)")
+    lg.add_argument("--read-mail", action="store_true", help="also allow reading bounce notices")
+    bo = sub.add_parser("bounces", help="find carriers whose emails bounced (reads bounce notices only)")
+    bo.add_argument("--add", action="store_true", help="put them on the do-not-email list")
     s = sub.add_parser("send", help="preview a campaign (default) or send it with --send")
     s.add_argument("--port", action="append", required=True, help='e.g. "Savannah, GA" (repeat for several ports)')
     s.add_argument("--service", action="append", help="e.g. Hazmat (repeat for several; default: all services)")
@@ -151,7 +173,7 @@ def main():
     if getattr(args, "test_to", None) and not mailer.EMAIL_RE.fullmatch(args.test_to):
         ap.error(f"--test-to is not an email address: {args.test_to}")
     try:
-        {"ports": cmd_ports, "login": cmd_login, "send": cmd_send}[args.cmd](args)
+        {"ports": cmd_ports, "login": cmd_login, "send": cmd_send, "bounces": cmd_bounces}[args.cmd](args)
     except (mailer.UserError, AuthError) as e:
         sys.exit(str(e))
     except GraphError as e:

@@ -342,6 +342,14 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
   <!-- ============================== DO-NOT-EMAIL ============================== -->
   <section data-panel="unsub" class="hidden">
     <div class="card">
+      <h2>Bounced emails</h2>
+      <p class="hint" style="margin-top:0">When an address does not work, Microsoft sends you an
+        "Undeliverable" email. Carrier Mailer can find those notices in your inbox, match them to carriers you
+        emailed, and put those addresses on the do-not-email list so they are never emailed again.
+        Only the bounce notices are opened; your other emails are not read.</p>
+      <div id="bounceBox"></div>
+    </div>
+    <div class="card">
       <h2>Do-not-email list</h2>
       <p class="hint" style="margin-top:0">Anyone on this list is never emailed, by any campaign. Add carriers who reply
         "unsubscribe", and addresses that bounce back as undeliverable.</p>
@@ -429,7 +437,7 @@ const $ = (id) => document.getElementById(id);
 const S = { state: null, preview: null, previewReq: null, attachments: [], jobTimer: null, loginTimer: null,
             portsKey: "", tplInfo: null, tplInfoName: null, sigTouched: false,
             tplLoaded: null, tplWasText: false, editorOpened: false, editorDirty: false,
-            savedRange: null, pickedImg: null, settingsDirty: false };
+            savedRange: null, pickedImg: null, settingsDirty: false, bounces: null };
 
 // ---------------------------------------------------------------- helpers
 function h(tag, props, ...kids) {
@@ -507,6 +515,7 @@ async function refreshState() {
   renderTplSelect(st);
   renderSigOption(st);
   renderSettings(st);
+  renderBounceBox();
   renderJob(st.job);
   if (st.job && st.job.running) startJobPolling();
   await syncTplInfo();
@@ -1061,6 +1070,79 @@ async function loadUnsub() {
     $("unsubList").style.whiteSpace = "pre-line";
   } catch (e) { toast(e.message, true); }
 }
+// bounced emails
+function renderBounceBox() {
+  const st = S.state, box = $("bounceBox");
+  if (!st) return;
+  if (!st.user) return box.replaceChildren(h("div", { class: "notice warn" }, "Sign in to Microsoft first. ",
+    h("button", { class: "btn link", type: "button", text: "Go to Settings", onclick: () => showTab("settings") })));
+  if (!st.can_read_mail) {
+    const allow = h("button", { class: "btn primary", type: "button", text: "Allow reading bounce notices" });
+    allow.disabled = st.login.running;
+    allow.addEventListener("click", guard(() => startLogin(true)));
+    return box.replaceChildren(...[
+      h("div", { class: "notice info" }, h("b", { text: "One time only: " }),
+        "Carrier Mailer needs your permission to read bounce notices. A Microsoft page opens and asks to ",
+        h("b", { text: "Read your mail" }), ". Click ", h("b", { text: "Accept" }), ", then come back here."),
+      st.login.error ? h("div", { class: "notice err", text: st.login.error }) : null,
+      h("div", { class: "actions" }, allow,
+        st.login.running ? h("span", { class: "hint", style: "margin:0", text: "Waiting for you to finish on the Microsoft page…" }) : null),
+    ].filter(Boolean));
+  }
+  const find = h("button", { class: "btn primary", type: "button", text: S.bounces ? "Check again" : "Find bounced emails" });
+  find.addEventListener("click", guard(async () => {
+    S.bounces = await busy(find, "Checking your inbox…", () => api("/api/bounces", { method: "POST" }));
+    S.bounces.bounces.forEach(b => { b.ticked = !b.soft && !b.listed; });
+    renderBounceBox();
+  }));
+  const kids = [h("div", { class: "actions" }, find,
+    h("span", { class: "hint", style: "margin:0", text: "Looks at mail received since your first send of the last 30 days." }))];
+  const r = S.bounces;
+  if (r) {
+    kids.push(h("p", { text: `Checked ${fmt(r.checked)} emails received since ${r.since}: ` +
+      `${fmt(r.notices)} bounce notice${r.notices === 1 ? "" : "s"}, ${fmt(r.bounces.length)} carrier address${r.bounces.length === 1 ? "" : "es"}.` }));
+    if (r.unmatched) kids.push(h("p", { class: "hint", text:
+      `${fmt(r.unmatched)} notice${r.unmatched === 1 ? " did" : "s did"} not name a carrier you emailed (for example a bounce of an email you wrote yourself), so ${r.unmatched === 1 ? "it was" : "they were"} skipped.` }));
+    const open = r.bounces.filter(b => !b.listed);
+    if (!r.bounces.length) kids.push(h("div", { class: "notice ok", text: "No bounced carrier addresses found." }));
+    else {
+      const rows = r.bounces.map(b => h("tr", {},
+        h("td", {}, b.listed ? "" : h("input", { type: "checkbox", value: b.email, checked: b.ticked,
+          onchange: (e) => { b.ticked = e.target.checked; updateCount(); } })),
+        h("td", {}, b.email, b.listed ? h("div", { class: "hint", text: "already on the do-not-email list" }) : null),
+        h("td", { text: b.ports.join(", ") }),
+        h("td", {}, b.reason, b.soft ? h("div", { class: "hint", text: "May be temporary (for example a full mailbox), so it is not ticked." }) : null),
+        h("td", { text: b.date ? new Date(b.date).toLocaleString() : "" })));
+      const addBtn = h("button", { class: "btn danger", type: "button" });
+      const ticked = () => r.bounces.filter(b => b.ticked && !b.listed).map(b => b.email);
+      function updateCount() {
+        const n = ticked().length;
+        addBtn.textContent = `Add ${n} ticked address${n === 1 ? "" : "es"} to the do-not-email list`;
+        addBtn.disabled = !n;
+      }
+      addBtn.addEventListener("click", guard(async () => {
+        const emails = ticked();
+        const res = await busy(addBtn, "Adding…", () => api("/api/unsubscribes", { method: "POST",
+          body: { text: emails.join("\n"), bounced: true } }));
+        r.bounces.forEach(b => { if (emails.includes(b.email)) { b.listed = true; b.ticked = false; } });
+        toast(`Added ${res.added.length} address${res.added.length === 1 ? "" : "es"}. They will never be emailed again.`);
+        hidePreview(); renderBounceBox(); loadUnsub();
+      }));
+      kids.push(h("div", { class: "tablewrap" }, h("table", {},
+          h("thead", {}, h("tr", {}, ["", "Email", "Port", "Why it bounced", "Received"].map(t => h("th", { text: t })))),
+          h("tbody", {}, rows))));
+      if (open.length) {
+        kids.push(h("div", { class: "actions", style: "margin-top:12px" }, addBtn,
+          h("button", { class: "btn small", type: "button", text: "Tick all", onclick: () => {
+            open.forEach(b => { b.ticked = true; }); box.querySelectorAll("tbody input").forEach(c => { c.checked = true; });
+            updateCount(); } })));
+        setTimeout(updateCount, 0);
+      } else kids.push(h("div", { class: "notice ok", text: "All of these are already on the do-not-email list." }));
+    }
+  }
+  box.replaceChildren(...kids);
+}
+
 $("unsubAdd").addEventListener("click", guard(async () => {
   const res = await api("/api/unsubscribes", { method: "POST", body: { text: $("unsubText").value } });
   $("unsubText").value = "";
@@ -1078,8 +1160,8 @@ function renderSettings(st) {
   if (st.user) status.replaceChildren(h("div", { class: "notice ok", text: `Signed in as ${st.user.name ? st.user.name + " · " : ""}${st.user.email}. Emails are sent from this mailbox.` }));
   else if (st.login.running) status.replaceChildren(h("div", { class: "notice info", text: "A Microsoft sign-in page has opened in your browser. Finish signing in there, then come back here." }));
   else if (!st.ids_ok) status.replaceChildren(h("div", { class: "notice warn", text: "First fill in the two Microsoft app IDs below and save." }));
-  else status.replaceChildren(h("div", { class: "notice warn", text: "Not signed in." }),
-    st.login.error ? h("div", { class: "notice err", text: st.login.error }) : null);
+  else status.replaceChildren(...[h("div", { class: "notice warn", text: "Not signed in." }),
+    st.login.error ? h("div", { class: "notice err", text: st.login.error }) : null].filter(Boolean));
   $("loginBtn").disabled = !st.ids_ok || st.login.running;
   $("loginBtn").textContent = st.user ? "Sign in with a different account" : "Sign in to Microsoft";
   $("logoutBtn").classList.toggle("hidden", !st.user);
@@ -1097,20 +1179,23 @@ $("saveSettings").addEventListener("click", guard(async () => {
   hidePreview();
   toast("Settings saved.");
 }));
-$("loginBtn").addEventListener("click", guard(async () => {
-  await api("/api/login", { method: "POST" });
-  toast("A Microsoft sign-in page is opening in your browser. Finish signing in there.");
+async function startLogin(readMail = false) {
+  await api("/api/login", { method: "POST", body: { read_mail: readMail } });
+  toast(readMail ? "A Microsoft page is opening in your browser. Sign in and click Accept."
+                 : "A Microsoft sign-in page is opening in your browser. Finish signing in there.");
   await refreshState();
   if (S.loginTimer) return;
   S.loginTimer = setInterval(async () => {
     const st = await refreshState().catch(() => null);
     if (st && !st.login.running) {
       clearInterval(S.loginTimer); S.loginTimer = null;
-      if (st.user) toast(`Signed in as ${st.user.email}.`);
-      else if (st.login.error) toast(st.login.error, true);
+      if (st.login.error) toast(st.login.error, true);
+      else if (readMail && st.can_read_mail) toast("Done. Now press Find bounced emails.");
+      else if (st.user) toast(`Signed in as ${st.user.email}.`);
     }
   }, 2000);
-}));
+}
+$("loginBtn").addEventListener("click", guard(() => startLogin(false)));
 $("logoutBtn").addEventListener("click", guard(async () => {
   await api("/api/logout", { method: "POST" });
   await refreshState(); toast("Signed out.");

@@ -135,10 +135,13 @@ def api_state(h, q, b):
         "templates": templates,
         "templates_ready": ready,
         "has_signature": bool(mailer.load_signature()),
+        "can_read_mail": False,
         "today": {"sent": mailer.sent_today(), "cap": s["daily_cap"]},
         "job": job_public(),
         "ports": [], "list": None, "list_error": "",
     }
+    if out["user"]:
+        out["can_read_mail"] = mailer.make_client(s).can_read_mail()
     try:
         out["ports"] = mailer.port_counts(mailer.load_rows())
         out["list"] = mailer.list_info()
@@ -251,6 +254,7 @@ def api_stop(h, q, b):
 
 def api_login(h, q, b):
     client = mailer.make_client()  # raises AuthError if the app IDs are missing
+    read_mail = isinstance(b, dict) and b.get("read_mail") is True
     with App.lock:
         if App.login["running"]:
             return {"started": False}
@@ -258,7 +262,7 @@ def api_login(h, q, b):
 
     def run():
         try:
-            email, name = client.login()
+            email, name = client.login(read_mail=read_mail)
             App.who, App.who_checked = {"email": email, "name": name}, True
             App.login = {"running": False, "error": ""}
         except Exception as e:
@@ -291,8 +295,16 @@ def api_unsub_get(h, q, b):
 
 
 def api_unsub_add(h, q, b):
-    added, total = mailer.add_unsubscribes(b.get("text", ""))
+    note = f"Bounced (undeliverable), added {datetime.now():%Y-%m-%d}" if b.get("bounced") is True else ""
+    added, total = mailer.add_unsubscribes(b.get("text", ""), note=note)
     return {"added": added, "total": total}
+
+
+def api_bounces(h, q, b):
+    client = mailer.make_client()
+    if not client.can_read_mail():
+        raise mailer.UserError("First allow Carrier Mailer to read bounce notices (button above).")
+    return mailer.find_bounces(client)
 
 
 def api_upload_list(h, q, raw):
@@ -345,6 +357,7 @@ ROUTES = {
     ("GET", "/api/history"): api_history,
     ("GET", "/api/unsubscribes"): api_unsub_get,
     ("POST", "/api/unsubscribes"): api_unsub_add,
+    ("POST", "/api/bounces"): api_bounces,
     ("POST", "/api/upload-list"): api_upload_list,
     ("POST", "/api/attachment"): api_attachment,
     ("POST", "/api/attachment/remove"): api_attachment_remove,

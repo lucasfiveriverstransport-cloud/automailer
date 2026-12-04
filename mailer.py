@@ -11,7 +11,7 @@ import re
 import shutil
 import time
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -473,15 +473,96 @@ def load_unsubscribes():
     return found
 
 
-def add_unsubscribes(text):
+def add_unsubscribes(text, note=""):
+    """Add every address found in text. note becomes a # comment line above them."""
     existing = load_unsubscribes()
     new = sorted({e.lower() for e in EMAIL_RE.findall(text or "")} - existing)
     if new:
         current = UNSUB.read_text(encoding="utf-8-sig") if UNSUB.exists() else ""
         prefix = "" if not current or current.endswith("\n") else "\n"
+        if note:
+            prefix += f"# {note}\n"
         with UNSUB.open("a", encoding="utf-8") as f:
             f.write(prefix + "\n".join(new) + "\n")
     return new, len(existing) + len(new)
+
+
+# ------------------------------------------------------------------ bounces
+BOUNCE_SUBJECT_RE = re.compile(
+    r"undeliver|not (?:be )?delivered|couldn't be delivered|delivery (?:status notification \(failure|failure|"
+    r"has failed|failed|problem)|mail delivery failed|failure notice|returned mail|returned to sender|non-?delivery",
+    re.I)
+NOT_BOUNCE_SUBJECT_RE = re.compile(r"^\s*(?:delivered|read|relayed|delivery receipt|automatic reply|out of office)\b"
+                                   r"|\bdelay(?:ed)?\b|\bwarning\b|still trying|will retry", re.I)
+BOUNCE_SENDER_RE = re.compile(r"^(?:postmaster|mailer-daemon|mail-daemon|microsoftexchange[0-9a-f]*)@", re.I)
+SOFT_BOUNCE_RE = re.compile(r"\b4\.\d{1,3}\.\d{1,3}\b|quota|mailbox (?:is )?full|insufficient (?:storage|space)|"
+                            r"temporar|try again later", re.I)
+_NDR_CUT_RE = re.compile(r"original message headers|-{3,}\s*original message|^received:\s", re.I | re.M)
+_REMOTE_SAID_RE = re.compile(r"remote server returned '([^']+)'", re.I)
+_SMTP_CODE_RE = re.compile(r"\b[45]\d\d\b[ -]+\(?[45]\.\d{1,3}\.\d{1,3}\b")
+_REASON_HINT_RE = re.compile(r"wasn't found|does not exist|doesn't exist|no such|unknown|rejected|not found|"
+                             r"unavailable|disabled|inactive|quota|full|blocked|refused|invalid|"
+                             r"couldn't be delivered|could not be delivered|failed", re.I)
+
+
+def is_bounce_notice(subject, sender):
+    """True for an 'Undeliverable' style notice; false for replies, auto-replies, delays, receipts."""
+    subject = subject or ""
+    if NOT_BOUNCE_SUBJECT_RE.search(subject) and not re.search(r"undeliver|fail", subject, re.I):
+        return False
+    return bool(BOUNCE_SUBJECT_RE.search(subject) or BOUNCE_SENDER_RE.match(sender or ""))
+
+
+def bounce_reason(text, subject=""):
+    """A short, human-readable reason from a bounce notice."""
+    head = _NDR_CUT_RE.split(text or "", 1)[0]
+    lines = [" ".join(line.split()) for line in head.splitlines()]
+    lines = [line for line in lines if line and len(line) < 400]
+    for line in lines:
+        if m := _REMOTE_SAID_RE.search(line):
+            return m.group(1)[:180]
+    for pattern in (_SMTP_CODE_RE, _REASON_HINT_RE):
+        for line in lines:
+            if pattern.search(line):
+                return line[:180]
+    return ("Bounce notice: " + subject)[:180]
+
+
+def find_bounces(client, since=None):
+    """Read bounce notices in the inbox (and junk) since the first send of the last 30 days and
+    match them to carriers that were emailed. Only notices are opened; other mail is not read."""
+    sent_rows = [r for r in read_log() if r["status"] == "sent"]
+    sent = {}
+    for r in sent_rows:
+        sent.setdefault(r["email"].lower(), set()).update(p for p in r["port"].split(" / ") if p)
+    if since is None:
+        cutoff = datetime.now() - timedelta(days=30)
+        recent = [t for t in (datetime.fromisoformat(r["timestamp"]) for r in sent_rows) if t >= cutoff]
+        since = min(recent) - timedelta(hours=1) if recent else cutoff
+    since_utc = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    unsub = load_unsubscribes()
+    found, checked, notices, unmatched = {}, 0, 0, 0
+    for folder in ("inbox", "junkemail"):
+        for msg in client.iter_messages(folder, since_utc):
+            checked += 1
+            subject = msg.get("subject") or ""
+            sender = ((msg.get("from") or {}).get("emailAddress") or {}).get("address") or ""
+            if not is_bounce_notice(subject, sender):
+                continue
+            notices += 1
+            text = client.message_text(msg["id"])
+            emails = {e.lower() for e in EMAIL_RE.findall(subject + "\n" + text)} & sent.keys()
+            if not emails:
+                unmatched += 1
+                continue
+            reason = bounce_reason(text, subject)
+            when = msg.get("receivedDateTime") or ""
+            for e in emails:
+                if e not in found or when > found[e]["date"]:
+                    found[e] = {"email": e, "ports": sorted(sent[e]), "reason": reason, "date": when,
+                                "soft": bool(SOFT_BOUNCE_RE.search(reason)), "listed": e in unsub}
+    return {"since": since.strftime("%b %d, %Y %H:%M"), "checked": checked, "notices": notices,
+            "unmatched": unmatched, "bounces": sorted(found.values(), key=lambda b: b["email"])}
 
 
 def read_log():

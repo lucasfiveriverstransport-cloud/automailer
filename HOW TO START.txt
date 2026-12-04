@@ -55,6 +55,19 @@ SENDING EMAILS (every time)
    Keep the black window open until it says Finished.
 
 
+REMOVING EMAILS THAT BOUNCE (after each big send)
+-------------------------------------------------
+Addresses that do not work send you back an "Undeliverable" email.
+1. Do-not-email list tab > "Find bounced emails".
+   (First time only: press "Allow reading bounce notices", then click Accept on
+   the Microsoft page. Only bounce notices are opened, nothing else.)
+2. Check the list. Ticked addresses will be blocked. "Mailbox full" ones may be
+   temporary, so they are not ticked.
+3. Press "Add ... ticked addresses to the do-not-email list".
+   They are never emailed again, by any send.
+Bounces can arrive for a few hours after a send, so check again later too.
+
+
 HOW IT WORKS
 ------------
 - Carrier list: the emails come from your carrier Excel file. To use an updated
