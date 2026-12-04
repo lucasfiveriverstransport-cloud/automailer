@@ -95,7 +95,8 @@ def cmd_send(args):
     print(f"Services : {', '.join(plan['services']) if plan['services'] else 'all'}")
     print(f"Template : {plan['template']['path'].name}" + (f"   Attachments: {', '.join(names)}" if names else ""))
     if plan["fields"]:
-        print("Details  : " + "; ".join(f"{mailer.field_label(f)} = {plan['values'].get(f, '(missing)')}"
+        print("Details  : " + "; ".join(f"{mailer.field_label(f)} = "
+                                        f"{plan['values'].get(f) or ('(optional)' if f in plan['optional'] else '(missing)')}"
                                         for f in plan["fields"]))
     print(f"Addresses: {len(plan['recips'])} unique  ({plan['n_done']} already sent in this campaign, "
           f"{plan['n_unsub']} unsubscribed)")
@@ -115,7 +116,7 @@ def cmd_send(args):
             print("  - " + p)
 
     if args.test_to:
-        missing = [f for f in plan["fields"] if not plan["values"].get(f)]
+        missing = [f for f in plan["fields"] if not plan["values"].get(f) and f not in plan["optional"]]
         if missing:
             sys.exit("\nNot sending the test: add the shipment details first, e.g. "
                      + " ".join(f'--field "{f}=..."' for f in missing))

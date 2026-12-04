@@ -4,6 +4,8 @@ Start it by double-clicking "Start Carrier Mailer.bat" (or: python web_app.py).
 It opens http://localhost:8765 in your browser. Only this computer can reach it.
 Keep the black window open while you use it; closing it stops the program.
 """
+import csv
+import io
 import json
 import math
 import secrets
@@ -30,7 +32,8 @@ UI_FILE = HERE / "ui" / "index.html"
 API_TOKEN = secrets.token_urlsafe(24)  # put into the page; required on every API call
 ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}  # blocks DNS-rebinding tricks
 MAX_UPLOAD = 30 * 1024 * 1024
-RAW_BODY_PATHS = {"/api/upload-list", "/api/attachment", "/api/template-file"}
+RAW_BODY_PATHS = {"/api/list/upload", "/api/attachment", "/api/template-file"}
+MAX_KEPT_ATTACHMENTS = 40
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
        "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 CHECK_MINUTES = 20  # how often failed sends and bounces are checked while the program is open
@@ -45,6 +48,7 @@ class App:
     attachments = {}                         # id -> {"name", "data"}
     check = {"running": False, "time": "", "message": "", "error": ""}  # last failed/bounced check
     check_wake = threading.Event()           # set to run the automatic check now (e.g. after a send)
+    pending_list = None                      # an uploaded carrier file waiting for "Use this list"
 
 
 # ------------------------------------------------------------------ helpers
@@ -190,12 +194,16 @@ def api_state(h, q, b):
         "today": {"sent": mailer.sent_today(), "cap": s["daily_cap"]},
         "job": job_public(),
         "ports": [], "list": None, "list_error": "",
+        "can_undo_list": extract_emails.latest_backup() is not None,
+        "services_all": [],
     }
     if out["user"]:
         out["can_read_mail"] = mailer.make_client(s).can_read_mail()
     try:
-        out["ports"] = mailer.port_counts(mailer.load_rows())
+        rows = mailer.load_rows()
+        out["ports"] = mailer.port_counts(rows)
         out["list"] = mailer.list_info()
+        out["services_all"] = sorted({r["service"] for r in rows}, key=str.casefold)
     except mailer.UserError as e:
         out["list_error"] = str(e)
     return out
@@ -261,6 +269,9 @@ def api_test(h, q, b):
     if not mailer.EMAIL_RE.fullmatch(to):
         raise mailer.UserError("Enter a valid email address for the test.")
     plan = plan_from(b)
+    missing = [p for p in plan["problems"] if p.startswith("Fill in")]
+    if missing:
+        raise mailer.UserError(" ".join(missing))
     client = mailer.make_client()
     who, _ = client.me()
     mailer.send_test(client, plan, to)
@@ -279,6 +290,7 @@ def api_send(h, q, b):
                                "or today's limit is used up).")
     if b.get("confirm_count") != n:
         raise mailer.UserError(f"The numbers changed since your preview (now {n}). Please preview again.")
+    mailer.SendLog().close()  # fail now (in plain words) if sent_log.csv is locked by Excel
     client = mailer.make_client()
     who, _ = client.me()  # fail now, not after starting, if the sign-in is missing
     job = {"id": uuid.uuid4().hex[:8], "campaign": plan["campaign"], "port": plan["ports"][0],
@@ -371,28 +383,143 @@ def api_bad_remove(h, q, b):
     return api_bad_get(h, q, b)
 
 
-def api_upload_list(h, q, raw):
-    if not raw.startswith(b"PK"):
-        raise mailer.UserError("That does not look like an Excel .xlsx file.")
-    dest = HERE / "carrier_list.xlsx"
-    tmp = dest.with_suffix(".uploading")
-    tmp.write_bytes(raw)
+def _list_check(port=""):
+    p = App.pending_list
+    if not p:
+        raise mailer.UserError("Choose the file again: the upload is no longer available.")
     try:
-        with mailer._bad_lock:  # leave out addresses that failed or bounced before
-            summary = extract_emails.rebuild(tmp, exclude=mailer.blocked_emails())
-            mailer.backup_removed(summary.pop("excluded_rows"))
-    except ValueError as e:
-        tmp.unlink(missing_ok=True)
+        records, summary = extract_emails.read_file(p["filename"], p["raw"], port)
+    except extract_emails.ListError as e:
         raise mailer.UserError(str(e)) from None
-    tmp.replace(dest)
-    return summary
+    current = extract_emails.load_current()
+    have = {(r["port"].casefold(), r["service"].casefold(), r["email"]) for r in current}
+    known_ports = {r["port"].casefold() for r in current}
+    blocked = mailer.blocked_emails()
+    summary.update({
+        "blocked": len({r["email"] for r in records if r["email"] in blocked}),
+        "new_blocked_rows": sum(1 for r in records if r["email"] in blocked
+                                and (r["port"].casefold(), r["service"].casefold(), r["email"]) not in have),
+        "id": p["id"], "filename": p["filename"], "port": port,
+        "new_rows": sum(1 for r in records if (r["port"].casefold(), r["service"].casefold(), r["email"]) not in have),
+        "new_ports": [x["name"] for x in summary["port_list"] if x["name"].casefold() not in known_ports],
+        "current_rows": len(current),
+    })
+    return records, summary
+
+
+def api_list_upload(h, q, raw):
+    name = Path(urllib.parse.unquote(h.headers.get("X-Filename", "") or "")).name or "carriers.csv"
+    App.pending_list = {"id": uuid.uuid4().hex, "filename": name, "raw": raw}
+    return _list_check(q.get("port", "").strip())[1]
+
+
+def api_list_check(h, q, b):
+    if not App.pending_list or b.get("id") != App.pending_list["id"]:
+        raise mailer.UserError("Choose the file again: the upload is no longer available.")
+    return _list_check((b.get("port") or "").strip())[1]
+
+
+def api_list_apply(h, q, b):
+    if not App.pending_list or b.get("id") != App.pending_list["id"]:
+        raise mailer.UserError("Choose the file again: the upload is no longer available.")
+    mode = b.get("mode")
+    if mode not in ("add", "replace"):
+        raise mailer.UserError("Choose whether to add these carriers or replace the whole list.")
+    records, summary = _list_check((b.get("port") or "").strip())
+    if summary["needs_port"] or not records:
+        raise mailer.UserError("Type the port these carriers are for first.")
+    with mailer._bad_lock:  # leave out addresses that failed or bounced before
+        records, left_out = extract_emails.drop_excluded(records, mailer.blocked_emails())
+        final = extract_emails.merge(extract_emails.load_current(), records) if mode == "add" else records
+        try:
+            result = extract_emails.write_lists(final)
+        except extract_emails.ListError as e:
+            raise mailer.UserError(str(e)) from None
+        mailer.backup_removed(left_out)  # so "Put back" can restore them
+    p = App.pending_list
+    if p["raw"].startswith(b"PK") and mode == "replace":
+        try:
+            (HERE / "carrier_list.xlsx").write_bytes(p["raw"])  # keep the last workbook, as before
+        except OSError:
+            pass
+    App.pending_list = None
+    result["mode"] = mode
+    result["added"] = summary["new_rows"] - summary["new_blocked_rows"]
+    result["excluded"] = len({r["email"] for r in left_out})
+    return result
+
+
+def api_list_add_one(h, q, b):
+    email = (b.get("email") or "").strip().lower()
+    port = extract_emails.clean_port(b.get("port") or "")
+    if not mailer.EMAIL_RE.fullmatch(email):
+        raise mailer.UserError("Type a valid email address, like dispatch@carrier.com.")
+    if not port:
+        raise mailer.UserError("Type or choose the port this carrier serves.")
+    service = extract_emails.clean_label(b.get("service") or "") or extract_emails.DEFAULT_SERVICE
+    name = extract_emails.clean_label(b.get("name") or "")
+    current = extract_emails.load_current()
+    # use the existing spelling of a port/service, so "savannah, ga" joins "Savannah, GA"
+    ports = {r["port"].casefold(): r["port"] for r in current}
+    services = {r["service"].casefold(): r["service"] for r in current}
+    port, service = ports.get(port.casefold(), port), services.get(service.casefold(), service)
+    if service.islower():
+        service = service.title()  # "hazmat" -> "Hazmat" for a brand-new service type
+    if email in mailer.blocked_emails():
+        raise mailer.UserError(f"{email} was taken off the list because it failed or bounced. "
+                               "Use Put back on the Bounced & do-not-email tab if that was a mistake.")
+    if any((r["port"], r["service"], r["email"]) == (port, service, email) for r in current):
+        raise mailer.UserError(f"{email} is already listed under {port} / {service}.")
+    try:
+        extract_emails.write_lists(extract_emails.merge(current, [{"port": port, "service": service,
+                                                                   "email": email, "name": name}]))
+    except extract_emails.ListError as e:
+        raise mailer.UserError(str(e)) from None
+    return {"message": f"Added {email} to {port} ({service})."}
+
+
+def api_list_undo(h, q, b):
+    src = extract_emails.latest_backup()
+    if not src:
+        raise mailer.UserError("There is no earlier version of the carrier list to go back to.")
+    try:
+        with src.open(encoding="utf-8-sig", newline="") as f:
+            records = [{k: (r.get(k) or "").strip() for k in extract_emails.FIELDS} for r in csv.DictReader(f)]
+        with mailer._bad_lock:  # addresses that failed or bounced since then stay off
+            records, left_out = extract_emails.drop_excluded(records, mailer.blocked_emails())
+            extract_emails.write_lists(records, backup=False)
+            mailer.backup_removed(left_out)
+    except extract_emails.ListError as e:
+        raise mailer.UserError(str(e)) from None
+    src.unlink(missing_ok=True)
+    return {"message": "Went back to the previous carrier list."}
+
+
+def api_list_download(h, q, b):
+    rows = extract_emails.load_current()
+    out = io.StringIO()
+    w = csv.DictWriter(out, fieldnames=extract_emails.FIELDS)
+    w.writeheader()
+    w.writerows(rows)
+    return {"filename": "carrier_list.csv", "csv": out.getvalue()}
+
+
+def api_list_example(h, q, b):
+    return {"filename": "carrier_list_example.csv", "csv": (
+        "port,service,email,name\r\n"
+        "\"Savannah, GA\",Legal Weight,dispatch@examplecarrier.com,Example Carrier LLC\r\n"
+        "\"Savannah, GA\",Hazmat,quotes@examplehaz.com,Example Haz Trucking\r\n"
+        "\"Charleston, SC\",Overweight,rates@exampleow.com,\r\n")}
 
 
 def api_attachment(h, q, raw):
     name = Path(urllib.parse.unquote(h.headers.get("X-Filename", "") or "file")).name.strip() or "file"
-    used = sum(len(a["data"]) for a in App.attachments.values())
-    if used + len(raw) > mailer.MAX_ATTACH_BYTES:
-        raise mailer.UserError("Attachments must add up to 3 MB or less.")
+    if not raw:
+        raise mailer.UserError(f"{name} is empty.")
+    if len(raw) > mailer.MAX_ATTACH_BYTES:
+        raise mailer.UserError(f"{name} is too big: attachments must add up to 3 MB or less per email.")
+    while len(App.attachments) >= MAX_KEPT_ATTACHMENTS:  # forget files from long-closed pages
+        App.attachments.pop(next(iter(App.attachments)))
     att_id = uuid.uuid4().hex
     App.attachments[att_id] = {"name": name, "data": raw}
     return {"id": att_id, "name": name, "size": len(raw)}
@@ -427,7 +554,13 @@ ROUTES = {
     ("POST", "/api/bad-emails/check"): api_bad_check,
     ("POST", "/api/bad-emails/put-back"): api_bad_put_back,
     ("POST", "/api/bad-emails/remove"): api_bad_remove,
-    ("POST", "/api/upload-list"): api_upload_list,
+    ("POST", "/api/list/upload"): api_list_upload,
+    ("POST", "/api/list/check"): api_list_check,
+    ("POST", "/api/list/apply"): api_list_apply,
+    ("POST", "/api/list/add-one"): api_list_add_one,
+    ("POST", "/api/list/undo"): api_list_undo,
+    ("GET", "/api/list/download"): api_list_download,
+    ("GET", "/api/list/example"): api_list_example,
     ("POST", "/api/attachment"): api_attachment,
     ("POST", "/api/attachment/remove"): api_attachment_remove,
 }

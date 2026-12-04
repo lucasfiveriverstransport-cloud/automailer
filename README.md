@@ -26,7 +26,8 @@ A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
 | **Templates & signature** | Write the email like in Outlook (bold, colours, fonts, lists, links, pictures), add shipment-detail boxes, attach files that always go with a template, and set up **My signature** |
 | **History** | See every campaign: how many sent, failed, when |
 | **Bounced & do-not-email** | The list of addresses that failed or bounced (taken off the carrier list automatically), **Put back** if one was a mistake; paste addresses that must never be emailed (unsubscribes) |
-| **Settings** | Microsoft app IDs, sign in or out, daily limit, upload an updated carrier Excel file |
+| **Carrier list** | Drag in an Excel or CSV file of carriers, check what was found, then **add** it to your list or **replace** the list (addresses that failed or bounced before are left out). Add one carrier by hand, download the list to edit in Excel, undo the last change |
+| **Settings** | Microsoft app IDs, sign in or out, daily limit |
 
 The first time, the **Getting ready** box at the top lists what is still needed.
 The rest of this file covers the same setup in more detail, plus the command-line
@@ -43,7 +44,7 @@ version for people who prefer typing.
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `carrier_emails.csv` | One row per port + service + email (the sender reads this) |
 | `emails_by_port.csv` | One row per port with all its emails, for copy/paste |
-| `carrier_list.xlsx` | The last Excel file uploaded in Settings |
+| `carrier_list.xlsx` | The last Excel file used to replace the carrier list |
 | `send_emails.py` | The command-line version: `ports`, `login`, `send` |
 | `outlook_graph.py` | Microsoft sign-in and sending (Microsoft Graph API) |
 | `settings.ini` | Your app IDs, the pause between emails, the daily cap |
@@ -68,9 +69,34 @@ The GitHub copy has only the program. These stay private, listed in
 To set it up on another computer after downloading the code:
 
 1. Install Python 3 (python.org), then double-click `Start Carrier Mailer.bat`.
-2. **Settings** tab: upload the carrier Excel file, paste the two Microsoft IDs,
+2. **Carrier list** tab: add the carrier Excel or CSV file. **Settings** tab: paste the two Microsoft IDs,
    and sign in.
 3. **Templates & signature** tab: set up **My signature** again.
+
+## Carrier list files
+
+The **Carrier list** tab accepts:
+
+- **A simple list** (Excel or CSV): a top row of column names, then one row per carrier, e.g.
+  `Port | Service | Email | Name`. Only an email column is needed; names such as "E-mail address",
+  "Carrier name" or "Location" are recognised. Several emails in one cell are fine. With no Port
+  column you are asked which port the carriers belong to; with no Service column they are "General".
+- **The original workbook**: one sheet per port, one column per service type.
+
+Before anything is saved you see how many carriers and ports were found and which entries were not
+valid email addresses. Every change keeps a backup in `backup\` (the last 20), and
+**Undo last change** goes back one step. Old `.xls` files must be saved as `.xlsx` or CSV first.
+
+## Templates: required and optional details
+
+In a template, `{delivery}` is a shipment detail you must fill in before sending. Optional ones:
+
+- `{notes|}`: may be left empty, and then that whole line (or table row) is left out of the email.
+- `{pickup_date|ASAP}`: may be left empty, and then the email says "ASAP".
+- `Hi {name|there},` gives "Hi there," when the carrier's name is not known.
+
+Ready-made templates: `rate_request`, `follow_up`, `hot_load` (urgent coverage) and `carrier_intro`
+(asking new carriers to work with you).
 
 ## One-time setup
 

@@ -122,6 +122,20 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
 .inline-form input { flex:1 1 240px; width:auto; padding:6px 9px; }
 #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); max-width:min(640px, 92vw); padding:12px 18px; border-radius:8px; color:#fff; background:#1d2330; box-shadow:0 6px 24px rgba(0,0,0,.2); z-index:50; }
 #toast.err { background:var(--danger); }
+.drop { border:2px dashed #b8c4d6; border-radius:12px; padding:28px 16px; text-align:center; cursor:pointer; background:#fafcff; transition:background .15s, border-color .15s; }
+.drop:hover, .drop.over { background:var(--primary-bg); border-color:var(--primary); }
+.drop .big { font-size:17px; font-weight:600; }
+.drop .icon { font-size:30px; line-height:1; margin-bottom:6px; }
+.choice { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin:14px 0 6px; }
+.choice button { text-align:left; border:1px solid #cdd3dc; border-radius:10px; background:#fff; padding:14px 16px; font:inherit; cursor:pointer; color:inherit; }
+.choice button:hover { border-color:var(--primary); background:var(--primary-bg); }
+.choice button b { display:block; font-size:16px; margin-bottom:2px; }
+.choice button.danger:hover { border-color:var(--danger); background:var(--err-bg); }
+.tag { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--ok-bg); color:var(--ok); margin-left:6px; font-weight:600; }
+.opt { color:var(--muted); font-weight:400; font-size:12px; }
+.steps { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 12px; padding:0; list-style:none; font-size:13px; color:var(--muted); }
+.steps li { padding:3px 10px; border-radius:999px; background:#eef1f5; }
+.steps li.on { background:var(--primary-bg); color:var(--primary); font-weight:600; }
 @media (max-width:760px) {
   .tpl-layout { grid-template-columns:1fr; }
   main { padding:12px; }
@@ -139,6 +153,7 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
   </div>
   <nav id="tabs">
     <button data-tab="send" class="active">Send emails</button>
+    <button data-tab="list">Carrier list</button>
     <button data-tab="templates">Templates &amp; signature</button>
     <button data-tab="history">History</button>
     <button data-tab="unsub">Bounced &amp; do-not-email</button>
@@ -231,6 +246,66 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
     <div class="card hidden" id="jobCard"></div>
   </section>
 
+  <!-- ============================== CARRIER LIST ============================== -->
+  <section data-panel="list" class="hidden">
+    <div class="card">
+      <h2>Your carrier list</h2>
+      <div id="listSummary"></div>
+      <div class="actions">
+        <button class="btn" type="button" id="listDownload">⬇ Download my list (opens in Excel)</button>
+        <button class="btn" type="button" id="listUndo">↶ Undo last change</button>
+      </div>
+      <p class="hint">Tip: download your list, change it in Excel, save it, and upload it again below with
+        <b>Replace my whole list</b>.</p>
+    </div>
+
+    <div class="card">
+      <h2>Add carriers from a file</h2>
+      <ol class="steps" id="listSteps"><li class="on">1. Choose your file</li><li>2. Check what was found</li><li>3. Add or replace</li></ol>
+      <div id="dropZone" class="drop" role="button" tabindex="0">
+        <div class="icon">📄</div>
+        <div class="big">Drag your file here, or click to choose it</div>
+        <div class="hint">Excel (.xlsx) or CSV file</div>
+      </div>
+      <input type="file" id="listInput" accept=".xlsx,.csv,.txt,text/csv" class="hidden">
+      <details>
+        <summary>What should my file look like?</summary>
+        <p>The easiest is one row per carrier, with a top row of column names:</p>
+        <div class="tablewrap" style="max-width:560px"><table>
+          <thead><tr><th>Port</th><th>Service</th><th>Email</th><th>Name</th></tr></thead>
+          <tbody><tr><td>Savannah, GA</td><td>Hazmat</td><td>dispatch@carrier.com</td><td>ABC Trucking</td></tr>
+          <tr><td>Charleston, SC</td><td>Overweight</td><td>rates@other.com</td><td></td></tr></tbody></table></div>
+        <ul>
+          <li>Only the <b>Email</b> column is required. Several emails in one cell are fine.</li>
+          <li>No <b>Port</b> column? You will be asked which port the carriers are for.</li>
+          <li>No <b>Service</b> column? They are listed as "General".</li>
+          <li>Your original workbook (one sheet per port, one column per service) works too.</li>
+        </ul>
+        <button class="btn small" type="button" id="listExample">⬇ Download an example file</button>
+      </details>
+      <div id="listCheck"></div>
+    </div>
+
+    <div class="card">
+      <h2>Add one carrier</h2>
+      <div class="row">
+        <label class="field grow"><span>Email</span>
+          <input type="email" id="oneEmail" placeholder="dispatch@carrier.com" autocomplete="off"></label>
+        <label class="field grow"><span>Port</span>
+          <input type="text" id="onePort" list="portOptions" placeholder="e.g. Savannah, GA" autocomplete="off"></label>
+      </div>
+      <div class="row">
+        <label class="field grow"><span>Service <span class="opt">(optional)</span></span>
+          <input type="text" id="oneService" list="serviceOptions" placeholder="e.g. Hazmat (empty = General)" autocomplete="off"></label>
+        <label class="field grow"><span>Carrier or contact name <span class="opt">(optional)</span></span>
+          <input type="text" id="oneName" placeholder="e.g. ABC Trucking" autocomplete="off"></label>
+      </div>
+      <button class="btn primary" type="button" id="oneAdd">Add carrier</button>
+      <datalist id="portOptions"></datalist>
+      <datalist id="serviceOptions"></datalist>
+    </div>
+  </section>
+
   <!-- ============================== TEMPLATES ============================== -->
   <section data-panel="templates" class="hidden">
     <div class="card">
@@ -298,16 +373,27 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
             <div class="insert">Filled in for each carrier:
               <button class="btn small" type="button" data-insert="{port}">{port}</button>
               <button class="btn small" type="button" data-insert="{service}">{service}</button>
-              <button class="btn small" type="button" data-insert="{name}">{name}</button>
+              <button class="btn small" type="button" data-insert="{name|there}">{name|there}</button>
               <button class="btn small" type="button" data-insert="{email}">{email}</button>
             </div>
             <div class="insert">Shipment detail box:
               <input type="text" id="newField" placeholder="e.g. delivery, weight">
+              <label class="chip" style="padding:3px 10px" title="The box may be left empty; then the whole line is left out of the email">
+                <input type="checkbox" id="newFieldOpt"> optional</label>
               <button class="btn small" type="button" id="newFieldBtn">Insert</button>
             </div>
-            <p class="hint">A shipment detail like <code>{delivery}</code> becomes a box on the Send emails tab, which you
-              fill in for each shipment. <code>{port}</code> becomes "Savannah, GA", <code>{service}</code> becomes
-              "Hazmat", <code>{name}</code> is the contact's name when known (often blank).</p>
+            <details class="hint">
+              <summary>How do these work?</summary>
+              <ul>
+                <li><code>{delivery}</code> becomes a box on the Send emails tab, which you fill in for each shipment.</li>
+                <li><code>{notes|}</code> is an <b>optional</b> box: leave it empty and that whole line (or table row) is
+                  left out of the email.</li>
+                <li><code>{pickup_date|ASAP}</code> is optional too: left empty, the email says "ASAP".</li>
+                <li><code>{port}</code> becomes "Savannah, GA", <code>{service}</code> becomes "Hazmat".</li>
+                <li><code>{name}</code> is the carrier's name when known (often blank), so write
+                  <code>Hi {name|there},</code> to get "Hi there," when there is no name.</li>
+              </ul>
+            </details>
           </div>
           <div id="tplWarn"></div>
           <div class="field" id="tplFilesBox">
@@ -414,15 +500,6 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
       </details>
     </div>
 
-    <div class="card">
-      <h2>Carrier list</h2>
-      <div id="listInfo"></div>
-      <div class="actions">
-        <button class="btn" type="button" id="uploadBtn">Upload updated Excel file</button>
-        <span class="hint" style="margin:0">Same layout as now: one sheet per port, one column per service.</span>
-      </div>
-      <input type="file" id="uploadInput" accept=".xlsx" class="hidden">
-    </div>
   </section>
 </main>
 
@@ -437,7 +514,7 @@ const $ = (id) => document.getElementById(id);
 const S = { state: null, preview: null, previewReq: null, attachments: [], jobTimer: null, loginTimer: null,
             portsKey: "", tplInfo: null, tplInfoName: null, sigTouched: false,
             tplLoaded: null, tplWasText: false, editorOpened: false, editorDirty: false,
-            savedRange: null, pickedImg: null, settingsDirty: false, bad: null };
+            savedRange: null, pickedImg: null, settingsDirty: false, bad: null, listCheck: null };
 
 // ---------------------------------------------------------------- helpers
 function h(tag, props, ...kids) {
@@ -492,6 +569,7 @@ function showTab(name) {
   document.querySelectorAll("[data-panel]").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== name));
   if (name === "history") loadHistory();
   if (name === "unsub") { loadUnsub(); loadBad(); }
+  if (name === "list") renderListTab();
   if (name === "templates") {
     renderTplList();
     if (!S.editorOpened) {
@@ -516,6 +594,7 @@ async function refreshState() {
   renderSigOption(st);
   renderSettings(st);
   renderBounceBox();
+  renderListTab();
   renderJob(st.job);
   if (st.job && st.job.running) startJobPolling();
   await syncTplInfo();
@@ -539,8 +618,8 @@ $("userPill").addEventListener("click", () => { if (!S.state || !S.state.user) s
 
 function renderChecklist(st) {
   const items = [
-    [!!st.list, st.list ? `Carrier list loaded: ${fmt(st.list.ports)} ports, ${fmt(st.list.unique_emails)} email addresses.`
-                        : "Upload the carrier Excel file (Settings tab).", "settings"],
+    [!!st.list, st.list ? `Carrier list loaded: ${fmt(st.list.ports)} port${st.list.ports === 1 ? "" : "s"}, ${fmt(st.list.unique_emails)} email addresses.`
+                        : "Add your carrier list (Carrier list tab): an Excel or CSV file of carrier emails.", "list"],
     [st.ids_ok, st.ids_ok ? "Microsoft app connected."
                           : "Connect the Microsoft app: paste its two IDs in Settings (one time, about 5 minutes).", "settings"],
     [!!st.user, st.user ? `Signed in as ${st.user.email}.` : "Sign in to Microsoft (Settings tab).", "settings"],
@@ -560,7 +639,8 @@ function renderPorts(st) {
   if (key === S.portsKey) return;
   S.portsKey = key;
   filterPorts();
-  if (!st.ports.length) $("portHint").textContent = st.list_error || "No ports found.";
+  if (!st.ports.length) $("portHint").replaceChildren(st.list_error || "No ports found. ",
+    h("button", { class: "btn link", type: "button", text: " Add your carriers", onclick: () => showTab("list") }));
 }
 function filterPorts() {
   const sel = $("portSelect"), q = $("portSearch").value.trim().toLowerCase();
@@ -610,12 +690,32 @@ $("editTplBtn").addEventListener("click", guard(async () => {
   if (name) await openEditor(name);
 }));
 
+// examples and suggestions for common shipment details (any other name just gets a plain box)
+const FIELD_HELP = {
+  shipment_type: { ph: "e.g. Import", list: ["Import", "Export", "Legal Weight", "Overweight", "Hazmat", "Reefer", "Transload"] },
+  delivery: { ph: "City, State (and ZIP), e.g. Atlanta, GA 30336" },
+  equipment: { ph: "e.g. 40' HC", list: ["20' STD", "40' STD", "40' HC", "45' HC", "20' Reefer", "40' Reefer",
+    "20' Flat rack", "40' Flat rack", "40' Open top", "53' Dry van"] },
+  commodity: { ph: "e.g. Furniture, non-haz" },
+  weight: { ph: "e.g. 42,000 lbs" },
+  containers: { ph: "e.g. 3 x 40' HC" },
+  ready_date: { ph: "e.g. Mon 12/8" }, pickup_date: { ph: "e.g. today, or Mon 12/8" },
+  reply_by: { ph: "e.g. 3 PM today" },
+  notes: { ph: "Anything else the carrier should know" },
+};
 function renderFields() {
-  const fields = S.tplInfo ? S.tplInfo.fields : [];
+  const fields = S.tplInfo ? [...S.tplInfo.fields].sort((a, b) => a.optional - b.optional) : [];
   const old = {};
   document.querySelectorAll("#fieldsGrid input").forEach(i => { old[i.dataset.field] = i.value; });
-  $("fieldsGrid").replaceChildren(...fields.map(f => h("label", { class: "field" }, h("span", { text: f.label }),
-    h("input", { type: "text", "data-field": f.name, value: old[f.name] || "", oninput: hidePreview }))));
+  $("fieldsGrid").replaceChildren(...fields.map(f => {
+    const help = FIELD_HELP[f.name] || {};
+    const listId = help.list ? "fl_" + f.name : null;
+    return h("label", { class: "field" },
+      h("span", {}, f.label, f.optional ? h("span", { class: "opt", text: " (optional)" }) : null),
+      h("input", { type: "text", "data-field": f.name, value: old[f.name] || "", oninput: hidePreview,
+        placeholder: help.ph || (f.optional ? "Leave empty to skip" : ""), list: listId, autocomplete: "off" }),
+      listId ? h("datalist", { id: listId }, help.list.map(v => h("option", { value: v }))) : null);
+  }));
   $("fieldsBox").classList.toggle("hidden", !fields.length);
 }
 function renderTplFilesNote() {
@@ -647,6 +747,7 @@ $("attachBtn").addEventListener("click", () => $("attachInput").click());
 $("attachInput").addEventListener("change", guard(async (ev) => {
   for (const file of ev.target.files) {
     const used = S.attachments.reduce((n, a) => n + a.size, 0);
+    if (!file.size) { toast(`${file.name} is empty.`, true); continue; }
     if (used + file.size > 3 * 1024 * 1024) { toast(`${file.name} is too big: attachments must add up to 3 MB or less.`, true); continue; }
     S.attachments.push(await api("/api/attachment", { method: "POST", raw: file, headers: uploadHeaders(file) }));
   }
@@ -975,7 +1076,7 @@ $("newFieldBtn").addEventListener("click", () => {
   const name = $("newField").value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   if (!/^[a-z_][a-z0-9_]*$/.test(name)) return toast("Type a short name for the detail, like delivery or weight.", true);
   if (BUILTIN.includes(name)) return toast(`{${name}} is filled in automatically; use the button above.`, true);
-  exec("insertText", `{${name}}`);
+  exec("insertText", $("newFieldOpt").checked ? `{${name}|}` : `{${name}}`);
   $("newField").value = "";
 });
 
@@ -987,7 +1088,7 @@ function checkTplWarnings() {
   if (found.length) kids.push(h("div", { class: "notice warn", text:
     `Replace these with your real details before sending: ${found.join(", ")}` }));
   if (!sig) {
-    const fields = [...new Set([...text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map(m => m[1]).filter(f => !BUILTIN.includes(f)))];
+    const fields = [...new Set([...text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)(?:\|[^{}<>\n]*)?\}/g)].map(m => m[1]).filter(f => !BUILTIN.includes(f)))];
     if (fields.length) kids.push(h("div", { class: "notice info", text:
       `Shipment detail boxes in this template: ${fields.map(label).join(", ")}. You fill these in on the Send emails tab.` }));
   }
@@ -1182,9 +1283,6 @@ function renderSettings(st) {
   $("loginBtn").disabled = !st.ids_ok || st.login.running;
   $("loginBtn").textContent = st.user ? "Sign in with a different account" : "Sign in to Microsoft";
   $("logoutBtn").classList.toggle("hidden", !st.user);
-  $("listInfo").replaceChildren(st.list
-    ? h("p", { style: "margin-top:0", text: `${fmt(st.list.ports)} ports, ${fmt(st.list.unique_emails)} email addresses. Last updated ${st.list.updated}.` })
-    : h("div", { class: "notice warn", text: st.list_error }));
 }
 ["setClient", "setTenant", "setCap", "setDelay"].forEach(id => $(id).addEventListener("input", () => { S.settingsDirty = true; }));
 $("saveSettings").addEventListener("click", guard(async () => {
@@ -1221,18 +1319,173 @@ $("logoutBtn").addEventListener("click", guard(async () => {
   await api("/api/logout", { method: "POST" });
   await refreshState(); toast("Signed out.");
 }));
-$("uploadBtn").addEventListener("click", () => $("uploadInput").click());
-$("uploadInput").addEventListener("change", guard(async (ev) => {
+// ---------------------------------------------------------------- carrier list
+function saveText(filename, text) {
+  const url = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" }));
+  const a = h("a", { href: url, download: filename });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function renderListTab() {
+  const st = S.state;
+  if (!st) return;
+  const box = $("listSummary");
+  if (st.list) {
+    box.replaceChildren(
+      h("div", { class: "stats" },
+        h("div", { class: "stat main" }, h("b", { text: fmt(st.list.unique_emails) }), h("span", { text: "carrier email addresses" })),
+        h("div", { class: "stat" }, h("b", { text: fmt(st.list.ports) }), h("span", { text: "ports" })),
+        h("div", { class: "stat" }, h("b", { text: fmt(st.services_all.length) }), h("span", { text: "service types" }))),
+      h("p", { class: "hint", style: "margin-top:0", text: `Last changed ${st.list.updated}.` }),
+      h("details", {}, h("summary", { text: "See every port" }),
+        h("div", { class: "tablewrap" }, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", { text: "Port" }), h("th", { class: "num", text: "Carriers" }))),
+          h("tbody", {}, st.ports.map(p => h("tr", {}, h("td", { text: p.name }), h("td", { class: "num", text: fmt(p.count) }))))))));
+  } else {
+    box.replaceChildren(h("div", { class: "notice warn", text: "You have no carrier list yet. Add one from a file below." }));
+  }
+  $("listDownload").disabled = !st.list;
+  $("listUndo").disabled = !st.can_undo_list;
+  $("portOptions").replaceChildren(...st.ports.map(p => h("option", { value: p.name })));
+  $("serviceOptions").replaceChildren(...st.services_all.map(v => h("option", { value: v })));
+}
+function setListStep(n) {
+  [...$("listSteps").children].forEach((li, i) => li.classList.toggle("on", i === n - 1));
+}
+async function afterListChange(message) {
+  S.portsKey = "";
+  hidePreview();
+  await refreshState();
+  renderListTab();
+  const port = $("portSelect").value;
+  if (port) await onPortChange().catch(() => {});
+  toast(message);
+}
+
+async function uploadListFile(file) {
+  if (!file) return;
+  if (file.size > 25 * 1024 * 1024) throw new Error("That file is too big (over 25 MB).");
+  $("listCheck").replaceChildren(h("div", { class: "notice info", text: `Reading ${file.name}…` }));
+  try {
+    S.listCheck = await api("/api/list/upload", { method: "POST", raw: file, headers: uploadHeaders(file) });
+  } catch (e) {
+    $("listCheck").replaceChildren(h("div", { class: "notice err", text: e.message }));
+    setListStep(1);
+    throw e;
+  }
+  renderListCheck();
+}
+async function recheckList(port) {
+  S.listCheck = await api("/api/list/check", { method: "POST", body: { id: S.listCheck.id, port } });
+  renderListCheck();
+}
+function renderListCheck() {
+  const c = S.listCheck, box = $("listCheck");
+  if (!c) { setListStep(1); return box.replaceChildren(); }
+  setListStep(c.needs_port ? 2 : 3);
+  const kids = [h("h3", { style: "margin-top:16px", text: `What we found in ${c.filename}` })];
+
+  if (c.needs_port || c.no_port) {
+    const input = h("input", { type: "text", list: "portOptions", value: c.port || "", placeholder: "e.g. Savannah, GA" });
+    const go = h("button", { class: "btn primary", type: "button", text: "Continue" });
+    const run = guard(async () => {
+      if (!input.value.trim()) return toast("Type the port name first.", true);
+      await busy(go, "Checking…", () => recheckList(input.value.trim()));
+    });
+    go.addEventListener("click", run);
+    input.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+    kids.push(h("div", { class: "notice warn" },
+      h("b", { text: c.needs_port ? "Which port are these carriers for?" : `${fmt(c.no_port)} rows have no port.` }),
+      h("div", { text: c.needs_port ? "Your file has no Port column, so type the port they all belong to."
+                                     : "Type a port to add them under it, or carry on without them." }),
+      h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, input), go)));
+    if (c.needs_port) { box.replaceChildren(...kids, cancelListBtn()); input.focus(); return; }
+  }
+
+  kids.push(h("div", { class: "stats" },
+    h("div", { class: "stat main" }, h("b", { text: fmt(c.unique_emails) }), h("span", { text: "carrier email addresses" })),
+    h("div", { class: "stat" }, h("b", { text: fmt(c.ports) }), h("span", { text: c.ports === 1 ? "port" : "ports" })),
+    h("div", { class: "stat" }, h("b", { text: fmt(c.new_rows) }), h("span", { text: "not on your list yet" }))));
+  if (c.bad_count) kids.push(h("div", { class: "notice warn" },
+    `${fmt(c.bad_count)} entr${c.bad_count === 1 ? "y was" : "ies were"} not a valid email address and will be left out, for example: `,
+    h("b", { text: c.bad_examples.slice(0, 4).join(" · ") })));
+  if (c.blocked) kids.push(h("div", { class: "notice info", text:
+    `${fmt(c.blocked)} address${c.blocked === 1 ? "" : "es"} in this file failed or bounced before and will be left out. ` +
+    "See the Bounced & do-not-email tab to put one back." }));
+  if (c.skipped_sheets.length) kids.push(h("div", { class: "notice info", text:
+    `Left out sheet${c.skipped_sheets.length === 1 ? "" : "s"} ${c.skipped_sheets.join(", ")}: the sheet name is not a port.` }));
+  kids.push(h("details", { open: c.ports <= 6 }, h("summary", { text: "Ports in this file" }),
+    h("div", { class: "tablewrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", { text: "Port" }), h("th", { class: "num", text: "Carriers" }))),
+      h("tbody", {}, c.port_list.map(p => h("tr", {},
+        h("td", {}, p.name, c.new_ports.includes(p.name) && c.current_rows ? h("span", { class: "tag", text: "new port" }) : null),
+        h("td", { class: "num", text: fmt(p.count) }))))))),
+    h("details", {}, h("summary", { text: "First few rows, as they will be saved" }),
+      h("div", { class: "tablewrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["Port", "Service", "Email", "Name"].map(t => h("th", { text: t })))),
+        h("tbody", {}, c.sample.map(r => h("tr", {}, [r.port, r.service, r.email, r.name].map(t => h("td", { text: t })))))))));
+
+  const apply = (mode) => guard(async () => {
+    if (mode === "replace" && c.current_rows &&
+        !confirm(`Replace your whole carrier list (${fmt(c.current_rows)} entries) with the ${fmt(c.rows)} entries in ${c.filename}?\n\n` +
+                 "Carriers that are not in this file will no longer be emailed. You can undo this with \"Undo last change\".")) return;
+    const res = await api("/api/list/apply", { method: "POST", body: { id: c.id, mode, port: c.port || "" } });
+    S.listCheck = null; renderListCheck();
+    await afterListChange(mode === "add"
+      ? `Added ${fmt(res.added)} new entr${res.added === 1 ? "y" : "ies"}. Your list now has ${fmt(res.unique_emails)} email addresses.` +
+        (res.excluded ? ` Left out ${fmt(res.excluded)} that failed or bounced before.` : "")
+      : `Carrier list ${c.current_rows ? "replaced" : "saved"}: ${fmt(res.ports)} port${res.ports === 1 ? "" : "s"}, ${fmt(res.unique_emails)} email addresses.` +
+        (res.excluded ? ` Left out ${fmt(res.excluded)} that failed or bounced before.` : ""));
+  });
+  const choice = c.current_rows
+    ? h("div", { class: "choice" },
+        h("button", { type: "button", onclick: apply("add") }, h("b", { text: "➕ Add to my current list" }),
+          h("span", { class: "hint", text: `Keeps everyone already on your list and adds the ${fmt(c.new_rows)} new entries.` })),
+        h("button", { type: "button", class: "danger", onclick: apply("replace") }, h("b", { text: "🔄 Replace my whole list" }),
+          h("span", { class: "hint", text: `Your current list (${fmt(c.current_rows)} entries) is swapped for this file. You can undo it.` })))
+    : h("div", { class: "choice" }, h("button", { type: "button", onclick: apply("replace") },
+        h("b", { text: "✔ Use this list" }), h("span", { class: "hint", text: "Save these carriers as your carrier list." })));
+  box.replaceChildren(...kids, choice, cancelListBtn());
+}
+function cancelListBtn() {
+  return h("button", { class: "btn small", type: "button", text: "Cancel", onclick: () => { S.listCheck = null; renderListCheck(); } });
+}
+const drop = $("dropZone");
+drop.addEventListener("click", () => $("listInput").click());
+drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("listInput").click(); } });
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove("over")));
+drop.addEventListener("drop", e => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  uploadListFile(file).catch(err => toast(err.message, true));
+});
+// a file dropped anywhere else would make the browser open it and leave this page
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => e.preventDefault());
+$("listInput").addEventListener("change", guard(async (ev) => {
   const file = ev.target.files[0];
   ev.target.value = "";
-  if (!file) return;
-  const res = await busy($("uploadBtn"), "Reading the file…", () =>
-    api("/api/upload-list", { method: "POST", raw: file, headers: { "Content-Type": "application/octet-stream" } }));
-  S.portsKey = "";
-  await refreshState();
-  hidePreview();
-  toast(`Carrier list updated: ${fmt(res.ports)} ports, ${fmt(res.unique_emails)} email addresses.` +
-    (res.excluded ? ` Left out ${fmt(res.excluded)} that failed or bounced before.` : ""));
+  await uploadListFile(file);
+}));
+$("listDownload").addEventListener("click", guard(async () => {
+  const r = await api("/api/list/download");
+  saveText(r.filename, r.csv);
+}));
+$("listExample").addEventListener("click", guard(async () => {
+  const r = await api("/api/list/example");
+  saveText(r.filename, r.csv);
+}));
+$("listUndo").addEventListener("click", guard(async () => {
+  if (!confirm("Go back to your carrier list as it was before the last change?")) return;
+  const r = await api("/api/list/undo", { method: "POST" });
+  await afterListChange(r.message);
+}));
+$("oneAdd").addEventListener("click", guard(async () => {
+  const r = await busy($("oneAdd"), "Adding…", () => api("/api/list/add-one", { method: "POST", body: {
+    email: $("oneEmail").value, port: $("onePort").value, service: $("oneService").value, name: $("oneName").value } }));
+  $("oneEmail").value = ""; $("oneName").value = "";
+  await afterListChange(r.message);
 }));
 
 // ---------------------------------------------------------------- start

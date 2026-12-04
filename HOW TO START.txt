@@ -36,6 +36,7 @@ FIRST TIME ONLY
 ---------------
 If a "Getting ready" box shows at the top of the screen, it lists what is still
 missing. Click "Go there" next to each item.
+  - Carrier list tab: drag in your carrier Excel or CSV file
   - Settings tab: the two Microsoft app IDs (already done on this computer)
   - Settings tab: "Sign in to Microsoft" (a Microsoft sign-in page opens)
   - Templates & signature tab: check "My signature" and the rate_request template
@@ -78,8 +79,10 @@ while that file is open, Carrier Mailer cannot update it.
 
 HOW IT WORKS
 ------------
-- Carrier list: the emails come from your carrier Excel file. To use an updated
-  file: Settings tab > "Upload updated Excel file".
+- Carrier list: the emails come from your carrier Excel or CSV file.
+  Carrier list tab: drag in a file, check what was found, then choose
+  "Add to my current list" or "Replace my whole list". Made a mistake?
+  Press "Undo last change". You can also add one carrier by hand there.
 - Sending: uses Microsoft's official connection (Microsoft Graph) to send from
   your mailbox. Carrier Mailer never sees your password.
 - One email per carrier, never a big CC list.
@@ -100,6 +103,7 @@ IF SOMETHING GOES WRONG
 - "Carrier Mailer already seems to be running": it is already open. The
   screen opens in your browser; use that.
 - "Not signed in" or "sign-in has expired": Settings tab > "Sign in to Microsoft".
+- "... is open in Excel": close that file in Excel and try again.
 - The black window shows an error: take a screenshot of it and ask for help.
 
 More detail (setup, command-line use, limits): README.md
