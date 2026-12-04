@@ -1,0 +1,1135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carrier Mailer</title>
+<style>
+:root {
+  --bg:#f5f6f8; --card:#fff; --line:#e3e6eb; --text:#1d2330; --muted:#5f6b7e;
+  --primary:#1f5fbf; --primary-d:#174a96; --primary-bg:#e9f0fb; --primary-line:#a9c3ea;
+  --danger:#c62828; --danger-d:#a11f1f; --ok:#1e7d45; --ok-bg:#e7f4ec;
+  --warn:#8a5d00; --warn-bg:#fff6dc; --err:#8a1c1c; --err-bg:#fdecec; --radius:10px;
+}
+* { box-sizing:border-box; }
+body { margin:0; font:15px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; background:var(--bg); color:var(--text); }
+header { background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+.bar { max-width:1040px; margin:0 auto; padding:12px 20px 4px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.brand { font-weight:700; font-size:18px; margin-right:auto; }
+.pill { display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border-radius:999px; background:#eef1f5; color:var(--muted); font-size:13px; border:none; font-family:inherit; }
+.pill.ok { background:var(--ok-bg); color:var(--ok); }
+.pill.warn { background:var(--warn-bg); color:var(--warn); cursor:pointer; }
+nav { max-width:1040px; margin:0 auto; padding:0 12px; display:flex; gap:2px; overflow-x:auto; }
+nav button { background:none; border:none; border-bottom:3px solid transparent; padding:10px 12px; font:inherit; color:var(--muted); cursor:pointer; white-space:nowrap; }
+nav button.active { color:var(--primary); border-bottom-color:var(--primary); font-weight:600; }
+main { max-width:1040px; margin:0 auto; padding:20px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; margin-bottom:16px; }
+.card h2 { margin:0 0 12px; font-size:17px; }
+h3 { font-size:15px; margin:0; }
+.field { display:block; margin-bottom:14px; }
+.field > span { display:block; font-weight:600; margin-bottom:4px; font-size:14px; }
+.hint { color:var(--muted); font-size:13px; margin:4px 0 0; }
+input[type=text], input[type=email], input[type=number], select, textarea {
+  width:100%; padding:9px 11px; border:1px solid #cdd3dc; border-radius:8px; font:inherit; background:#fff; color:inherit; }
+textarea { min-height:110px; resize:vertical; font-family:Consolas, "Courier New", monospace; font-size:14px; }
+select[size] { padding:4px; }
+input:focus, select:focus, textarea:focus { outline:2px solid #c3d6f4; border-color:var(--primary); }
+.row { display:flex; gap:14px; flex-wrap:wrap; align-items:flex-start; }
+.row > .grow { flex:1 1 240px; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 16px; border-radius:8px; border:1px solid #cdd3dc;
+  background:#fff; font:inherit; font-weight:600; cursor:pointer; color:var(--text); }
+.btn:hover:not(:disabled) { background:#f1f3f6; }
+.btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+.btn.primary:hover:not(:disabled) { background:var(--primary-d); }
+.btn.danger { background:var(--danger); border-color:var(--danger); color:#fff; }
+.btn.danger:hover:not(:disabled) { background:var(--danger-d); }
+.btn.big { padding:12px 22px; font-size:16px; }
+.btn.small { padding:4px 10px; font-size:13px; font-weight:500; }
+.btn.link { border:none; background:none; color:var(--primary); padding:0; font-weight:600; }
+.btn:disabled { opacity:.45; cursor:not-allowed; }
+.actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:6px; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; }
+.chip { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border:1px solid #cdd3dc; border-radius:999px; cursor:pointer; user-select:none; background:#fff; font-size:14px; }
+.chip input { margin:0; accent-color:var(--primary); }
+.chip:has(input:checked) { background:var(--primary-bg); border-color:var(--primary-line); }
+.chip:has(input:disabled) { opacity:.55; cursor:not-allowed; }
+.chip .n { color:var(--muted); font-size:12px; }
+.file-chip { display:inline-flex; align-items:center; gap:8px; padding:5px 6px 5px 12px; border-radius:999px; background:#eef1f5; font-size:14px; }
+.file-chip button { border:none; background:none; cursor:pointer; font-size:16px; line-height:1; color:var(--muted); padding:0 4px; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; margin-bottom:12px; }
+.stat { border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+.stat b { display:block; font-size:26px; line-height:1.2; }
+.stat span { color:var(--muted); font-size:13px; }
+.stat.main { border-color:var(--primary-line); background:var(--primary-bg); }
+.notice { border-radius:8px; padding:10px 14px; margin:10px 0; }
+.notice.err { background:var(--err-bg); color:var(--err); }
+.notice.warn { background:var(--warn-bg); color:var(--warn); }
+.notice.ok { background:var(--ok-bg); color:var(--ok); }
+.notice.info { background:#eef1f5; color:var(--text); }
+.notice ul { margin:4px 0 0; padding-left:20px; }
+.email { border:1px solid var(--line); border-radius:8px; overflow:hidden; margin:12px 0; }
+.email .head { background:#f7f8fa; padding:10px 14px; border-bottom:1px solid var(--line); font-size:14px; }
+.email .head div + div { margin-top:2px; }
+.preview-mail { padding:14px 16px; background:#fff; max-height:560px; overflow:auto; }
+table { width:100%; border-collapse:collapse; font-size:14px; }
+th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:600; font-size:13px; background:#fafbfc; position:sticky; top:0; }
+td.num, th.num { text-align:right; }
+.tablewrap { max-height:380px; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:8px; }
+.st { font-size:12px; padding:2px 8px; border-radius:999px; white-space:nowrap; }
+.st.send { background:var(--primary-bg); color:var(--primary); }
+.st.skip { background:#eef1f5; color:var(--muted); }
+.st.later { background:var(--warn-bg); color:var(--warn); }
+.progress { height:12px; background:#eef1f5; border-radius:999px; overflow:hidden; margin:10px 0; }
+.progress > div { height:100%; background:var(--primary); width:0; transition:width .4s; }
+.log { background:#121824; color:#d7dee9; font-family:Consolas, monospace; font-size:13px; border-radius:8px; padding:10px 12px; max-height:240px; overflow:auto; white-space:pre-wrap; margin-top:10px; }
+.checklist { list-style:none; padding:0; margin:0; }
+.checklist li { padding:5px 0; display:flex; gap:10px; align-items:flex-start; }
+.mark { width:22px; height:22px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:13px; flex:none; margin-top:1px; }
+.mark.done { background:var(--ok-bg); color:var(--ok); }
+.mark.todo { background:var(--warn-bg); color:var(--warn); }
+details { margin-top:10px; }
+details summary { cursor:pointer; color:var(--primary); font-weight:600; }
+details ol { margin:8px 0; padding-left:22px; }
+details li { margin-bottom:6px; }
+code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
+.hidden { display:none !important; }
+.tpl-layout { display:grid; grid-template-columns:210px 1fr; gap:18px; }
+.tpl-list button { display:block; width:100%; text-align:left; background:none; border:1px solid transparent; border-radius:8px; padding:8px 10px; font:inherit; cursor:pointer; color:inherit; margin-bottom:2px; }
+.tpl-list button.active { background:var(--primary-bg); border-color:var(--primary-line); font-weight:600; }
+.tpl-list button:hover { background:#f1f3f6; }
+.insert { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:8px 0 4px; font-size:13px; color:var(--muted); }
+.insert input { width:190px; padding:5px 9px; }
+.listbox { max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:8px 12px; font-family:Consolas, monospace; font-size:13px; margin-top:8px; }
+.empty { color:var(--muted); padding:8px 0; }
+.fields-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:0 14px; }
+.subcard { border:1px solid var(--line); border-radius:8px; padding:12px 14px 2px; margin-bottom:14px; background:#fbfcfd; }
+/* rich text editor */
+.toolbar { display:flex; flex-wrap:wrap; gap:3px; align-items:center; padding:6px; border:1px solid #cdd3dc; border-bottom:none; border-radius:8px 8px 0 0; background:#f7f8fa; }
+.toolbar button { min-width:32px; height:30px; padding:0 8px; border:1px solid transparent; border-radius:6px; background:none; font:inherit; font-size:14px; cursor:pointer; color:var(--text); }
+.toolbar button:hover { background:#e7ebf0; border-color:#d5dbe3; }
+.toolbar select { width:auto; padding:3px 6px; font-size:13px; height:30px; }
+.toolbar label { display:inline-flex; align-items:center; gap:3px; font-size:12px; color:var(--muted); padding:0 4px; }
+.toolbar input[type=color] { width:30px; height:26px; padding:0 2px; border:1px solid #cdd3dc; border-radius:6px; background:#fff; cursor:pointer; }
+.toolbar .sep { width:1px; height:22px; background:#d5dbe3; margin:0 4px; }
+.editor { min-height:320px; max-height:640px; overflow:auto; border:1px solid #cdd3dc; border-radius:0 0 8px 8px; padding:12px 14px;
+  background:#fff; font-family:Calibri, Arial, Helvetica, sans-serif; font-size:11pt; line-height:1.35; color:#000; outline:none; }
+.editor:focus { border-color:var(--primary); box-shadow:0 0 0 2px #c3d6f4; }
+.editor img { max-width:100%; cursor:pointer; }
+.editor img.picked { outline:2px solid var(--primary); outline-offset:2px; }
+.editor p { margin:0 0 1em; }
+.inline-form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+.inline-form input { flex:1 1 240px; width:auto; padding:6px 9px; }
+#toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); max-width:min(640px, 92vw); padding:12px 18px; border-radius:8px; color:#fff; background:#1d2330; box-shadow:0 6px 24px rgba(0,0,0,.2); z-index:50; }
+#toast.err { background:var(--danger); }
+@media (max-width:760px) {
+  .tpl-layout { grid-template-columns:1fr; }
+  main { padding:12px; }
+  .card { padding:14px; }
+  .bar { padding:10px 12px 4px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand">Carrier Mailer</div>
+    <span id="todayPill" class="pill">Loading…</span>
+    <button id="userPill" class="pill" type="button">…</button>
+  </div>
+  <nav id="tabs">
+    <button data-tab="send" class="active">Send emails</button>
+    <button data-tab="templates">Templates &amp; signature</button>
+    <button data-tab="history">History</button>
+    <button data-tab="unsub">Do-not-email list</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</header>
+
+<main>
+  <section id="setupCard" class="card hidden">
+    <h2>Getting ready</h2>
+    <ul class="checklist" id="checklist"></ul>
+  </section>
+
+  <!-- ============================== SEND ============================== -->
+  <section data-panel="send">
+    <div class="card" id="sendForm">
+      <h2>1. Who should get the email?</h2>
+      <div class="row">
+        <div class="grow">
+          <label class="field"><span>Port</span>
+            <input type="text" id="portSearch" placeholder="Type to find a port, e.g. Savannah" autocomplete="off">
+          </label>
+          <select id="portSelect" size="7" aria-label="Port"></select>
+          <p class="hint" id="portHint">Click a port in the list.</p>
+        </div>
+        <div class="grow">
+          <div class="field"><span>Services at this port</span>
+            <div id="services" class="chips"><span class="empty">Choose a port first.</span></div>
+            <div class="actions" id="serviceActions" style="display:none">
+              <button class="btn small" type="button" id="svcAll">Select all</button>
+              <button class="btn small" type="button" id="svcNone">Clear</button>
+            </div>
+            <p class="hint">A carrier listed under several ticked services still gets just one email.</p>
+          </div>
+        </div>
+      </div>
+
+      <h2 style="margin-top:8px">2. What should it say?</h2>
+      <div class="row">
+        <label class="field grow"><span>Email template</span>
+          <select id="tplSelect"></select>
+        </label>
+        <div class="grow" style="padding-top:27px">
+          <button class="btn" type="button" id="editTplBtn">Edit this template</button>
+        </div>
+      </div>
+
+      <div id="fieldsBox" class="subcard hidden">
+        <div class="actions" style="justify-content:space-between; margin:0 0 8px">
+          <h3>Shipment details</h3>
+          <button class="btn link" type="button" id="lastValuesBtn">Fill in the last shipment's details</button>
+        </div>
+        <div class="fields-grid" id="fieldsGrid"></div>
+      </div>
+
+      <div class="field">
+        <label class="chip"><input type="checkbox" id="sigCheck" checked> Add my signature</label>
+        <p class="hint" id="sigHint"></p>
+      </div>
+
+      <div class="field"><span>Attachments (optional)</span>
+        <p class="hint" id="tplFilesNote" style="margin:0 0 6px"></p>
+        <div class="chips" id="attachList"></div>
+        <div class="actions">
+          <button class="btn small" type="button" id="attachBtn">+ Attach a file to this send</button>
+          <span class="hint" style="margin:0">Files and pictures together: up to 3 MB per email.</span>
+        </div>
+        <input type="file" id="attachInput" multiple class="hidden">
+      </div>
+      <details>
+        <summary>More options</summary>
+        <div class="row" style="margin-top:10px">
+          <label class="field grow"><span>Campaign name (optional)</span>
+            <input type="text" id="campaignInput" placeholder="Empty = template + port + shipment details">
+            <p class="hint">Carriers already emailed in the same campaign are skipped, so sending the same shipment
+              again just continues where it stopped. A different shipment starts a new campaign automatically.</p>
+          </label>
+          <label class="field grow"><span>Most emails this time (optional)</span>
+            <input type="number" id="limitInput" min="1" placeholder="Empty = up to today's limit">
+          </label>
+        </div>
+      </details>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn primary big" type="button" id="previewBtn">Preview</button>
+        <span class="hint" style="margin:0">Nothing is sent until you confirm on the next step.</span>
+      </div>
+    </div>
+
+    <div class="card hidden" id="previewCard"></div>
+    <div class="card hidden" id="jobCard"></div>
+  </section>
+
+  <!-- ============================== TEMPLATES ============================== -->
+  <section data-panel="templates" class="hidden">
+    <div class="card">
+      <div class="tpl-layout">
+        <div>
+          <div class="tpl-list" id="tplList"></div>
+          <button class="btn small" type="button" id="tplNew" style="margin-top:8px">+ New template</button>
+        </div>
+        <div>
+          <h2 id="editorTitle">Template</h2>
+          <div id="wasTextNote" class="notice info hidden">This template was plain text. It is shown here as a
+            formatted email; saving keeps it formatted.</div>
+          <p class="hint hidden" id="sigIntro" style="margin:0 0 12px">Your signature goes under every email (you can
+            switch it off for a send). Put your sign-off, name, title, phone and MC number here. To add a logo, use
+            <b>Picture</b> or paste an image.</p>
+          <div id="tplMeta">
+            <label class="field"><span>Template name</span>
+              <input type="text" id="tplName" maxlength="60" placeholder="e.g. rate_request">
+              <p class="hint">Changing the name saves a new copy and keeps the old one.</p>
+            </label>
+            <label class="field"><span>Subject</span>
+              <input type="text" id="tplSubject" placeholder="e.g. Rate request - Port of {port} - {equipment}">
+            </label>
+          </div>
+          <div class="field"><span id="bodyLabel">Email text</span>
+            <div class="toolbar" id="toolbar">
+              <select data-cmd="fontName" title="Font">
+                <option value="">Font</option>
+                <option>Calibri</option><option>Arial</option><option>Verdana</option><option>Tahoma</option>
+                <option>Georgia</option><option>Times New Roman</option><option>Courier New</option>
+              </select>
+              <select data-cmd="fontSize" title="Size">
+                <option value="">Size</option>
+                <option value="2">Small</option><option value="3">Normal</option><option value="4">Large</option>
+                <option value="5">Larger</option><option value="6">Huge</option>
+              </select>
+              <span class="sep"></span>
+              <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+              <button type="button" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+              <button type="button" data-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+              <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+              <label title="Text colour">A <input type="color" data-cmd="foreColor" value="#c00000"></label>
+              <label title="Highlight">Mark <input type="color" data-cmd="hiliteColor" value="#ffff00"></label>
+              <span class="sep"></span>
+              <button type="button" data-cmd="insertUnorderedList" title="Bullet list">• List</button>
+              <button type="button" data-cmd="insertOrderedList" title="Numbered list">1. List</button>
+              <button type="button" data-cmd="justifyLeft" title="Align left">Left</button>
+              <button type="button" data-cmd="justifyCenter" title="Center">Center</button>
+              <span class="sep"></span>
+              <button type="button" data-act="link" title="Add a link">Link</button>
+              <button type="button" data-act="image" title="Insert a picture, e.g. your logo">Picture</button>
+              <button type="button" data-act="smaller" title="Make the clicked picture smaller">Pic −</button>
+              <button type="button" data-act="bigger" title="Make the clicked picture bigger">Pic +</button>
+              <button type="button" data-cmd="removeFormat" title="Remove formatting from the selected text">Clear format</button>
+            </div>
+            <div id="editor" class="editor" contenteditable="true" spellcheck="true"></div>
+            <input type="file" id="imgInput" accept="image/png,image/jpeg,image/gif" class="hidden">
+            <div class="inline-form hidden" id="linkForm">
+              <input type="text" id="linkUrl" placeholder="https://www.yourcompany.com  or  you@yourcompany.com">
+              <button class="btn small" type="button" id="linkOk">Add link</button>
+              <button class="btn small" type="button" id="linkCancel">Cancel</button>
+            </div>
+          </div>
+          <div id="fieldTools">
+            <div class="insert">Filled in for each carrier:
+              <button class="btn small" type="button" data-insert="{port}">{port}</button>
+              <button class="btn small" type="button" data-insert="{service}">{service}</button>
+              <button class="btn small" type="button" data-insert="{name}">{name}</button>
+              <button class="btn small" type="button" data-insert="{email}">{email}</button>
+            </div>
+            <div class="insert">Shipment detail box:
+              <input type="text" id="newField" placeholder="e.g. delivery, weight">
+              <button class="btn small" type="button" id="newFieldBtn">Insert</button>
+            </div>
+            <p class="hint">A shipment detail like <code>{delivery}</code> becomes a box on the Send emails tab, which you
+              fill in for each shipment. <code>{port}</code> becomes "Savannah, GA", <code>{service}</code> becomes
+              "Hazmat", <code>{name}</code> is the contact's name when known (often blank).</p>
+          </div>
+          <div id="tplWarn"></div>
+          <div class="field" id="tplFilesBox">
+            <span>Files always attached with this template</span>
+            <div class="chips" id="tplFiles"></div>
+            <div class="actions">
+              <button class="btn small" type="button" id="tplFileBtn">+ Add a file</button>
+              <span class="hint" style="margin:0">For example your rate sheet or company profile. Up to 3 MB in total.</span>
+            </div>
+            <input type="file" id="tplFileInput" multiple class="hidden">
+          </div>
+          <div class="actions">
+            <button class="btn primary" type="button" id="tplSave">Save template</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== HISTORY ============================== -->
+  <section data-panel="history" class="hidden">
+    <div class="card">
+      <div class="actions" style="justify-content:space-between; margin:0 0 8px">
+        <h2 style="margin:0">What has been sent</h2>
+        <button class="btn small" type="button" id="historyRefresh">Refresh</button>
+      </div>
+      <div id="historyBody"></div>
+      <p class="hint">Every single email is recorded in <code>sent_log.csv</code> in the program folder, which opens in Excel.</p>
+    </div>
+  </section>
+
+  <!-- ============================== DO-NOT-EMAIL ============================== -->
+  <section data-panel="unsub" class="hidden">
+    <div class="card">
+      <h2>Do-not-email list</h2>
+      <p class="hint" style="margin-top:0">Anyone on this list is never emailed, by any campaign. Add carriers who reply
+        "unsubscribe", and addresses that bounce back as undeliverable.</p>
+      <label class="field" style="margin-top:12px"><span>Add addresses</span>
+        <textarea id="unsubText" placeholder="Paste one or more email addresses"></textarea>
+      </label>
+      <button class="btn primary" type="button" id="unsubAdd">Add to list</button>
+      <h2 style="margin-top:20px" id="unsubCount">On the list</h2>
+      <div class="listbox" id="unsubList"></div>
+    </div>
+  </section>
+
+  <!-- ============================== SETTINGS ============================== -->
+  <section data-panel="settings" class="hidden">
+    <div class="card">
+      <h2>Microsoft account</h2>
+      <div id="accountStatus"></div>
+      <div class="actions">
+        <button class="btn primary" type="button" id="loginBtn">Sign in to Microsoft</button>
+        <button class="btn" type="button" id="logoutBtn">Sign out</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Microsoft app and sending limits</h2>
+      <div class="row">
+        <label class="field grow"><span>Application (client) ID</span>
+          <input type="text" id="setClient" placeholder="1a2b3c4d-1234-5678-9abc-1234567890ab" autocomplete="off">
+        </label>
+        <label class="field grow"><span>Directory (tenant) ID</span>
+          <input type="text" id="setTenant" placeholder="1a2b3c4d-1234-5678-9abc-1234567890ab" autocomplete="off">
+        </label>
+      </div>
+      <div class="row">
+        <label class="field grow"><span>Most emails per day</span>
+          <input type="number" id="setCap" min="1" max="10000">
+          <p class="hint">Start around 300. A mailbox that suddenly emails hundreds of outside addresses can be
+            blocked from sending, so raise this slowly.</p>
+        </label>
+        <label class="field grow"><span>Seconds between emails</span>
+          <input type="number" id="setDelay" min="2" max="120" step="0.5">
+          <p class="hint">At least 2 (Microsoft allows 30 emails a minute).</p>
+        </label>
+      </div>
+      <button class="btn primary" type="button" id="saveSettings">Save settings</button>
+      <details>
+        <summary>How do I get the two IDs? (one time, about 5 minutes)</summary>
+        <ol>
+          <li>Go to <code>entra.microsoft.com</code> and sign in with your work account.</li>
+          <li>Search for <b>App registrations</b> at the top, then click <b>New registration</b>.</li>
+          <li>Name: <code>Carrier Mailer</code>. Supported account types: <b>Accounts in this organizational
+            directory only</b>.</li>
+          <li>Redirect URI: choose <b>Public client/native (mobile &amp; desktop)</b> and type
+            <code>http://localhost</code>. Click <b>Register</b>.</li>
+          <li>On the <b>Overview</b> page, copy <b>Application (client) ID</b> and <b>Directory (tenant) ID</b>
+            into the boxes above and click <b>Save settings</b>.</li>
+          <li>Open <b>API permissions</b>, then <b>Add a permission</b>, <b>Microsoft Graph</b>,
+            <b>Delegated permissions</b>. Tick <b>Mail.Send</b> and click <b>Add permissions</b>.</li>
+          <li>If signing in later says <i>Need admin approval</i>, ask your IT team to "grant admin consent for
+            Carrier Mailer, delegated Mail.Send".</li>
+        </ol>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>Carrier list</h2>
+      <div id="listInfo"></div>
+      <div class="actions">
+        <button class="btn" type="button" id="uploadBtn">Upload updated Excel file</button>
+        <span class="hint" style="margin:0">Same layout as now: one sheet per port, one column per service.</span>
+      </div>
+      <input type="file" id="uploadInput" accept=".xlsx" class="hidden">
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="hidden" role="status"></div>
+
+<script>
+"use strict";
+const TOKEN = "__API_TOKEN__";
+const SIG = "__signature__";
+const BUILTIN = ["port", "service", "name", "email"];
+const $ = (id) => document.getElementById(id);
+const S = { state: null, preview: null, previewReq: null, attachments: [], jobTimer: null, loginTimer: null,
+            portsKey: "", tplInfo: null, tplInfoName: null, sigTouched: false,
+            tplLoaded: null, tplWasText: false, editorOpened: false, editorDirty: false,
+            savedRange: null, pickedImg: null, settingsDirty: false };
+
+// ---------------------------------------------------------------- helpers
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid.nodeType ? kid : String(kid));
+  return e;
+}
+const fmt = (n) => Number(n).toLocaleString();
+const label = (f) => { const s = f.replace(/_/g, " ").trim(); return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase(); };
+let toastTimer = null;
+function toast(msg, isErr = false) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = isErr ? "err" : "";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), isErr ? 9000 : 5000);
+}
+async function api(path, { method = "GET", body, raw, headers = {} } = {}) {
+  const opts = { method, headers: { "X-Api-Token": TOKEN, ...headers } };
+  if (raw !== undefined) opts.body = raw;
+  else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+  let res;
+  try { res = await fetch(path, opts); }
+  catch { throw new Error("Cannot reach Carrier Mailer. Is its black window still open?"); }
+  let data = {};
+  try { data = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok) throw new Error(data.error || `Something went wrong (${res.status}).`);
+  return data;
+}
+function guard(fn) {
+  return async (...args) => { try { await fn(...args); } catch (e) { toast(e.message, true); } };
+}
+async function busy(btn, text, fn) {
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = text;
+  try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
+}
+function uploadHeaders(file) {
+  return { "X-Filename": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" };
+}
+
+// ---------------------------------------------------------------- tabs
+function showTab(name) {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll("[data-panel]").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== name));
+  if (name === "history") loadHistory();
+  if (name === "unsub") loadUnsub();
+  if (name === "templates") {
+    renderTplList();
+    if (!S.editorOpened) {
+      S.editorOpened = true;
+      const names = S.state ? S.state.templates : [];
+      openEditor(names.includes("rate_request") ? "rate_request" : (names[0] || SIG)).catch(e => toast(e.message, true));
+    }
+  }
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+window.addEventListener("beforeunload", (e) => { if (S.editorDirty) { e.preventDefault(); e.returnValue = ""; } });
+
+// ---------------------------------------------------------------- state
+async function refreshState() {
+  const st = await api("/api/state");
+  S.state = st;
+  renderHeader(st);
+  renderChecklist(st);
+  renderPorts(st);
+  renderTplSelect(st);
+  renderSigOption(st);
+  renderSettings(st);
+  renderJob(st.job);
+  if (st.job && st.job.running) startJobPolling();
+  await syncTplInfo();
+  if (S.preview) renderPreview();
+  return st;
+}
+
+function renderHeader(st) {
+  $("todayPill").textContent = `${fmt(st.today.sent)} of ${fmt(st.today.cap)} sent today`;
+  const pill = $("userPill");
+  if (st.user) {
+    pill.className = "pill ok"; pill.textContent = `✓ ${st.user.name || st.user.email}`;
+    pill.title = `Signed in as ${st.user.email}`;
+  } else if (st.login.running) {
+    pill.className = "pill warn"; pill.textContent = "Signing in…"; pill.title = "";
+  } else {
+    pill.className = "pill warn"; pill.textContent = "Not signed in"; pill.title = "Open Settings to sign in";
+  }
+}
+$("userPill").addEventListener("click", () => { if (!S.state || !S.state.user) showTab("settings"); });
+
+function renderChecklist(st) {
+  const items = [
+    [!!st.list, st.list ? `Carrier list loaded: ${fmt(st.list.ports)} ports, ${fmt(st.list.unique_emails)} email addresses.`
+                        : "Upload the carrier Excel file (Settings tab).", "settings"],
+    [st.ids_ok, st.ids_ok ? "Microsoft app connected."
+                          : "Connect the Microsoft app: paste its two IDs in Settings (one time, about 5 minutes).", "settings"],
+    [!!st.user, st.user ? `Signed in as ${st.user.email}.` : "Sign in to Microsoft (Settings tab).", "settings"],
+    [st.templates_ready.length > 0, st.templates_ready.length ? "An email template is ready."
+        : "Put your details into an email template (Templates & signature tab).", "templates"],
+  ];
+  $("checklist").replaceChildren(...items.map(([done, text, tab]) =>
+    h("li", {}, h("span", { class: "mark " + (done ? "done" : "todo"), text: done ? "✓" : "!" }),
+      h("span", {}, text, " ", done ? null : h("button", { class: "btn link", type: "button", text: "Go there",
+        onclick: () => showTab(tab) })))));
+  $("setupCard").classList.toggle("hidden", items.every(i => i[0]));
+}
+
+// ---------------------------------------------------------------- send: form
+function renderPorts(st) {
+  const key = st.list ? `${st.list.updated}|${st.ports.length}` : "none";
+  if (key === S.portsKey) return;
+  S.portsKey = key;
+  filterPorts();
+  if (!st.ports.length) $("portHint").textContent = st.list_error || "No ports found.";
+}
+function filterPorts() {
+  const sel = $("portSelect"), q = $("portSearch").value.trim().toLowerCase();
+  const current = sel.value;
+  const ports = (S.state ? S.state.ports : []).filter(p => p.name.toLowerCase().includes(q));
+  sel.replaceChildren(...ports.map(p => h("option", { value: p.name, text: `${p.name}  (${fmt(p.count)})` })));
+  if (ports.some(p => p.name === current)) sel.value = current;
+  else if (ports.length === 1) { sel.value = ports[0].name; onPortChange().catch(e => toast(e.message, true)); }
+}
+$("portSearch").addEventListener("input", filterPorts);
+$("portSelect").addEventListener("change", guard(onPortChange));
+
+async function onPortChange() {
+  const port = $("portSelect").value;
+  hidePreview();
+  if (!port) return;
+  const data = await api(`/api/services?port=${encodeURIComponent(port)}`);
+  $("portHint").textContent = `${data.port}: ${fmt(data.unique)} carriers (unique email addresses).`;
+  $("services").replaceChildren(...data.services.map(s =>
+    h("label", { class: "chip" }, h("input", { type: "checkbox", value: s.name, checked: true }),
+      s.name, h("span", { class: "n", text: fmt(s.count) }))));
+  $("serviceActions").style.display = "";
+}
+$("services").addEventListener("change", hidePreview);
+$("svcAll").addEventListener("click", () => { document.querySelectorAll("#services input").forEach(c => c.checked = true); hidePreview(); });
+$("svcNone").addEventListener("click", () => { document.querySelectorAll("#services input").forEach(c => c.checked = false); hidePreview(); });
+
+function renderTplSelect(st) {
+  const sel = $("tplSelect"), current = sel.value;
+  sel.replaceChildren(...st.templates.map(t => h("option", { value: t, text: t })));
+  if (st.templates.includes(current)) sel.value = current;
+  else if (st.templates.includes("rate_request")) sel.value = "rate_request";
+}
+async function syncTplInfo(force = false) {
+  const name = $("tplSelect").value;
+  if (!name) { S.tplInfo = null; S.tplInfoName = null; renderFields(); renderTplFilesNote(); return; }
+  if (!force && name === S.tplInfoName) return;
+  S.tplInfo = await api(`/api/template?name=${encodeURIComponent(name)}`);
+  S.tplInfoName = name;
+  renderFields(); renderTplFilesNote();
+}
+$("tplSelect").addEventListener("change", guard(async () => { hidePreview(); await syncTplInfo(); }));
+$("editTplBtn").addEventListener("click", guard(async () => {
+  const name = $("tplSelect").value;
+  S.editorOpened = true;
+  showTab("templates");
+  if (name) await openEditor(name);
+}));
+
+function renderFields() {
+  const fields = S.tplInfo ? S.tplInfo.fields : [];
+  const old = {};
+  document.querySelectorAll("#fieldsGrid input").forEach(i => { old[i.dataset.field] = i.value; });
+  $("fieldsGrid").replaceChildren(...fields.map(f => h("label", { class: "field" }, h("span", { text: f.label }),
+    h("input", { type: "text", "data-field": f.name, value: old[f.name] || "", oninput: hidePreview }))));
+  $("fieldsBox").classList.toggle("hidden", !fields.length);
+}
+function renderTplFilesNote() {
+  const files = S.tplInfo ? S.tplInfo.files : [];
+  $("tplFilesNote").textContent = files.length
+    ? `Always attached with this template: ${files.map(f => f.name).join(", ")}` : "";
+}
+$("lastValuesBtn").addEventListener("click", () => {
+  let last = {};
+  try { last = JSON.parse(localStorage.getItem("cm_last_values") || "{}"); } catch { /* ignore */ }
+  let n = 0;
+  document.querySelectorAll("#fieldsGrid input").forEach(i => { if (last[i.dataset.field]) { i.value = last[i.dataset.field]; n++; } });
+  hidePreview();
+  toast(n ? "Filled in from the last shipment. Check them before you preview." : "No saved shipment details yet.");
+});
+function renderSigOption(st) {
+  const cb = $("sigCheck");
+  cb.disabled = !st.has_signature;
+  if (!st.has_signature) cb.checked = false;
+  else if (!S.sigTouched) cb.checked = true;
+  $("sigHint").textContent = st.has_signature ? ""
+    : "No signature yet. Set one up under Templates & signature, then My signature.";
+}
+$("sigCheck").addEventListener("change", () => { S.sigTouched = true; hidePreview(); });
+["campaignInput", "limitInput"].forEach(id => $(id).addEventListener("input", hidePreview));
+
+// one-off attachments for this send
+$("attachBtn").addEventListener("click", () => $("attachInput").click());
+$("attachInput").addEventListener("change", guard(async (ev) => {
+  for (const file of ev.target.files) {
+    const used = S.attachments.reduce((n, a) => n + a.size, 0);
+    if (used + file.size > 3 * 1024 * 1024) { toast(`${file.name} is too big: attachments must add up to 3 MB or less.`, true); continue; }
+    S.attachments.push(await api("/api/attachment", { method: "POST", raw: file, headers: uploadHeaders(file) }));
+  }
+  ev.target.value = "";
+  renderAttachments(); hidePreview();
+}));
+function renderAttachments() {
+  $("attachList").replaceChildren(...S.attachments.map(a =>
+    h("span", { class: "file-chip" }, `${a.name} (${Math.ceil(a.size / 1024)} KB)`,
+      h("button", { type: "button", title: "Remove", text: "×", onclick: guard(async () => {
+        await api("/api/attachment/remove", { method: "POST", body: { id: a.id } });
+        S.attachments = S.attachments.filter(x => x.id !== a.id);
+        renderAttachments(); hidePreview();
+      }) }))));
+}
+
+function currentRequest() {
+  const port = $("portSelect").value;
+  if (!port) throw new Error("Choose a port first.");
+  const boxes = [...document.querySelectorAll("#services input[type=checkbox]")];
+  const checked = boxes.filter(b => b.checked).map(b => b.value);
+  if (!checked.length) throw new Error("Tick at least one service.");
+  const template = $("tplSelect").value;
+  if (!template) throw new Error("Choose an email template.");
+  const values = {};
+  document.querySelectorAll("#fieldsGrid input").forEach(i => { values[i.dataset.field] = i.value.trim(); });
+  const limit = $("limitInput").value.trim();
+  return { port, services: checked.length === boxes.length ? [] : checked, template, values,
+           signature: $("sigCheck").checked, campaign: $("campaignInput").value.trim(),
+           limit: limit === "" ? null : Number(limit), attachments: S.attachments.map(a => a.id) };
+}
+function rememberValues(values) {
+  if (values && Object.values(values).some(v => v)) localStorage.setItem("cm_last_values", JSON.stringify(values));
+}
+
+// ---------------------------------------------------------------- send: preview
+function hidePreview() {
+  S.preview = null; S.previewReq = null;
+  $("previewCard").classList.add("hidden");
+}
+$("previewBtn").addEventListener("click", guard(async () => {
+  const req = currentRequest();
+  const data = await busy($("previewBtn"), "Working…", () => api("/api/preview", { method: "POST", body: req }));
+  S.preview = data; S.previewReq = req;
+  renderPreview();
+  $("previewCard").scrollIntoView({ behavior: "smooth", block: "start" });
+}));
+
+function sendBlocker(p) {
+  const st = S.state;
+  if (st.job && st.job.running) return "A send is already running.";
+  if (!st.user) return "Sign in to Microsoft first (Settings tab).";
+  if (p.problems.length) return "Fix the problems listed above first.";
+  if (!p.to_send) return "There is nobody left to send to right now.";
+  return "";
+}
+
+function renderPreview() {
+  const p = S.preview, card = $("previewCard");
+  if (!p) return card.classList.add("hidden");
+  const services = p.services.length ? p.services.join(", ") : "all services";
+  const kids = [
+    h("h2", { text: "3. Check and send" }),
+    h("p", { style: "margin-top:0" }, h("b", { text: p.port }), ` · ${services} · template "${p.template}"`),
+    h("div", { class: "stats" },
+      h("div", { class: "stat main" }, h("b", { text: fmt(p.to_send) }), h("span", { text: "will be emailed now" })),
+      h("div", { class: "stat" }, h("b", { text: fmt(p.later_cap + p.later_limit) }), h("span", { text: "left for a later send" })),
+      h("div", { class: "stat" }, h("b", { text: fmt(p.already) }), h("span", { text: "already emailed in this campaign" })),
+      h("div", { class: "stat" }, h("b", { text: fmt(p.unsub) }), h("span", { text: "on the do-not-email list" }))),
+  ];
+  if (p.to_send) kids.push(h("p", { class: "hint", text:
+    `Sending takes about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} (one email every ${p.delay} seconds).` }));
+  if (p.later_cap) kids.push(h("div", { class: "notice warn", text:
+    `${fmt(p.later_cap)} carriers are over today's limit of ${fmt(p.cap)} emails (${fmt(p.sent_today)} already sent today). ` +
+    "Send this again on another day to reach them; carriers already emailed are skipped automatically." }));
+  if (p.problems.length) kids.push(h("div", { class: "notice err" }, h("b", { text: "Before sending:" }),
+    h("ul", {}, p.problems.map(x => h("li", { text: x }))),
+    p.problems.some(x => x.startsWith("Replace")) ? h("button", { class: "btn small", type: "button", text: "Open the template",
+      style: "margin-top:6px", onclick: guard(async () => { S.editorOpened = true; showTab("templates"); await openEditor(p.template); }) }) : null));
+
+  const mail = h("div", { class: "preview-mail" });
+  if (p.html) mail.attachShadow({ mode: "open" }).innerHTML = p.sample.preview;
+  else { mail.style.whiteSpace = "pre-wrap"; mail.textContent = p.sample.preview; }
+  kids.push(h("div", { class: "email" },
+    h("div", { class: "head" },
+      h("div", {}, "To: ", h("b", { text: p.sample.to }), " (one of the carriers, as an example)"),
+      h("div", {}, "Subject: ", h("b", { text: p.sample.subject })),
+      p.attachments.length ? h("div", { text: "Attachments: " + p.attachments.join(", ") }) : null,
+      p.signature ? null : h("div", { class: "hint", text: "Without signature." })),
+    mail));
+
+  const testInput = h("input", { type: "email", placeholder: "you@yourcompany.com", value: S.state.user ? S.state.user.email : "" });
+  const testBtn = h("button", { class: "btn", type: "button", text: "Send a test to this address" });
+  testBtn.disabled = !S.state.user || p.problems.some(x => x.startsWith("Fill in"));
+  testBtn.addEventListener("click", guard(async () => {
+    const res = await busy(testBtn, "Sending test…", () =>
+      api("/api/test", { method: "POST", body: { ...S.previewReq, to: testInput.value.trim() } }));
+    rememberValues(S.previewReq.values);
+    toast(res.message);
+  }));
+  kids.push(h("h2", { text: "Send a test to yourself first", style: "margin-top:18px" }),
+    h("div", { class: "row" }, h("div", { class: "grow" }, testInput), h("div", {}, testBtn)),
+    h("p", { class: "hint", text: "Only this one address gets it, with [TEST] in the subject. Carriers get nothing." }));
+
+  const blocker = sendBlocker(p);
+  const sendBtn = h("button", { class: "btn danger big", type: "button",
+    text: `Send to ${fmt(p.to_send)} carrier${p.to_send === 1 ? "" : "s"} now` });
+  sendBtn.disabled = !!blocker;
+  sendBtn.addEventListener("click", guard(async () => {
+    const from = S.state.user ? S.state.user.email : "your mailbox";
+    if (!confirm(`Send ${p.to_send} emails to carriers at ${p.port} from ${from}?\n\nEach carrier gets their own email. ` +
+                 "This cannot be undone, but you can press Stop at any time.")) return;
+    const res = await busy(sendBtn, "Starting…", () =>
+      api("/api/send", { method: "POST", body: { ...S.previewReq, confirm_count: p.to_send } }));
+    rememberValues(S.previewReq.values);
+    hidePreview();
+    renderJob(res.job); startJobPolling();
+    $("jobCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
+  kids.push(h("div", { class: "actions", style: "margin-top:18px" }, sendBtn,
+    blocker ? h("span", { class: "hint", style: "margin:0", text: blocker }) : null));
+
+  const rows = p.recipients.map(r => {
+    const kind = r.status.startsWith("will") ? "send" : r.status.startsWith("later") ? "later" : "skip";
+    return h("tr", {}, h("td", { text: r.email }), h("td", { text: r.name }), h("td", { text: r.services }),
+      h("td", {}, h("span", { class: "st " + kind, text: r.status })));
+  });
+  kids.push(h("details", {},
+    h("summary", { text: `See the addresses (${p.total > p.recipients.length ? `first ${fmt(p.recipients.length)} of ` : ""}${fmt(p.total)})` }),
+    h("div", { class: "tablewrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Email", "Name", "Listed under", "Status"].map(t => h("th", { text: t })))),
+      h("tbody", {}, rows))),
+    p.preview_file ? h("p", { class: "hint" }, "The full list is saved in ", h("code", { text: p.preview_file }), " (opens in Excel).") : null));
+  card.replaceChildren(...kids);
+  card.classList.remove("hidden");
+}
+
+// ---------------------------------------------------------------- send: progress
+function renderJob(job) {
+  const card = $("jobCard");
+  if (!job) return card.classList.add("hidden");
+  const done = job.sent + job.failed;
+  const pct = job.total ? Math.round(100 * done / job.total) : 0;
+  let title;
+  if (job.running) title = `Sending… ${fmt(done)} of ${fmt(job.total)}`;
+  else if (job.error) title = "Sending stopped because of a problem";
+  else title = `Finished: ${fmt(job.sent)} sent${job.failed ? `, ${fmt(job.failed)} failed` : ""}`;
+  const bar = h("div", { class: "progress" }, h("div"));
+  bar.firstChild.style.width = pct + "%";
+  const kids = [h("h2", { text: title }), bar,
+    h("p", { class: "hint", style: "margin-top:0", text:
+      `${job.port} · campaign "${job.campaign}" · from ${job.from} · started ${job.started}${job.finished ? ", ended " + job.finished : ""}` })];
+  if (job.running) {
+    kids.push(h("div", { class: "notice info", text:
+      "You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open." }));
+    const stop = h("button", { class: "btn", type: "button", text: "Stop sending" });
+    stop.addEventListener("click", guard(async () => { await api("/api/stop", { method: "POST" }); toast("Stopping after the current email…"); }));
+    kids.push(h("div", { class: "actions" }, stop));
+  } else {
+    if (job.error) kids.push(h("div", { class: "notice err", text: job.error }));
+    else if (job.message && job.message !== "Finished.") kids.push(h("div", { class: "notice warn", text: job.message }));
+    const left = job.left - job.sent;
+    if (left > 0) kids.push(h("div", { class: "notice info", text:
+      `${fmt(left)} carriers in this campaign have not been emailed yet. Preview and send again (on another day if ` +
+      "today's limit is used up). Carriers already emailed are skipped automatically." }));
+    else if (!job.error) kids.push(h("div", { class: "notice ok", text: "Everyone in this campaign has been emailed." }));
+  }
+  if (job.lines.length) {
+    const log = h("div", { class: "log", text: job.lines.join("\n") });
+    kids.push(log);
+    setTimeout(() => { log.scrollTop = log.scrollHeight; }, 0);
+  }
+  card.replaceChildren(...kids);
+  card.classList.remove("hidden");
+}
+function startJobPolling() {
+  if (S.jobTimer) return;
+  S.jobTimer = setInterval(async () => {
+    try {
+      const { job } = await api("/api/job");
+      renderJob(job);
+      if (!job || !job.running) {
+        clearInterval(S.jobTimer); S.jobTimer = null;
+        await refreshState();
+      }
+    } catch (e) { /* server busy or closed; keep trying */ }
+  }, 1500);
+}
+
+// ---------------------------------------------------------------- templates & signature editor
+const editor = $("editor");
+document.execCommand("defaultParagraphSeparator", false, "div");
+
+function renderTplList() {
+  const names = S.state ? S.state.templates : [];
+  const item = (key, text) => h("button", { type: "button", class: key === S.tplLoaded ? "active" : "", text,
+    onclick: guard(() => openEditor(key)) });
+  $("tplList").replaceChildren(item(SIG, "✒ My signature"),
+    h("div", { class: "hint", style: "margin:12px 0 4px 10px", text: "Templates" }),
+    ...names.map(n => item(n, n)));
+}
+function confirmDiscard() {
+  return !S.editorDirty || confirm("You have unsaved changes in the editor. Discard them?");
+}
+async function openEditor(name) {
+  if (!confirmDiscard()) return;
+  if (name === SIG) {
+    const { body } = await api("/api/signature");
+    S.tplLoaded = SIG; S.tplWasText = false;
+    editor.innerHTML = body;
+  } else {
+    const t = await api(`/api/template?name=${encodeURIComponent(name)}`);
+    S.tplLoaded = t.name; S.tplWasText = t.was_text;
+    $("tplName").value = t.name; $("tplSubject").value = t.subject;
+    editor.innerHTML = t.body;
+    renderTplFiles(t.files);
+  }
+  S.editorDirty = false; S.pickedImg = null; S.savedRange = null;
+  applyEditorMode(); renderTplList(); checkTplWarnings();
+}
+function applyEditorMode() {
+  const sig = S.tplLoaded === SIG;
+  $("tplMeta").classList.toggle("hidden", sig);
+  $("fieldTools").classList.toggle("hidden", sig);
+  $("tplFilesBox").classList.toggle("hidden", sig || !S.tplLoaded);
+  $("sigIntro").classList.toggle("hidden", !sig);
+  $("wasTextNote").classList.toggle("hidden", sig || !S.tplWasText);
+  $("editorTitle").textContent = sig ? "My signature" : (S.tplLoaded ? `Template: ${S.tplLoaded}` : "New template");
+  $("bodyLabel").textContent = sig ? "Signature" : "Email text";
+  $("tplSave").textContent = sig ? "Save signature" : "Save template";
+}
+$("tplNew").addEventListener("click", () => {
+  if (!confirmDiscard()) return;
+  S.editorOpened = true;
+  S.tplLoaded = null; S.tplWasText = false;
+  $("tplName").value = ""; $("tplSubject").value = "";
+  editor.innerHTML = "<div>Hi,</div><div><br></div><div>Please help me with your best rates for the shipment below.</div>" +
+    "<div><br></div><div><b>PICK UP:</b> Port of {port}</div><div><br></div>";
+  S.editorDirty = false;
+  applyEditorMode(); renderTplList(); checkTplWarnings(); $("tplName").focus();
+});
+
+// keep the editor's selection while toolbar controls are used
+document.addEventListener("selectionchange", () => {
+  const sel = document.getSelection();
+  if (sel.rangeCount && editor.contains(sel.anchorNode)) S.savedRange = sel.getRangeAt(0).cloneRange();
+});
+function restoreSelection() {
+  editor.focus();
+  if (S.savedRange) { const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(S.savedRange); }
+}
+function exec(cmd, value = null) {
+  restoreSelection();
+  // plain <b>/<i>/<u>/<font> tags (what Outlook itself writes); highlight needs CSS
+  document.execCommand("styleWithCSS", false, cmd === "hiliteColor");
+  document.execCommand(cmd, false, value);
+  S.editorDirty = true;
+  checkTplWarnings();
+}
+document.querySelectorAll("#toolbar button").forEach(b => b.addEventListener("mousedown", e => e.preventDefault()));
+document.querySelectorAll("#toolbar button[data-cmd]").forEach(b => b.addEventListener("click", () => exec(b.dataset.cmd)));
+document.querySelectorAll("#toolbar select[data-cmd]").forEach(s => s.addEventListener("change", () => {
+  if (s.value) exec(s.dataset.cmd, s.value);
+  s.selectedIndex = 0;
+}));
+document.querySelectorAll("#toolbar input[type=color]").forEach(c => c.addEventListener("change", () => exec(c.dataset.cmd, c.value)));
+editor.addEventListener("input", () => { S.editorDirty = true; checkTplWarnings(); });
+$("tplSubject").addEventListener("input", () => { S.editorDirty = true; checkTplWarnings(); });
+$("tplName").addEventListener("input", () => { S.editorDirty = true; });
+
+// pictures
+const act = (name) => document.querySelector(`#toolbar [data-act="${name}"]`);
+act("image").addEventListener("click", () => $("imgInput").click());
+$("imgInput").addEventListener("change", guard(async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (file) await insertImageFile(file);
+}));
+async function insertImageFile(file) {
+  if (!/^image\/(png|jpe?g|gif)$/.test(file.type)) throw new Error("Use a PNG, JPG or GIF picture.");
+  if (file.size > 400 * 1024) throw new Error("That picture is bigger than 400 KB. Please use a smaller logo image.");
+  const url = await new Promise((resolve, reject) => {
+    const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file);
+  });
+  const img = await new Promise(resolve => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => resolve(null); i.src = url; });
+  const width = Math.min(img ? img.naturalWidth : 200, S.tplLoaded === SIG ? 220 : 480);
+  exec("insertHTML", `<img src="${url}" width="${width}" alt="">`);
+}
+editor.addEventListener("paste", (e) => {
+  const file = [...((e.clipboardData && e.clipboardData.files) || [])].find(f => f.type.startsWith("image/"));
+  if (file) { e.preventDefault(); insertImageFile(file).catch(err => toast(err.message, true)); }
+});
+editor.addEventListener("click", (e) => {
+  if (S.pickedImg) S.pickedImg.classList.remove("picked");
+  S.pickedImg = e.target.tagName === "IMG" ? e.target : null;
+  if (S.pickedImg) S.pickedImg.classList.add("picked");
+});
+function resizePicked(factor) {
+  const img = S.pickedImg;
+  if (!img || !editor.contains(img)) return toast("Click a picture in the text first, then use Pic − or Pic +.", true);
+  img.setAttribute("width", Math.max(40, Math.min(700, Math.round((img.width || 200) * factor))));
+  img.removeAttribute("height");
+  S.editorDirty = true;
+}
+act("smaller").addEventListener("click", () => resizePicked(0.8));
+act("bigger").addEventListener("click", () => resizePicked(1.25));
+
+// links
+act("link").addEventListener("click", () => { $("linkForm").classList.remove("hidden"); $("linkUrl").value = ""; $("linkUrl").focus(); });
+$("linkCancel").addEventListener("click", () => $("linkForm").classList.add("hidden"));
+$("linkOk").addEventListener("click", () => {
+  let url = $("linkUrl").value.trim();
+  if (!url) return;
+  if (!/^(https?:\/\/|mailto:|tel:)/i.test(url)) url = url.includes("@") ? "mailto:" + url : "https://" + url;
+  $("linkForm").classList.add("hidden");
+  exec("createLink", url);
+});
+
+// fields
+document.querySelectorAll("[data-insert]").forEach(b => {
+  b.addEventListener("mousedown", e => e.preventDefault());
+  b.addEventListener("click", () => exec("insertText", b.dataset.insert));
+});
+$("newFieldBtn").addEventListener("mousedown", e => e.preventDefault());
+$("newFieldBtn").addEventListener("click", () => {
+  const name = $("newField").value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!/^[a-z_][a-z0-9_]*$/.test(name)) return toast("Type a short name for the detail, like delivery or weight.", true);
+  if (BUILTIN.includes(name)) return toast(`{${name}} is filled in automatically; use the button above.`, true);
+  exec("insertText", `{${name}}`);
+  $("newField").value = "";
+});
+
+function checkTplWarnings() {
+  const sig = S.tplLoaded === SIG;
+  const text = editor.innerText + (sig ? "" : "\n" + $("tplSubject").value);
+  const found = [...new Set(text.match(/\[(?:your|company)[^\]]*\]/gi) || [])];
+  const kids = [];
+  if (found.length) kids.push(h("div", { class: "notice warn", text:
+    `Replace these with your real details before sending: ${found.join(", ")}` }));
+  if (!sig) {
+    const fields = [...new Set([...text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map(m => m[1]).filter(f => !BUILTIN.includes(f)))];
+    if (fields.length) kids.push(h("div", { class: "notice info", text:
+      `Shipment detail boxes in this template: ${fields.map(label).join(", ")}. You fill these in on the Send emails tab.` }));
+  }
+  $("tplWarn").replaceChildren(...kids);
+}
+
+$("tplSave").addEventListener("click", guard(async () => {
+  if (S.pickedImg) { S.pickedImg.classList.remove("picked"); S.pickedImg = null; }
+  if (S.tplLoaded === SIG) {
+    const res = await busy($("tplSave"), "Saving…", () => api("/api/signature", { method: "POST", body: { body: editor.innerHTML } }));
+    editor.innerHTML = res.body;
+    S.editorDirty = false;
+    await refreshState(); hidePreview();
+    toast(res.body ? "Signature saved. It goes under every email." : "Signature removed.");
+    return;
+  }
+  const res = await busy($("tplSave"), "Saving…", () => api("/api/template", { method: "POST", body: {
+    name: $("tplName").value.trim(), subject: $("tplSubject").value, body: editor.innerHTML, old_name: S.tplLoaded } }));
+  S.tplLoaded = res.name; S.tplWasText = false; S.editorDirty = false;
+  editor.innerHTML = res.body;
+  renderTplFiles(res.files);
+  await refreshState();
+  if ($("tplSelect").value === res.name) await syncTplInfo(true);
+  applyEditorMode(); renderTplList(); checkTplWarnings(); hidePreview();
+  toast(`Template "${res.name}" saved.`);
+}));
+
+// files always attached with a template
+function renderTplFiles(files) {
+  files = files || [];
+  $("tplFiles").replaceChildren(...(files.length ? files.map(f =>
+    h("span", { class: "file-chip" }, `${f.name} (${Math.ceil(f.size / 1024)} KB)`,
+      h("button", { type: "button", title: "Remove", text: "×", onclick: guard(async () => {
+        const r = await api("/api/template-file/remove", { method: "POST", body: { name: S.tplLoaded, file: f.name } });
+        renderTplFiles(r.files);
+        if ($("tplSelect").value === S.tplLoaded) await syncTplInfo(true);
+        hidePreview();
+      }) })))
+    : [h("span", { class: "hint", style: "margin:0", text: "No files yet." })]));
+}
+$("tplFileBtn").addEventListener("click", () => {
+  if (!S.tplLoaded || S.tplLoaded === SIG) return toast("Save the template first, then add files to it.", true);
+  $("tplFileInput").click();
+});
+$("tplFileInput").addEventListener("change", guard(async (ev) => {
+  let files = null;
+  for (const file of ev.target.files) {
+    const r = await api(`/api/template-file?name=${encodeURIComponent(S.tplLoaded)}`,
+      { method: "POST", raw: file, headers: uploadHeaders(file) });
+    files = r.files;
+  }
+  ev.target.value = "";
+  if (files) renderTplFiles(files);
+  if ($("tplSelect").value === S.tplLoaded) await syncTplInfo(true);
+  hidePreview();
+}));
+
+// ---------------------------------------------------------------- history
+async function loadHistory() {
+  try {
+    const { campaigns } = await api("/api/history");
+    const body = $("historyBody");
+    if (!campaigns.length) return body.replaceChildren(h("p", { class: "empty", text: "Nothing has been sent yet." }));
+    const day = (ts) => ts.replace("T", " ").slice(0, 16);
+    body.replaceChildren(h("div", { class: "tablewrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", { text: "Campaign" }), h("th", { class: "num", text: "Sent" }),
+        h("th", { class: "num", text: "Failed attempts" }), h("th", { text: "First email" }), h("th", { text: "Last email" }))),
+      h("tbody", {}, campaigns.map(c => h("tr", {}, h("td", { text: c.campaign }), h("td", { class: "num", text: fmt(c.sent) }),
+        h("td", { class: "num", text: fmt(c.failed) }), h("td", { text: day(c.first) }), h("td", { text: day(c.last) })))))));
+  } catch (e) { toast(e.message, true); }
+}
+$("historyRefresh").addEventListener("click", loadHistory);
+
+// ---------------------------------------------------------------- do-not-email
+async function loadUnsub() {
+  try {
+    const { emails } = await api("/api/unsubscribes");
+    $("unsubCount").textContent = `On the list (${fmt(emails.length)})`;
+    $("unsubList").replaceChildren(emails.length ? emails.join("\n") : h("span", { class: "empty", text: "Nobody yet." }));
+    $("unsubList").style.whiteSpace = "pre-line";
+  } catch (e) { toast(e.message, true); }
+}
+$("unsubAdd").addEventListener("click", guard(async () => {
+  const res = await api("/api/unsubscribes", { method: "POST", body: { text: $("unsubText").value } });
+  $("unsubText").value = "";
+  toast(res.added.length ? `Added ${res.added.length} address${res.added.length === 1 ? "" : "es"}.` : "No new addresses found in what you pasted.");
+  hidePreview(); loadUnsub();
+}));
+
+// ---------------------------------------------------------------- settings
+function renderSettings(st) {
+  if (!S.settingsDirty) {
+    $("setClient").value = st.settings.client_id; $("setTenant").value = st.settings.tenant_id;
+    $("setCap").value = st.settings.daily_cap; $("setDelay").value = st.settings.delay_seconds;
+  }
+  const status = $("accountStatus");
+  if (st.user) status.replaceChildren(h("div", { class: "notice ok", text: `Signed in as ${st.user.name ? st.user.name + " · " : ""}${st.user.email}. Emails are sent from this mailbox.` }));
+  else if (st.login.running) status.replaceChildren(h("div", { class: "notice info", text: "A Microsoft sign-in page has opened in your browser. Finish signing in there, then come back here." }));
+  else if (!st.ids_ok) status.replaceChildren(h("div", { class: "notice warn", text: "First fill in the two Microsoft app IDs below and save." }));
+  else status.replaceChildren(h("div", { class: "notice warn", text: "Not signed in." }),
+    st.login.error ? h("div", { class: "notice err", text: st.login.error }) : null);
+  $("loginBtn").disabled = !st.ids_ok || st.login.running;
+  $("loginBtn").textContent = st.user ? "Sign in with a different account" : "Sign in to Microsoft";
+  $("logoutBtn").classList.toggle("hidden", !st.user);
+  $("listInfo").replaceChildren(st.list
+    ? h("p", { style: "margin-top:0", text: `${fmt(st.list.ports)} ports, ${fmt(st.list.unique_emails)} email addresses. Last updated ${st.list.updated}.` })
+    : h("div", { class: "notice warn", text: st.list_error }));
+}
+["setClient", "setTenant", "setCap", "setDelay"].forEach(id => $(id).addEventListener("input", () => { S.settingsDirty = true; }));
+$("saveSettings").addEventListener("click", guard(async () => {
+  await busy($("saveSettings"), "Saving…", () => api("/api/settings", { method: "POST", body: {
+    client_id: $("setClient").value, tenant_id: $("setTenant").value,
+    daily_cap: $("setCap").value, delay_seconds: $("setDelay").value } }));
+  S.settingsDirty = false;
+  await refreshState();
+  hidePreview();
+  toast("Settings saved.");
+}));
+$("loginBtn").addEventListener("click", guard(async () => {
+  await api("/api/login", { method: "POST" });
+  toast("A Microsoft sign-in page is opening in your browser. Finish signing in there.");
+  await refreshState();
+  if (S.loginTimer) return;
+  S.loginTimer = setInterval(async () => {
+    const st = await refreshState().catch(() => null);
+    if (st && !st.login.running) {
+      clearInterval(S.loginTimer); S.loginTimer = null;
+      if (st.user) toast(`Signed in as ${st.user.email}.`);
+      else if (st.login.error) toast(st.login.error, true);
+    }
+  }, 2000);
+}));
+$("logoutBtn").addEventListener("click", guard(async () => {
+  await api("/api/logout", { method: "POST" });
+  await refreshState(); toast("Signed out.");
+}));
+$("uploadBtn").addEventListener("click", () => $("uploadInput").click());
+$("uploadInput").addEventListener("change", guard(async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  const res = await busy($("uploadBtn"), "Reading the file…", () =>
+    api("/api/upload-list", { method: "POST", raw: file, headers: { "Content-Type": "application/octet-stream" } }));
+  S.portsKey = "";
+  await refreshState();
+  hidePreview();
+  toast(`Carrier list updated: ${fmt(res.ports)} ports, ${fmt(res.unique_emails)} email addresses.`);
+}));
+
+// ---------------------------------------------------------------- start
+refreshState().catch(e => toast(e.message, true));
+</script>
+</body>
+</html>

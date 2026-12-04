@@ -1,0 +1,209 @@
+# Carrier Mailer
+
+Send emails to the carriers at a chosen port (and service type) from your own
+Microsoft 365 mailbox. Each carrier gets their own email, and a copy lands in
+your Outlook **Sent Items**. Only Python's standard library is used, so there is
+nothing to install with pip.
+
+## Start here: the Carrier Mailer screen
+
+Double-click **`Start Carrier Mailer.bat`**. A black window opens (keep it open;
+closing it stops the program) and the Carrier Mailer screen opens in your web
+browser at <http://localhost:8765>. Only this computer can reach it.
+
+Or from a terminal (PowerShell):
+
+```
+cd D:\test
+python web_app.py
+```
+
+A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
+
+| Tab | What you do there |
+|---|---|
+| **Send emails** | Pick a port, tick services, pick a template, fill in the shipment details, attach files if needed, press **Preview**, send a test to yourself, then **Send** |
+| **Templates & signature** | Write the email like in Outlook (bold, colours, fonts, lists, links, pictures), add shipment-detail boxes, attach files that always go with a template, and set up **My signature** |
+| **History** | See every campaign: how many sent, failed, when |
+| **Do-not-email list** | Paste addresses that must never be emailed (unsubscribes, bounces) |
+| **Settings** | Microsoft app IDs, sign in or out, daily limit, upload an updated carrier Excel file |
+
+The first time, the **Getting ready** box at the top lists what is still needed.
+The rest of this file covers the same setup in more detail, plus the command-line
+version for people who prefer typing.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `HOW TO START.txt` | Short, plain guide: how to start it and send emails |
+| `Start Carrier Mailer.bat` | Double-click to open the screen |
+| `web_app.py`, `ui\index.html` | The screen (a small local web server and its page) |
+| `mailer.py` | Shared logic used by the screen and the command line |
+| `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
+| `carrier_emails.csv` | One row per port + service + email (the sender reads this) |
+| `emails_by_port.csv` | One row per port with all its emails, for copy/paste |
+| `carrier_list.xlsx` | The last Excel file uploaded in Settings |
+| `send_emails.py` | The command-line version: `ports`, `login`, `send` |
+| `outlook_graph.py` | Microsoft sign-in and sending (Microsoft Graph API) |
+| `settings.ini` | Your app IDs, the pause between emails, the daily cap |
+| `templates\` | Email templates (`rate_request.html`), plus a `<name>_files` folder for files always attached to that template |
+| `signature.html` | Your signature, added under every email unless you switch it off for a send |
+| `backup\` | Your original plain-text `rate_request` template |
+| `unsubscribes.txt` | Addresses that are never emailed |
+| `sent_log.csv` | Created on first send: every email sent or failed |
+| `previews\` | Created on each run: the full recipient list with a status per address |
+
+## Not on GitHub (kept on your computer only)
+
+The GitHub copy has only the program. These stay private, listed in
+`.gitignore`: the carrier lists (`carrier_emails.csv`, `emails_by_port.csv`,
+`*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `settings.ini`
+(Microsoft IDs), `signature.html`, `backup\` and files attached to templates.
+
+To set it up on another computer after downloading the code:
+
+1. Install Python 3 (python.org), then double-click `Start Carrier Mailer.bat`.
+2. **Settings** tab: upload the carrier Excel file, paste the two Microsoft IDs,
+   and sign in.
+3. **Templates & signature** tab: set up **My signature** again.
+
+## One-time setup
+
+### 1. Register the app with Microsoft (about 5 minutes)
+
+This gives the script permission to send mail **as you, from your mailbox**,
+after you sign in. It never sees your password.
+
+1. Go to <https://entra.microsoft.com> and sign in with your work account.
+2. Search for **App registrations** in the top bar, then click **New registration**.
+   - **Name:** `Carrier Mailer`
+   - **Supported account types:** *Accounts in this organizational directory only (single tenant)*
+   - **Redirect URI:** choose **Public client/native (mobile & desktop)** and type `http://localhost`
+   - Click **Register**.
+3. On the app's **Overview** page, copy **Application (client) ID** and
+   **Directory (tenant) ID** into `settings.ini`.
+4. Open **API permissions**, then **Add a permission**, **Microsoft Graph**,
+   **Delegated permissions**. Tick **Mail.Send** and click **Add permissions**.
+   (*User.Read* is already there; keep it.)
+5. If you are an admin, click **Grant admin consent**. If you are not, and step 2
+   below says *Need admin approval*, send this to your IT team:
+   > Please grant admin consent for the app "Carrier Mailer" (client ID: …) for the
+   > delegated Microsoft Graph permission Mail.Send, so I can send email from my own mailbox.
+
+If **New registration** is greyed out, your IT team has turned off app
+registration for users. Ask them to create the app with the settings above and
+send you the two IDs.
+
+### 2. Sign in
+
+```
+python send_emails.py login
+```
+
+Your browser opens Microsoft's sign-in page. After you sign in, the terminal
+shows which mailbox you are signed in as. The sign-in is remembered, so you
+only repeat this if it expires. To sign out, delete
+`%LOCALAPPDATA%\carrier-mailer\token.json`.
+
+### 3. Write your template
+
+Easiest in the screen: **Templates & signature**. Emails go out formatted, in
+Outlook's usual Calibri 11, and look the same in Outlook and Gmail.
+(On disk a template is `templates\<name>.html`, first line `Subject: ...`;
+plain `.txt` templates still work and are turned into formatted ones when you
+save them in the screen.)
+
+These fields are filled in for each carrier automatically:
+
+| Field | Becomes |
+|---|---|
+| `{port}` | The port, e.g. `Savannah, GA` |
+| `{service}` | The service type(s) the address is listed under, e.g. `Hazmat` |
+| `{name}` | The contact's name when the spreadsheet had one (often blank) |
+| `{email}` | Their email address |
+
+Any other field, like `{delivery}`, `{equipment}`, `{commodity}` or `{weight}`,
+is a **shipment detail**: it becomes a box on the Send emails tab, which you fill
+in for each shipment (on the command line: `--field "delivery=Gaffney, SC"`).
+Sending is blocked until every box is filled in, and while the template still has
+`[Your name]` or `[Company ...]` style placeholders.
+
+**Signature:** set it up once under **My signature** (you can paste or insert a
+logo picture). It is added under every email; untick *Add my signature* on the
+Send emails tab to leave it out (command line: `--no-signature`).
+
+**Attachments:** files added to a template (for example a rate sheet) go with
+every email from that template; files attached on the Send emails tab go with that
+send only. Files and pictures together can be up to 3 MB per email.
+
+## Running it from VS Code (no typing)
+
+1. Open VS Code from the Start menu, then **File > Open Folder** and pick `D:\test`.
+   If VS Code asks whether you trust the folder, choose **Yes**.
+2. Click the **Run and Debug** icon on the left (the play button with a bug), pick
+   an option from the drop-down at the top, and press the green ▶ button:
+   - **1. List ports**
+   - **2. Sign in to Microsoft**
+   - **3. Preview emails (dry run, sends nothing)**: asks for port, service and template
+   - **4. Send ONE test email to myself**
+   - **5. SEND FOR REAL to carriers**
+   - **Rebuild email list from the Excel file**
+3. Output appears in the **Terminal** panel at the bottom. You can also type any
+   of the commands below there (**Terminal > New Terminal**).
+
+## Everyday use
+
+```
+python send_emails.py ports                       # all ports with email counts
+python send_emails.py ports Savannah              # services and counts for one port
+
+# 1. Dry run: shows who would get it and a sample email. Sends nothing.
+python send_emails.py send --port "Charleston, SC" --template rate_request --field "shipment_type=Import" --field "delivery=859 Victory Trail Road, Gaffney, SC 29340" --field "equipment=40 HQ" --field "commodity=Non Haz" --field "weight=55050 lbs"
+
+# 2. Send one sample to yourself only: the same command plus
+#    --test-to you@yourcompany.com
+
+# 3. Send for real: the same command plus
+#    --send
+```
+
+Useful options:
+
+- `--port` and `--service` can be repeated. Leave out `--service` to email every service at the port.
+- `--limit 20` sends to at most 20 addresses in this run.
+- `--attach "C:\path\rate sheet.pdf"` attaches a file (3 MB total at most).
+- `--campaign "Jan 2027 rates"` starts a fresh campaign. By default the campaign
+  is *template + port + shipment details*, and anyone already emailed in that
+  campaign is skipped (a different shipment is a new campaign automatically).
+  That is why re-running after an interruption, or after the daily cap, just
+  continues where it stopped.
+
+## Asking Claude to send
+
+Say something like *"Send rate_request to the Hazmat carriers in Savannah, GA."*
+Claude runs the dry run, shows you how many people it will go to and a sample
+email, and sends only after you say yes.
+
+## Limits and good practice
+
+- **Daily cap:** `daily_cap` in `settings.ini` (default 300). Microsoft's hard
+  limit is 10,000 recipients a day and 30 messages a minute, but a mailbox that
+  suddenly emails hundreds of outside addresses can be blocked from sending.
+  Start low and raise the cap slowly.
+- **Big ports:** Nashville, Savannah, Charleston, Chicago and Los Angeles each
+  have about 1,000 addresses or more. Split them over several days, or switch
+  to a bulk email service (Amazon SES, Brevo) if you do this often.
+- **Opt-outs:** keep the unsubscribe line in your template, and add anyone who
+  replies "unsubscribe" to `unsubscribes.txt`. US (CAN-SPAM) and Canadian (CASL)
+  rules apply to commercial email, and many of these ports are in Canada.
+- **Bounces:** undeliverable notices arrive in your inbox. Add those addresses
+  to `unsubscribes.txt` too.
+
+## Updating the carrier list
+
+After editing the spreadsheet, rebuild the CSV files:
+
+```
+python extract_emails.py "D:\Carrier List (updated).xlsx"
+```

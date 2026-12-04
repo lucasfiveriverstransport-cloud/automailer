@@ -1,0 +1,98 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Open Carrier Mailer screen (web)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/web_app.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "1. List ports",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/send_emails.py",
+      "args": ["ports"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "2. Sign in to Microsoft",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/send_emails.py",
+      "args": ["login"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "3. Preview emails (dry run, sends nothing)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/send_emails.py",
+      "args": ["send", "--port=${input:port}", "--service=${input:service}", "--template=${input:template}", "--details=${input:details}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "4. Send ONE test email to myself",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/send_emails.py",
+      "args": ["send", "--port=${input:port}", "--service=${input:service}", "--template=${input:template}", "--details=${input:details}", "--test-to=${input:testTo}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "5. SEND FOR REAL to carriers",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/send_emails.py",
+      "args": ["send", "--port=${input:port}", "--service=${input:service}", "--template=${input:template}", "--details=${input:details}", "--send"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Rebuild email list from the Excel file",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/extract_emails.py",
+      "args": ["D:\\Carrier List (updated).xlsx"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "port",
+      "type": "promptString",
+      "description": "Port name, e.g. Savannah, GA (a unique part like 'Savannah' also works)",
+      "default": "Savannah, GA"
+    },
+    {
+      "id": "service",
+      "type": "promptString",
+      "description": "Service type, e.g. Hazmat. Leave empty for all services at the port",
+      "default": ""
+    },
+    {
+      "id": "template",
+      "type": "promptString",
+      "description": "Template name from the templates folder",
+      "default": "rate_request"
+    },
+    {
+      "id": "details",
+      "type": "promptString",
+      "description": "Shipment details, separated by ;  (name=value; name=value)",
+      "default": "shipment_type=Import; delivery=; equipment=40 HQ; commodity=Non Haz; weight="
+    },
+    {
+      "id": "testTo",
+      "type": "promptString",
+      "description": "Your own email address (the test goes only to you)"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# ------------------------------------------------------------------
+# Private data: stays on this computer, never uploaded to GitHub.
+# ------------------------------------------------------------------
+# Carrier lists (thousands of carrier email addresses)
+carrier_emails.csv
+emails_by_port.csv
+*.xlsx
+*.uploading
+# Who was emailed and recipient previews
+sent_log.csv
+previews/
+unsubscribes.txt
+# Microsoft app IDs, signature (phone number), backups, template attachments
+settings.ini
+signature.html
+backup/
+templates/*_files/
+
+# ------------------------------------------------------------------
+# Tool and Python leftovers
+# ------------------------------------------------------------------
+.claude/
+__pycache__/
+*.pyc
+*.tmp

@@ -1,0 +1,452 @@
+"""Carrier Mailer - point-and-click screen.
+
+Start it by double-clicking "Start Carrier Mailer.bat" (or: python web_app.py).
+It opens http://localhost:8765 in your browser. Only this computer can reach it.
+Keep the black window open while you use it; closing it stops the program.
+"""
+import json
+import math
+import secrets
+import sys
+import threading
+import traceback
+import urllib.parse
+import uuid
+import webbrowser
+from collections import Counter
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import extract_emails  # noqa: E402
+import mailer  # noqa: E402
+from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
+
+PORT = 8765
+UI_FILE = HERE / "ui" / "index.html"
+API_TOKEN = secrets.token_urlsafe(24)  # put into the page; required on every API call
+ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}  # blocks DNS-rebinding tricks
+MAX_UPLOAD = 30 * 1024 * 1024
+RAW_BODY_PATHS = {"/api/upload-list", "/api/attachment", "/api/template-file"}
+CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+       "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class App:
+    lock = threading.Lock()
+    job = None                               # the current/last send
+    login = {"running": False, "error": ""}
+    who = None                               # {"email", "name"} once known
+    who_checked = False
+    attachments = {}                         # id -> {"name", "data"}
+
+
+# ------------------------------------------------------------------ helpers
+def current_user():
+    """Who is signed in, or None. Asks Microsoft once, then remembers."""
+    if App.who or App.who_checked or App.login["running"]:
+        return App.who
+    App.who_checked = True
+    s = mailer.load_settings()
+    if not (s["client_id"] and s["tenant_id"] and TOKEN_FILE.exists()):
+        return None
+    try:
+        email, name = mailer.make_client(s).me()
+        App.who = {"email": email, "name": name}
+    except (AuthError, GraphError, OSError):
+        App.who = None
+    return App.who
+
+
+def job_public():
+    with App.lock:
+        j = App.job
+        if not j:
+            return None
+        return {k: (list(v) if isinstance(v, list) else v) for k, v in j.items() if k != "stop"}
+
+
+def plan_from(b):
+    limit = b.get("limit")
+    if limit not in (None, ""):
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            raise mailer.UserError("'Most emails this time' must be a whole number.") from None
+        if limit < 1:
+            raise mailer.UserError("'Most emails this time' must be at least 1.")
+    values = b.get("values") or {}
+    if not isinstance(values, dict):
+        raise mailer.UserError("Bad shipment details.")
+    return mailer.plan_campaign([b.get("port") or ""], b.get("services") or [], b.get("template") or "",
+                                campaign=b.get("campaign"), limit=limit, strict_template=True,
+                                values={str(k): str(v) for k, v in values.items()},
+                                include_signature=b.get("signature", True) is not False,
+                                extra_files=attachments_from(b))
+
+
+def attachments_from(b):
+    files = []
+    for att_id in b.get("attachments") or []:
+        att = App.attachments.get(att_id)
+        if not att:
+            raise mailer.UserError("An attached file is no longer available. Please attach it again.")
+        files.append((att["name"], att["data"]))
+    return files
+
+
+def run_job(job, plan, client):
+    def on_event(kind, msg):
+        with App.lock:
+            job[kind] += 1
+            job["lines"].append(msg)
+            del job["lines"][:-200]
+
+    try:
+        res = mailer.send_batch(plan, client, on_event=on_event, should_stop=job["stop"].is_set)
+        job["message"] = res["stopped"] or "Finished."
+        job["left"] = res["left"]
+    except Exception as e:  # e.g. the sign-in expired in the middle
+        job["error"] = str(e)
+    finally:
+        job["running"] = False
+        job["finished"] = datetime.now().strftime("%H:%M:%S")
+
+
+# ------------------------------------------------------------------ API
+def api_state(h, q, b):
+    s = mailer.load_settings()
+    templates = mailer.list_templates()
+    ready = []
+    for name in templates:
+        try:
+            t = mailer.load_template(name, strict=True)
+        except mailer.UserError:
+            continue
+        if not mailer.FILL_ME_RE.search(t["subject"] + t["body"]):
+            ready.append(name)
+    out = {
+        "settings": {k: s[k] for k in ("client_id", "tenant_id", "daily_cap", "delay_seconds")},
+        "ids_ok": bool(s["client_id"] and s["tenant_id"]),
+        "user": current_user(),
+        "login": dict(App.login),
+        "templates": templates,
+        "templates_ready": ready,
+        "has_signature": bool(mailer.load_signature()),
+        "today": {"sent": mailer.sent_today(), "cap": s["daily_cap"]},
+        "job": job_public(),
+        "ports": [], "list": None, "list_error": "",
+    }
+    try:
+        out["ports"] = mailer.port_counts(mailer.load_rows())
+        out["list"] = mailer.list_info()
+    except mailer.UserError as e:
+        out["list_error"] = str(e)
+    return out
+
+
+def api_services(h, q, b):
+    rows = mailer.load_rows()
+    port = mailer.resolve_ports([q.get("port", "")], sorted({r["port"] for r in rows}))[0]
+    return {"port": port, "services": mailer.service_counts(rows, port),
+            "unique": len({r["email"] for r in rows if r["port"] == port})}
+
+
+def api_template_get(h, q, b):
+    return mailer.template_for_editing(q.get("name", ""))
+
+
+def api_template_save(h, q, b):
+    t = mailer.save_template(b.get("name"), b.get("subject"), b.get("body"), old_name=b.get("old_name"))
+    return {"name": t["name"], "templates": mailer.list_templates(), **mailer.template_for_editing(t["name"])}
+
+
+def api_template_file_add(h, q, raw):
+    name = Path(urllib.parse.unquote(h.headers.get("X-Filename", "") or "")).name
+    return {"files": mailer.add_template_file(q.get("name", ""), name, raw)}
+
+
+def api_template_file_remove(h, q, b):
+    return {"files": mailer.remove_template_file(b.get("name", ""), b.get("file", ""))}
+
+
+def api_signature_get(h, q, b):
+    return {"body": mailer.load_signature()}
+
+
+def api_signature_save(h, q, b):
+    return {"body": mailer.save_signature(b.get("body", ""))}
+
+
+def api_preview(h, q, b):
+    plan = plan_from(b)
+    path = mailer.write_preview(plan)
+    counts = Counter(plan["status"].values())
+    n = len(plan["batch"])
+    e = plan["sample_email"]
+    return {
+        "campaign": plan["campaign"], "port": plan["ports"][0], "services": plan["services"],
+        "template": plan["template"]["name"], "html": e["html"],
+        "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"],
+        "to_send": n, "later_cap": counts["later: daily limit reached"], "later_limit": counts["later: beyond limit"],
+        "sent_today": plan["sent_today"], "cap": plan["cap"], "delay": plan["delay"],
+        "minutes": math.ceil(n * (plan["delay"] + 0.5) / 60),
+        "sample": {"to": plan["sample_to"], "subject": e["subject"], "preview": e["preview"]},
+        "attachments": plan["attachment_names"], "signature": bool(plan["signature"]),
+        "problems": plan["problems"],
+        "recipients": [{"email": r["email"], "name": r["name"], "services": ", ".join(r["services"]),
+                        "status": plan["status"][r["email"]]} for r in plan["recips"][:300]],
+        "preview_file": str(path.relative_to(mailer.HERE)) if path else "",
+    }
+
+
+def api_test(h, q, b):
+    to = (b.get("to") or "").strip()
+    if not mailer.EMAIL_RE.fullmatch(to):
+        raise mailer.UserError("Enter a valid email address for the test.")
+    plan = plan_from(b)
+    client = mailer.make_client()
+    who, _ = client.me()
+    mailer.send_test(client, plan, to)
+    return {"message": f"Test email sent from {who} to {to}. Nothing was sent to carriers."}
+
+
+def api_send(h, q, b):
+    if (job := App.job) and job["running"]:
+        raise mailer.UserError("A send is already running. Wait for it to finish or stop it.")
+    plan = plan_from(b)
+    if plan["problems"]:
+        raise mailer.UserError("Fix the template first: " + " ".join(plan["problems"]))
+    n = len(plan["batch"])
+    if not n:
+        raise mailer.UserError("Nothing to send now (everyone is done, on the do-not-email list, "
+                               "or today's limit is used up).")
+    if b.get("confirm_count") != n:
+        raise mailer.UserError(f"The numbers changed since your preview (now {n}). Please preview again.")
+    client = mailer.make_client()
+    who, _ = client.me()  # fail now, not after starting, if the sign-in is missing
+    job = {"id": uuid.uuid4().hex[:8], "campaign": plan["campaign"], "port": plan["ports"][0],
+           "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
+           "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
+           "finished": "", "stop": threading.Event()}
+    with App.lock:
+        if App.job and App.job["running"]:
+            raise mailer.UserError("A send is already running.")
+        App.job = job
+    threading.Thread(target=run_job, args=(job, plan, client), daemon=True).start()
+    return {"job": job_public()}
+
+
+def api_job(h, q, b):
+    return {"job": job_public()}
+
+
+def api_stop(h, q, b):
+    if App.job and App.job["running"]:
+        App.job["stop"].set()
+    return {"job": job_public()}
+
+
+def api_login(h, q, b):
+    client = mailer.make_client()  # raises AuthError if the app IDs are missing
+    with App.lock:
+        if App.login["running"]:
+            return {"started": False}
+        App.login = {"running": True, "error": ""}
+
+    def run():
+        try:
+            email, name = client.login()
+            App.who, App.who_checked = {"email": email, "name": name}, True
+            App.login = {"running": False, "error": ""}
+        except Exception as e:
+            App.login = {"running": False, "error": str(e)}
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"started": True}
+
+
+def api_logout(h, q, b):
+    TOKEN_FILE.unlink(missing_ok=True)
+    App.who, App.who_checked = None, True
+    return {"ok": True}
+
+
+def api_settings(h, q, b):
+    old = mailer.load_settings()
+    new = mailer.save_settings(b.get("client_id"), b.get("tenant_id"), b.get("daily_cap"), b.get("delay_seconds"))
+    if (old["client_id"], old["tenant_id"]) != (new["client_id"], new["tenant_id"]):
+        App.who, App.who_checked = None, False
+    return {"ok": True}
+
+
+def api_history(h, q, b):
+    return {"campaigns": mailer.history()}
+
+
+def api_unsub_get(h, q, b):
+    return {"emails": sorted(mailer.load_unsubscribes())}
+
+
+def api_unsub_add(h, q, b):
+    added, total = mailer.add_unsubscribes(b.get("text", ""))
+    return {"added": added, "total": total}
+
+
+def api_upload_list(h, q, raw):
+    if not raw.startswith(b"PK"):
+        raise mailer.UserError("That does not look like an Excel .xlsx file.")
+    dest = HERE / "carrier_list.xlsx"
+    tmp = dest.with_suffix(".uploading")
+    tmp.write_bytes(raw)
+    try:
+        summary = extract_emails.rebuild(tmp)
+    except ValueError as e:
+        tmp.unlink(missing_ok=True)
+        raise mailer.UserError(str(e)) from None
+    tmp.replace(dest)
+    return summary
+
+
+def api_attachment(h, q, raw):
+    name = Path(urllib.parse.unquote(h.headers.get("X-Filename", "") or "file")).name.strip() or "file"
+    used = sum(len(a["data"]) for a in App.attachments.values())
+    if used + len(raw) > mailer.MAX_ATTACH_BYTES:
+        raise mailer.UserError("Attachments must add up to 3 MB or less.")
+    att_id = uuid.uuid4().hex
+    App.attachments[att_id] = {"name": name, "data": raw}
+    return {"id": att_id, "name": name, "size": len(raw)}
+
+
+def api_attachment_remove(h, q, b):
+    App.attachments.pop(b.get("id"), None)
+    return {"ok": True}
+
+
+ROUTES = {
+    ("GET", "/api/state"): api_state,
+    ("GET", "/api/services"): api_services,
+    ("GET", "/api/template"): api_template_get,
+    ("POST", "/api/template"): api_template_save,
+    ("POST", "/api/template-file"): api_template_file_add,
+    ("POST", "/api/template-file/remove"): api_template_file_remove,
+    ("GET", "/api/signature"): api_signature_get,
+    ("POST", "/api/signature"): api_signature_save,
+    ("POST", "/api/preview"): api_preview,
+    ("POST", "/api/test"): api_test,
+    ("POST", "/api/send"): api_send,
+    ("GET", "/api/job"): api_job,
+    ("POST", "/api/stop"): api_stop,
+    ("POST", "/api/login"): api_login,
+    ("POST", "/api/logout"): api_logout,
+    ("POST", "/api/settings"): api_settings,
+    ("GET", "/api/history"): api_history,
+    ("GET", "/api/unsubscribes"): api_unsub_get,
+    ("POST", "/api/unsubscribes"): api_unsub_add,
+    ("POST", "/api/upload-list"): api_upload_list,
+    ("POST", "/api/attachment"): api_attachment,
+    ("POST", "/api/attachment/remove"): api_attachment_remove,
+}
+
+
+# ------------------------------------------------------------------ HTTP server
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CarrierMailer"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _reply(self, status, body, ctype="application/json; charset=utf-8", extra=None):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _guard(self):
+        if self.headers.get("Host", "") not in ALLOWED_HOSTS:
+            self._reply(403, {"error": "Forbidden"})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self._guard():
+            return
+        url = urllib.parse.urlparse(self.path)
+        if url.path in ("/", "/index.html"):
+            page = UI_FILE.read_text(encoding="utf-8").replace("__API_TOKEN__", API_TOKEN)
+            return self._reply(200, page.encode("utf-8"), "text/html; charset=utf-8",
+                               {"Content-Security-Policy": CSP, "X-Frame-Options": "DENY",
+                                "Referrer-Policy": "no-referrer"})
+        if url.path.startswith("/api/"):
+            return self._api("GET", url.path, dict(urllib.parse.parse_qsl(url.query)), None)
+        self._reply(404, {"error": "Not found"})
+
+    def do_POST(self):
+        if not self._guard():
+            return
+        url = urllib.parse.urlparse(self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_UPLOAD:
+            return self._reply(413, {"error": "That file is too large."})
+        raw = self.rfile.read(length) if length else b""
+        if url.path in RAW_BODY_PATHS:
+            body = raw
+        else:
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                return self._reply(400, {"error": "Bad request"})
+        self._api("POST", url.path, dict(urllib.parse.parse_qsl(url.query)), body)
+
+    def _api(self, method, path, query, body):
+        if not secrets.compare_digest(self.headers.get("X-Api-Token", ""), API_TOKEN):
+            return self._reply(403, {"error": "This page is out of date. Please reload it."})
+        route = ROUTES.get((method, path))
+        if not route:
+            return self._reply(404, {"error": "Not found"})
+        try:
+            self._reply(200, route(self, query, body) or {"ok": True})
+        except (mailer.UserError, AuthError) as e:
+            self._reply(400, {"error": str(e)})
+        except GraphError as e:
+            self._reply(502, {"error": f"Microsoft said: {e}"})
+        except Exception as e:
+            traceback.print_exc()
+            self._reply(500, {"error": f"Something went wrong: {e}"})
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False  # on Windows, True would let a second copy share the port
+    daemon_threads = True
+
+
+def main():
+    url = f"http://localhost:{PORT}"
+    try:
+        server = Server(("127.0.0.1", PORT), Handler)
+    except OSError:
+        print(f"Carrier Mailer already seems to be running. Opening {url}")
+        webbrowser.open(url)
+        return
+    print(f"Carrier Mailer is running at {url}")
+    print("Keep this window open while you use it. Close it to stop the program.")
+    if "--no-browser" not in sys.argv:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,83 @@
+HOW TO START CARRIER MAILER
+===========================
+
+Carrier Mailer emails the carriers at a port you choose, from your own
+Microsoft 365 (Outlook) mailbox. Each carrier gets their own email, and a copy
+of every email is saved in your Outlook "Sent Items".
+
+
+START IT (the easy way, no typing)
+----------------------------------
+1. Open the folder D:\test
+2. Double-click "Start Carrier Mailer.bat"
+3. A black window opens. KEEP IT OPEN while you work.
+   The Carrier Mailer screen opens in your web browser by itself.
+   If it does not, open your browser and go to:  http://localhost:8765
+4. When you are finished, close the black window. That stops the program.
+
+
+START IT FROM A TERMINAL (PowerShell)
+-------------------------------------
+    cd D:\test
+    python web_app.py
+
+Then open http://localhost:8765 in your browser if it does not open by itself.
+Press Ctrl+C in the terminal (or close it) to stop.
+
+
+START IT FROM VS CODE
+---------------------
+1. File > Open Folder > D:\test
+2. Click "Run and Debug" on the left (the play button with a bug).
+3. Choose "Open Carrier Mailer screen (web)" at the top and press the green play button.
+
+
+FIRST TIME ONLY
+---------------
+If a "Getting ready" box shows at the top of the screen, it lists what is still
+missing. Click "Go there" next to each item.
+  - Settings tab: the two Microsoft app IDs (already done on this computer)
+  - Settings tab: "Sign in to Microsoft" (a Microsoft sign-in page opens)
+  - Templates & signature tab: check "My signature" and the rate_request template
+
+
+SENDING EMAILS (every time)
+---------------------------
+1. Send emails tab: type the port (e.g. Charleston) and click it in the list.
+2. Services: all are ticked. Untick the ones you do not want.
+3. Choose the template and fill in the shipment details
+   (shipment type, delivery, equipment, commodity, weight).
+4. Optional: "+ Attach a file to this send".
+5. Press "Preview". Check how many carriers will get it and read the sample email.
+6. Press "Send a test to this address" to send one to yourself, and check it in Outlook.
+7. Press "Send to ... carriers now" and confirm.
+   A progress bar shows each email. "Stop sending" stops it at any time.
+   Keep the black window open until it says Finished.
+
+
+HOW IT WORKS
+------------
+- Carrier list: the emails come from your carrier Excel file. To use an updated
+  file: Settings tab > "Upload updated Excel file".
+- Sending: uses Microsoft's official connection (Microsoft Graph) to send from
+  your mailbox. Carrier Mailer never sees your password.
+- One email per carrier, never a big CC list.
+- Built-in safety:
+    * a daily limit, and a pause between emails (Settings tab)
+    * carriers already emailed about the same shipment are skipped, so you can
+      send again after a stop and it carries on where it left off
+    * the Do-not-email list is always respected
+    * every email sent is recorded in sent_log.csv (opens in Excel)
+- Only this computer can open the screen.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+- "Cannot reach Carrier Mailer" on the page: the black window was closed.
+  Double-click "Start Carrier Mailer.bat" again.
+- "Carrier Mailer already seems to be running": it is already open. The
+  screen opens in your browser; use that.
+- "Not signed in" or "sign-in has expired": Settings tab > "Sign in to Microsoft".
+- The black window shows an error: take a screenshot of it and ask for help.
+
+More detail (setup, command-line use, limits): README.md
