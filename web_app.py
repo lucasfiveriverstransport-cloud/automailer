@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import extract_emails  # noqa: E402
 import mailer  # noqa: E402
-from outlook_graph import AuthError, GraphError  # noqa: E402
+from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
