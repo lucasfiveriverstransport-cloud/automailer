@@ -235,6 +235,11 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
             <input type="number" id="limitInput" min="1" placeholder="Empty = up to today's limit">
           </label>
         </div>
+        <div class="field">
+          <label class="chip"><input type="checkbox" id="resendCheck"> Send again to carriers already emailed in this campaign</label>
+          <p class="hint">Tick this only when you mean to email them a second time. The do-not-email list and
+            today's limit still apply.</p>
+        </div>
       </details>
       <div class="actions" style="margin-top:14px">
         <button class="btn primary big" type="button" id="previewBtn">Preview</button>
@@ -451,16 +456,27 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
   <!-- ============================== SETTINGS ============================== -->
   <section data-panel="settings" class="hidden">
     <div class="card">
-      <h2>Microsoft account</h2>
+      <h2>Which mailbox sends the emails?</h2>
+      <div class="choice" id="providerChoice" style="margin-top:0">
+        <button type="button" data-provider="microsoft"><b>Microsoft 365 / Outlook</b>
+          <span class="hint">Work email in Outlook. Copies go to Outlook "Sent Items".</span></button>
+        <button type="button" data-provider="google"><b>Google Workspace / Gmail</b>
+          <span class="hint">Work email in Gmail (or a Gmail account). Copies go to Gmail "Sent".</span></button>
+      </div>
+      <p class="hint">You can switch at any time. Each one needs its own one-time setup below.</p>
+    </div>
+
+    <div class="card">
+      <h2 id="accountTitle">Account</h2>
       <div id="accountStatus"></div>
       <div class="actions">
-        <button class="btn primary" type="button" id="loginBtn">Sign in to Microsoft</button>
+        <button class="btn primary" type="button" id="loginBtn">Sign in</button>
         <button class="btn" type="button" id="logoutBtn">Sign out</button>
       </div>
     </div>
 
-    <div class="card">
-      <h2>Microsoft app and sending limits</h2>
+    <div class="card" data-for="microsoft">
+      <h2>Microsoft app (one-time setup)</h2>
       <div class="row">
         <label class="field grow"><span>Application (client) ID</span>
           <input type="text" id="setClient" placeholder="1a2b3c4d-1234-5678-9abc-1234567890ab" autocomplete="off">
@@ -469,18 +485,7 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
           <input type="text" id="setTenant" placeholder="1a2b3c4d-1234-5678-9abc-1234567890ab" autocomplete="off">
         </label>
       </div>
-      <div class="row">
-        <label class="field grow"><span>Most emails per day</span>
-          <input type="number" id="setCap" min="1" max="10000">
-          <p class="hint">Start around 300. A mailbox that suddenly emails hundreds of outside addresses can be
-            blocked from sending, so raise this slowly.</p>
-        </label>
-        <label class="field grow"><span>Seconds between emails</span>
-          <input type="number" id="setDelay" min="2" max="120" step="0.5">
-          <p class="hint">At least 2 (Microsoft allows 30 emails a minute).</p>
-        </label>
-      </div>
-      <button class="btn primary" type="button" id="saveSettings">Save settings</button>
+      <button class="btn primary" type="button" data-save>Save</button>
       <details>
         <summary>How do I get the two IDs? (one time, about 5 minutes)</summary>
         <ol>
@@ -491,7 +496,7 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
           <li>Redirect URI: choose <b>Public client/native (mobile &amp; desktop)</b> and type
             <code>http://localhost</code>. Click <b>Register</b>.</li>
           <li>On the <b>Overview</b> page, copy <b>Application (client) ID</b> and <b>Directory (tenant) ID</b>
-            into the boxes above and click <b>Save settings</b>.</li>
+            into the boxes above and click <b>Save</b>.</li>
           <li>Open <b>API permissions</b>, then <b>Add a permission</b>, <b>Microsoft Graph</b>,
             <b>Delegated permissions</b>. Tick <b>Mail.Send</b> and click <b>Add permissions</b>.</li>
           <li>If signing in later says <i>Need admin approval</i>, ask your IT team to "grant admin consent for
@@ -500,6 +505,55 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
       </details>
     </div>
 
+    <div class="card" data-for="google">
+      <h2>Google app (one-time setup)</h2>
+      <div class="row">
+        <label class="field grow"><span>Client ID</span>
+          <input type="text" id="setGClient" placeholder="1234567890-abc123.apps.googleusercontent.com" autocomplete="off">
+        </label>
+        <label class="field grow"><span>Client secret</span>
+          <input type="password" id="setGSecret" placeholder="GOCSPX-…" autocomplete="off">
+        </label>
+      </div>
+      <button class="btn primary" type="button" data-save>Save</button>
+      <details>
+        <summary>How do I get these two? (one time, about 10 minutes)</summary>
+        <ol>
+          <li>Go to <code>console.cloud.google.com</code> and sign in with the Google account that will send.
+            At the top, create a new project called <code>Carrier Mailer</code>.</li>
+          <li>Search for <b>Gmail API</b> at the top, open it and click <b>Enable</b>.</li>
+          <li>Open <b>Google Auth Platform</b> (or <b>OAuth consent screen</b>) and click <b>Get started</b>.
+            App name <code>Carrier Mailer</code>, your email as support and contact email.
+            Audience: <b>Internal</b> if you have Google Workspace (company email);
+            <b>External</b> for a plain Gmail account.</li>
+          <li>If you chose <b>External</b>: under <b>Audience</b>, <b>Test users</b>, add your own Gmail address.</li>
+          <li>Open <b>Clients</b> (or <b>Credentials</b>), <b>Create client</b>, application type
+            <b>Desktop app</b>, name <code>Carrier Mailer</code>, then <b>Create</b>.</li>
+          <li>Copy the <b>Client ID</b> and <b>Client secret</b> into the boxes above and click <b>Save</b>.</li>
+          <li>Click <b>Sign in</b> above. Google may say the app is not verified: click <b>Continue</b>
+            (it is your own app), and allow <b>Send email on your behalf</b>.</li>
+        </ol>
+        <p class="hint">With <b>External</b> + testing, Google signs you out every 7 days; just sign in again.
+          Company (Workspace) accounts using <b>Internal</b> stay signed in. If your company blocks this, ask IT to
+          allow the app.</p>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>Sending limits</h2>
+      <div class="row">
+        <label class="field grow"><span>Most emails per day</span>
+          <input type="number" id="setCap" min="1" max="10000">
+          <p class="hint" id="capHint">Start around 300. A mailbox that suddenly emails hundreds of outside
+            addresses can be blocked from sending, so raise this slowly.</p>
+        </label>
+        <label class="field grow"><span>Seconds between emails</span>
+          <input type="number" id="setDelay" min="2" max="120" step="0.5">
+          <p class="hint">At least 2. Slower looks more natural to spam filters.</p>
+        </label>
+      </div>
+      <button class="btn primary" type="button" data-save id="saveSettings">Save settings</button>
+    </div>
   </section>
 </main>
 
@@ -508,6 +562,7 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
 <script>
 "use strict";
 const TOKEN = "__API_TOKEN__";
+const APP_VERSION = "3";  // must match APP_VERSION in web_app.py
 const SIG = "__signature__";
 const BUILTIN = ["port", "service", "name", "email"];
 const $ = (id) => document.getElementById(id);
@@ -563,6 +618,14 @@ function uploadHeaders(file) {
   return { "X-Filename": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" };
 }
 
+function showRestartNotice() {
+  if ($("restartNotice")) return;
+  document.querySelector("main").prepend(h("div", { id: "restartNotice", class: "notice err", style: "font-size:16px" },
+    h("b", { text: "Carrier Mailer was updated, but the old version is still running. " }),
+    "Close the black Carrier Mailer window, then double-click \"Start Carrier Mailer.bat\" again. " +
+    "Some buttons will not work until you do."));
+}
+
 // ---------------------------------------------------------------- tabs
 function showTab(name) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
@@ -586,6 +649,10 @@ window.addEventListener("beforeunload", (e) => { if (S.editorDirty) { e.preventD
 // ---------------------------------------------------------------- state
 async function refreshState() {
   const st = await api("/api/state");
+  if (st.version !== APP_VERSION) showRestartNotice();
+  st.provider = st.provider || "microsoft";
+  st.provider_name = st.provider_name || "Microsoft";
+  st.services_all = st.services_all || [];
   S.state = st;
   renderHeader(st);
   renderChecklist(st);
@@ -620,9 +687,9 @@ function renderChecklist(st) {
   const items = [
     [!!st.list, st.list ? `Carrier list loaded: ${fmt(st.list.ports)} port${st.list.ports === 1 ? "" : "s"}, ${fmt(st.list.unique_emails)} email addresses.`
                         : "Add your carrier list (Carrier list tab): an Excel or CSV file of carrier emails.", "list"],
-    [st.ids_ok, st.ids_ok ? "Microsoft app connected."
-                          : "Connect the Microsoft app: paste its two IDs in Settings (one time, about 5 minutes).", "settings"],
-    [!!st.user, st.user ? `Signed in as ${st.user.email}.` : "Sign in to Microsoft (Settings tab).", "settings"],
+    [st.ids_ok, st.ids_ok ? `${st.provider_name} app connected.`
+                          : `Connect the ${st.provider_name} app: paste its two codes in Settings (one time).`, "settings"],
+    [!!st.user, st.user ? `Signed in as ${st.user.email}.` : `Sign in to ${st.provider_name} (Settings tab).`, "settings"],
     [st.templates_ready.length > 0, st.templates_ready.length ? "An email template is ready."
         : "Put your details into an email template (Templates & signature tab).", "templates"],
   ];
@@ -741,6 +808,7 @@ function renderSigOption(st) {
 }
 $("sigCheck").addEventListener("change", () => { S.sigTouched = true; hidePreview(); });
 ["campaignInput", "limitInput"].forEach(id => $(id).addEventListener("input", hidePreview));
+$("resendCheck").addEventListener("change", hidePreview);
 
 // one-off attachments for this send
 $("attachBtn").addEventListener("click", () => $("attachInput").click());
@@ -777,6 +845,7 @@ function currentRequest() {
   const limit = $("limitInput").value.trim();
   return { port, services: checked.length === boxes.length ? [] : checked, template, values,
            signature: $("sigCheck").checked, campaign: $("campaignInput").value.trim(),
+           resend: $("resendCheck").checked,
            limit: limit === "" ? null : Number(limit), attachments: S.attachments.map(a => a.id) };
 }
 function rememberValues(values) {
@@ -799,8 +868,11 @@ $("previewBtn").addEventListener("click", guard(async () => {
 function sendBlocker(p) {
   const st = S.state;
   if (st.job && st.job.running) return "A send is already running.";
-  if (!st.user) return "Sign in to Microsoft first (Settings tab).";
+  if (!st.user) return `Sign in to ${st.provider_name} first (Settings tab).`;
   if (p.problems.length) return "Fix the problems listed above first.";
+  if (!p.to_send && p.already && !p.resend && !p.later_cap)
+    return "Everyone here was already emailed in this campaign. To email them again, open More options " +
+           "and tick \"Send again to carriers already emailed\", then Preview.";
   if (!p.to_send) return "There is nobody left to send to right now.";
   return "";
 }
@@ -815,7 +887,7 @@ function renderPreview() {
     h("div", { class: "stats" },
       h("div", { class: "stat main" }, h("b", { text: fmt(p.to_send) }), h("span", { text: "will be emailed now" })),
       h("div", { class: "stat" }, h("b", { text: fmt(p.later_cap + p.later_limit) }), h("span", { text: "left for a later send" })),
-      h("div", { class: "stat" }, h("b", { text: fmt(p.already) }), h("span", { text: "already emailed in this campaign" })),
+      h("div", { class: "stat" }, h("b", { text: fmt(p.already) }), h("span", { text: p.resend ? "emailed before, sending again" : "already emailed in this campaign" })),
       h("div", { class: "stat" }, h("b", { text: fmt(p.unsub + p.bad) }), h("span", { text: "skipped: do-not-email list or bounced before" }))),
   ];
   if (p.to_send) kids.push(h("p", { class: "hint", text:
@@ -1211,7 +1283,10 @@ function renderBounceBox() {
   const st = S.state, box = $("bounceBox");
   if (!st) return;
   const kids = [];
-  if (!st.user) kids.push(h("div", { class: "notice warn" }, "Sign in to Microsoft so bounced emails can be found. ",
+  if (st.provider !== "microsoft") kids.push(h("div", { class: "notice info", text:
+    "Finding bounced emails in the inbox works with Microsoft 365 only. Emails that fail to send are still " +
+    "taken off the carrier list automatically." }));
+  else if (!st.user) kids.push(h("div", { class: "notice warn" }, "Sign in to Microsoft so bounced emails can be found. ",
     h("button", { class: "btn link", type: "button", text: "Go to Settings", onclick: () => showTab("settings") })));
   else if (!st.can_read_mail) {
     const allow = h("button", { class: "btn primary", type: "button", text: "Allow reading bounce notices" });
@@ -1270,34 +1345,60 @@ $("unsubAdd").addEventListener("click", guard(async () => {
 
 // ---------------------------------------------------------------- settings
 function renderSettings(st) {
+  const g = st.provider === "google", name = st.provider_name;
   if (!S.settingsDirty) {
     $("setClient").value = st.settings.client_id; $("setTenant").value = st.settings.tenant_id;
+    $("setGClient").value = st.settings.google_client_id; $("setGSecret").value = st.settings.google_client_secret;
     $("setCap").value = st.settings.daily_cap; $("setDelay").value = st.settings.delay_seconds;
   }
+  document.querySelectorAll("#providerChoice button").forEach(b => {
+    const on = b.dataset.provider === st.provider;
+    b.style.borderColor = on ? "var(--primary)" : ""; b.style.background = on ? "var(--primary-bg)" : "";
+    b.querySelector("b").textContent = (on ? "✓ " : "") + (b.dataset.provider === "google" ? "Google Workspace / Gmail" : "Microsoft 365 / Outlook");
+  });
+  document.querySelectorAll("[data-for]").forEach(c => c.classList.toggle("hidden", c.dataset.for !== st.provider));
+  $("accountTitle").textContent = `${name} account`;
+  $("capHint").textContent = g
+    ? "Google allows 2,000 a day for Workspace and 500 for a free Gmail account. Start around 200 and raise slowly."
+    : "Start around 300. A mailbox that suddenly emails hundreds of outside addresses can be blocked from sending, so raise this slowly.";
   const status = $("accountStatus");
   if (st.user) status.replaceChildren(h("div", { class: "notice ok", text: `Signed in as ${st.user.name ? st.user.name + " · " : ""}${st.user.email}. Emails are sent from this mailbox.` }));
-  else if (st.login.running) status.replaceChildren(h("div", { class: "notice info", text: "A Microsoft sign-in page has opened in your browser. Finish signing in there, then come back here." }));
-  else if (!st.ids_ok) status.replaceChildren(h("div", { class: "notice warn", text: "First fill in the two Microsoft app IDs below and save." }));
-  else status.replaceChildren(...[h("div", { class: "notice warn", text: "Not signed in." }),
-    st.login.error ? h("div", { class: "notice err", text: st.login.error }) : null].filter(Boolean));
+  else if (st.login.running) status.replaceChildren(h("div", { class: "notice info", text: `A ${name} sign-in page has opened in your browser. Finish signing in there, then come back here.` }));
+  else if (!st.ids_ok) status.replaceChildren(h("div", { class: "notice warn", text: `First do the one-time ${name} app setup below and save.` }));
+  else status.replaceChildren(h("div", { class: "notice warn", text: "Not signed in." }),
+    ...(st.login.error ? [h("div", { class: "notice err", text: st.login.error })] : []));
   $("loginBtn").disabled = !st.ids_ok || st.login.running;
-  $("loginBtn").textContent = st.user ? "Sign in with a different account" : "Sign in to Microsoft";
+  $("loginBtn").textContent = st.user ? "Sign in with a different account" : `Sign in to ${name}`;
   $("logoutBtn").classList.toggle("hidden", !st.user);
 }
-["setClient", "setTenant", "setCap", "setDelay"].forEach(id => $(id).addEventListener("input", () => { S.settingsDirty = true; }));
-$("saveSettings").addEventListener("click", guard(async () => {
-  await busy($("saveSettings"), "Saving…", () => api("/api/settings", { method: "POST", body: {
+["setClient", "setTenant", "setGClient", "setGSecret", "setCap", "setDelay"].forEach(id => $(id).addEventListener("input", () => { S.settingsDirty = true; }));
+async function saveSettings(extra = {}) {
+  await api("/api/settings", { method: "POST", body: {
     client_id: $("setClient").value, tenant_id: $("setTenant").value,
-    daily_cap: $("setCap").value, delay_seconds: $("setDelay").value } }));
+    google_client_id: $("setGClient").value, google_client_secret: $("setGSecret").value,
+    daily_cap: $("setCap").value, delay_seconds: $("setDelay").value, ...extra } });
   S.settingsDirty = false;
   await refreshState();
   hidePreview();
+}
+document.querySelectorAll("[data-save]").forEach(b => b.addEventListener("click", guard(async () => {
+  await busy(b, "Saving…", () => saveSettings());
   toast("Settings saved.");
-}));
+})));
+document.querySelectorAll("#providerChoice button").forEach(b => b.addEventListener("click", guard(async () => {
+  const p = b.dataset.provider;
+  if (S.state && S.state.provider === p) return;
+  // switch using the saved values, so a half-typed box elsewhere cannot block the switch
+  const s0 = S.state.settings;
+  await api("/api/settings", { method: "POST", body: { ...s0, provider: p } });
+  S.settingsDirty = false;
+  await refreshState(); hidePreview();
+  toast(`Emails will now be sent from ${p === "google" ? "Google Workspace / Gmail" : "Microsoft 365 / Outlook"}.`);
+})));
 async function startLogin(readMail = false) {
   await api("/api/login", { method: "POST", body: { read_mail: readMail } });
   toast(readMail ? "A Microsoft page is opening in your browser. Sign in and click Accept."
-                 : "A Microsoft sign-in page is opening in your browser. Finish signing in there.");
+                 : `A ${S.state.provider_name} sign-in page is opening in your browser. Finish signing in there.`);
   await refreshState();
   if (S.loginTimer) return;
   S.loginTimer = setInterval(async () => {

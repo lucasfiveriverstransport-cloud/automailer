@@ -2,8 +2,8 @@ HOW TO START CARRIER MAILER
 ===========================
 
 Carrier Mailer emails the carriers at a port you choose, from your own
-Microsoft 365 (Outlook) mailbox. Each carrier gets their own email, and a copy
-of every email is saved in your Outlook "Sent Items".
+Microsoft 365 (Outlook) or Google Workspace (Gmail) mailbox. Each carrier gets
+their own email, and a copy of every email is saved in your "Sent" folder.
 
 
 START IT (the easy way, no typing)
@@ -37,8 +37,10 @@ FIRST TIME ONLY
 If a "Getting ready" box shows at the top of the screen, it lists what is still
 missing. Click "Go there" next to each item.
   - Carrier list tab: drag in your carrier Excel or CSV file
-  - Settings tab: the two Microsoft app IDs (already done on this computer)
-  - Settings tab: "Sign in to Microsoft" (a Microsoft sign-in page opens)
+  - Settings tab: choose "Microsoft 365 / Outlook" or "Google Workspace / Gmail"
+  - Settings tab: the one-time app setup for it (steps are on the screen under
+    "How do I get ...?")
+  - Settings tab: "Sign in to Microsoft" or "Sign in to Google" (a sign-in page opens)
   - Templates & signature tab: check "My signature" and the rate_request template
 
 
@@ -83,7 +85,7 @@ HOW IT WORKS
   Carrier list tab: drag in a file, check what was found, then choose
   "Add to my current list" or "Replace my whole list". Made a mistake?
   Press "Undo last change". You can also add one carrier by hand there.
-- Sending: uses Microsoft's official connection (Microsoft Graph) to send from
+- Sending: uses Microsoft's or Google's official connection to send from
   your mailbox. Carrier Mailer never sees your password.
 - One email per carrier, never a big CC list.
 - Built-in safety:
@@ -102,7 +104,8 @@ IF SOMETHING GOES WRONG
   Double-click "Start Carrier Mailer.bat" again.
 - "Carrier Mailer already seems to be running": it is already open. The
   screen opens in your browser; use that.
-- "Not signed in" or "sign-in has expired": Settings tab > "Sign in to Microsoft".
+- "Not signed in" or "sign-in has expired": Settings tab > "Sign in to Microsoft" (or Google).
+- Google says the app is "not verified": it is your own app; click Continue.
 - "... is open in Excel": close that file in Excel and try again.
 - The black window shows an error: take a screenshot of it and ask for help.
 

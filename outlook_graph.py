@@ -93,6 +93,8 @@ def loopback_signin(make_auth_url, state, opener=webbrowser.open, timeout=300):
 
 
 class OutlookClient:
+    provider = "microsoft"
+
     def __init__(self, client_id, tenant_id):
         if not client_id or not tenant_id:
             raise AuthError("The Microsoft app IDs are not filled in yet (Settings, or settings.ini).")
@@ -101,6 +103,9 @@ class OutlookClient:
         self._token = None
 
     # ------------------------------------------------------------ tokens
+    def has_token(self):
+        return self._load() is not None
+
     def _load(self):
         try:
             data = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))

@@ -1,8 +1,8 @@
 # Carrier Mailer
 
 Send emails to the carriers at a chosen port (and service type) from your own
-Microsoft 365 mailbox. Each carrier gets their own email, and a copy lands in
-your Outlook **Sent Items**. Only Python's standard library is used, so there is
+Microsoft 365 (Outlook) or Google Workspace (Gmail) mailbox. Each carrier gets
+their own email, and a copy lands in your **Sent** folder. Only Python's standard library is used, so there is
 nothing to install with pip.
 
 ## Start here: the Carrier Mailer screen
@@ -27,7 +27,7 @@ A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
 | **History** | See every campaign: how many sent, failed, when |
 | **Bounced & do-not-email** | The list of addresses that failed or bounced (taken off the carrier list automatically), **Put back** if one was a mistake; paste addresses that must never be emailed (unsubscribes) |
 | **Carrier list** | Drag in an Excel or CSV file of carriers, check what was found, then **add** it to your list or **replace** the list (addresses that failed or bounced before are left out). Add one carrier by hand, download the list to edit in Excel, undo the last change |
-| **Settings** | Microsoft app IDs, sign in or out, daily limit |
+| **Settings** | Choose Microsoft 365 or Google Workspace, its one-time app setup, sign in or out, daily limit |
 
 The first time, the **Getting ready** box at the top lists what is still needed.
 The rest of this file covers the same setup in more detail, plus the command-line
@@ -47,6 +47,7 @@ version for people who prefer typing.
 | `carrier_list.xlsx` | The last Excel file used to replace the carrier list |
 | `send_emails.py` | The command-line version: `ports`, `login`, `send` |
 | `outlook_graph.py` | Microsoft sign-in and sending (Microsoft Graph API) |
+| `gmail_api.py` | Google sign-in and sending (Gmail API) |
 | `settings.ini` | Your app IDs, the pause between emails, the daily cap |
 | `templates\` | Email templates (`rate_request.html`), plus a `<name>_files` folder for files always attached to that template |
 | `signature.html` | Your signature, added under every email unless you switch it off for a send |
@@ -64,12 +65,12 @@ The GitHub copy has only the program. These stay private, listed in
 `.gitignore`: the carrier lists (`carrier_emails.csv`, `emails_by_port.csv`,
 `*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `bad_emails.csv`,
 `bounce_check.json`, `settings.ini`
-(Microsoft IDs), `signature.html`, `backup\` and files attached to templates.
+(Microsoft and Google app codes), `signature.html`, `backup\` and files attached to templates.
 
 To set it up on another computer after downloading the code:
 
 1. Install Python 3 (python.org), then double-click `Start Carrier Mailer.bat`.
-2. **Carrier list** tab: add the carrier Excel or CSV file. **Settings** tab: paste the two Microsoft IDs,
+2. **Carrier list** tab: add the carrier Excel or CSV file. **Settings** tab: choose Microsoft or Google, paste its two codes,
    and sign in.
 3. **Templates & signature** tab: set up **My signature** again.
 
@@ -98,7 +99,27 @@ In a template, `{delivery}` is a shipment detail you must fill in before sending
 Ready-made templates: `rate_request`, `follow_up`, `hot_load` (urgent coverage) and `carrier_intro`
 (asking new carriers to work with you).
 
-## One-time setup
+## Using Google Workspace / Gmail instead of Microsoft 365
+
+In **Settings**, click **Google Workspace / Gmail**. Then, one time (about 10 minutes):
+
+1. Go to <https://console.cloud.google.com>, sign in with the account that will send, and create a
+   project called `Carrier Mailer`.
+2. Search for **Gmail API**, open it and click **Enable**.
+3. Open **Google Auth Platform** (older screens: **OAuth consent screen**), click **Get started**,
+   app name `Carrier Mailer`. Audience: **Internal** for a company Google Workspace account,
+   **External** for a plain Gmail account (then add your address under **Test users**).
+4. **Clients** (or **Credentials**) > **Create client** > **Desktop app** > **Create**.
+5. Paste the **Client ID** and **Client secret** into Settings, click **Save**, then **Sign in to Google**.
+   Google may warn that the app is not verified: it is your own app, so click **Continue**, and
+   allow **Send email on your behalf**.
+
+Notes: Google allows about 2,000 emails a day on Workspace and 500 on a free Gmail account, so keep
+the daily limit below that. An **External** app in testing signs you out after 7 days; sign in again.
+The Google sign-in is kept in `%LOCALAPPDATA%\carrier-mailer\google_token.json`. `settings.ini`
+has `provider = microsoft` or `provider = google` under `[account]`; the command line uses the same choice.
+
+## One-time setup (Microsoft 365)
 
 ### 1. Register the app with Microsoft (about 5 minutes)
 

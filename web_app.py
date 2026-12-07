@@ -25,9 +25,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import extract_emails  # noqa: E402
 import mailer  # noqa: E402
-from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
+from outlook_graph import AuthError, GraphError  # noqa: E402
 
 PORT = 8765
+# Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
+# fresh on every load but this program is not, so an old black window left open would serve a new page.
+APP_VERSION = "3"
 UI_FILE = HERE / "ui" / "index.html"
 API_TOKEN = secrets.token_urlsafe(24)  # put into the page; required on every API call
 ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}  # blocks DNS-rebinding tricks
@@ -53,15 +56,18 @@ class App:
 
 # ------------------------------------------------------------------ helpers
 def current_user():
-    """Who is signed in, or None. Asks Microsoft once, then remembers."""
+    """Who is signed in, or None. Asks Microsoft/Google once, then remembers."""
     if App.who or App.who_checked or App.login["running"]:
         return App.who
     App.who_checked = True
     s = mailer.load_settings()
-    if not (s["client_id"] and s["tenant_id"] and TOKEN_FILE.exists()):
+    if not mailer.ids_ok(s):
         return None
     try:
-        email, name = mailer.make_client(s).me()
+        client = mailer.make_client(s)
+        if not client.has_token():
+            return None
+        email, name = client.me()
         App.who = {"email": email, "name": name}
     except (AuthError, GraphError, OSError):
         App.who = None
@@ -92,7 +98,7 @@ def plan_from(b):
                                 campaign=b.get("campaign"), limit=limit, strict_template=True,
                                 values={str(k): str(v) for k, v in values.items()},
                                 include_signature=b.get("signature", True) is not False,
-                                extra_files=attachments_from(b))
+                                extra_files=attachments_from(b), resend=b.get("resend") is True)
 
 
 def attachments_from(b):
@@ -128,8 +134,8 @@ def run_job(job, plan, client):
 def mail_reader():
     """A client that may read bounce notices, or None (not signed in, or not allowed yet)."""
     s = mailer.load_settings()
-    if not (s["client_id"] and s["tenant_id"] and TOKEN_FILE.exists()):
-        return None
+    if s["provider"] != "microsoft" or not (s["client_id"] and s["tenant_id"] and TOKEN_FILE.exists()):
+        return None  # reading bounce notices works with Microsoft 365 only
     client = mailer.make_client(s)
     return client if client.can_read_mail() else None
 
@@ -183,8 +189,11 @@ def api_state(h, q, b):
         if not mailer.FILL_ME_RE.search(t["subject"] + t["body"]):
             ready.append(name)
     out = {
-        "settings": {k: s[k] for k in ("client_id", "tenant_id", "daily_cap", "delay_seconds")},
-        "ids_ok": bool(s["client_id"] and s["tenant_id"]),
+        "settings": {k: s[k] for k in ("provider", "client_id", "tenant_id", "google_client_id",
+                                       "google_client_secret", "daily_cap", "delay_seconds")},
+        "version": APP_VERSION,
+        "provider": s["provider"], "provider_name": "Google" if s["provider"] == "google" else "Microsoft",
+        "ids_ok": mailer.ids_ok(s),
         "user": current_user(),
         "login": dict(App.login),
         "templates": templates,
@@ -252,6 +261,7 @@ def api_preview(h, q, b):
         "campaign": plan["campaign"], "port": plan["ports"][0], "services": plan["services"],
         "template": plan["template"]["name"], "html": e["html"],
         "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"], "bad": plan["n_bad"],
+        "resend": plan["resend"],
         "to_send": n, "later_cap": counts["later: daily limit reached"], "later_limit": counts["later: beyond limit"],
         "sent_today": plan["sent_today"], "cap": plan["cap"], "delay": plan["delay"],
         "minutes": math.ceil(n * (plan["delay"] + 0.5) / 60),
@@ -336,15 +346,23 @@ def api_login(h, q, b):
 
 
 def api_logout(h, q, b):
-    TOKEN_FILE.unlink(missing_ok=True)
+    try:
+        mailer.make_client().logout()
+    except AuthError:
+        pass
     App.who, App.who_checked = None, True
     return {"ok": True}
 
 
 def api_settings(h, q, b):
     old = mailer.load_settings()
-    new = mailer.save_settings(b.get("client_id"), b.get("tenant_id"), b.get("daily_cap"), b.get("delay_seconds"))
-    if (old["client_id"], old["tenant_id"]) != (new["client_id"], new["tenant_id"]):
+    if App.job and App.job["running"] and b.get("provider") not in (None, old["provider"]):
+        raise mailer.UserError("Wait for the current send to finish before switching mailbox.")
+    new = mailer.save_settings(b.get("client_id"), b.get("tenant_id"), b.get("daily_cap"), b.get("delay_seconds"),
+                               provider=b.get("provider"), google_client_id=b.get("google_client_id"),
+                               google_client_secret=b.get("google_client_secret"))
+    keys = ("provider", "client_id", "tenant_id", "google_client_id", "google_client_secret")
+    if any(old[k] != new[k] for k in keys):
         App.who, App.who_checked = None, False
     return {"ok": True}
 
@@ -632,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
         except (mailer.UserError, AuthError) as e:
             self._reply(400, {"error": str(e)})
         except GraphError as e:
-            self._reply(502, {"error": f"Microsoft said: {e}"})
+            self._reply(502, {"error": f"The mail service said: {e}"})
         except Exception as e:
             traceback.print_exc()
             self._reply(500, {"error": f"Something went wrong: {e}"})

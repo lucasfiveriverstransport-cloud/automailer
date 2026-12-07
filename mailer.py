@@ -18,6 +18,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import extract_emails
+from gmail_api import GmailClient
 from outlook_graph import GraphError, OutlookClient
 
 HERE = Path(__file__).resolve().parent
@@ -169,11 +170,24 @@ def extract_inline_images(body):
 
 
 # ------------------------------------------------------------------ settings
-SETTINGS_TEXT = """[microsoft]
+PROVIDERS = {"microsoft": "Microsoft 365 / Outlook", "google": "Google Workspace / Gmail"}
+GOOGLE_ID_RE = re.compile(r"^[0-9]+-[A-Za-z0-9_]+\.apps\.googleusercontent\.com$")
+
+SETTINGS_TEXT = """[account]
+# Which mailbox sends the emails: microsoft (Microsoft 365 / Outlook) or google (Google Workspace / Gmail)
+provider = {provider}
+
+[microsoft]
 # Copy these two values from your app registration's Overview page
 # (see README.md, step 1). They are IDs, not passwords.
 client_id = {client_id}
 tenant_id = {tenant_id}
+
+[google]
+# From Google Cloud console > APIs & Services > Credentials > OAuth client ID (type: Desktop app).
+# For a desktop app the "secret" is not really secret, but keep this file to yourself anyway.
+client_id = {google_client_id}
+client_secret = {google_client_secret}
 
 [sending]
 # Seconds to wait between emails. Microsoft 365 allows at most 30 a minute,
@@ -181,8 +195,9 @@ tenant_id = {tenant_id}
 delay_seconds = {delay_seconds:g}
 
 # Most emails to send per day, across all campaigns. Microsoft's hard limit is
-# 10,000 recipients a day, but a mailbox that suddenly emails hundreds of
-# outside addresses can get blocked from sending, so start low and raise slowly.
+# 10,000 recipients a day; Google Workspace allows 2,000 and a free Gmail account
+# 500. A mailbox that suddenly emails hundreds of outside addresses can get
+# blocked from sending, so start low and raise slowly.
 daily_cap = {daily_cap}
 """
 
@@ -195,15 +210,32 @@ def load_settings():
         cap = cfg.getint("sending", "daily_cap", fallback=300)
     except ValueError as e:
         raise UserError(f"settings.ini has a value that is not a number: {e}") from None
+    provider = cfg.get("account", "provider", fallback="microsoft").strip().lower()
     return {
+        "provider": provider if provider in PROVIDERS else "microsoft",
         "client_id": cfg.get("microsoft", "client_id", fallback="").strip(),
         "tenant_id": cfg.get("microsoft", "tenant_id", fallback="").strip(),
+        "google_client_id": cfg.get("google", "client_id", fallback="").strip(),
+        "google_client_secret": cfg.get("google", "client_secret", fallback="").strip(),
         "delay_seconds": max(delay, MIN_DELAY),
         "daily_cap": cap,
     }
 
 
-def save_settings(client_id, tenant_id, daily_cap, delay_seconds):
+def save_settings(client_id, tenant_id, daily_cap, delay_seconds, provider=None,
+                  google_client_id=None, google_client_secret=None):
+    """Values left as None keep what is saved now."""
+    old = load_settings()
+    provider = (provider or old["provider"]).strip().lower()
+    if provider not in PROVIDERS:
+        raise UserError("Choose Microsoft 365 or Google Workspace.")
+    g_id = (old["google_client_id"] if google_client_id is None else google_client_id).strip()
+    g_secret = (old["google_client_secret"] if google_client_secret is None else google_client_secret).strip()
+    if g_id and not GOOGLE_ID_RE.match(g_id):
+        raise UserError("The Google client ID should end in .apps.googleusercontent.com "
+                        "(copy it from Google Cloud console > Credentials).")
+    if g_secret and (len(g_secret) < 10 or " " in g_secret):
+        raise UserError("The Google client secret looks wrong. It usually starts with GOCSPX-.")
     client_id, tenant_id = (client_id or "").strip(), (tenant_id or "").strip()
     if client_id and not GUID_RE.match(client_id):
         raise UserError("The Application (client) ID should look like 1a2b3c4d-1234-5678-9abc-1234567890ab.")
@@ -217,14 +249,24 @@ def save_settings(client_id, tenant_id, daily_cap, delay_seconds):
         raise UserError("Daily limit must be between 1 and 10,000.")
     if not MIN_DELAY <= delay_seconds <= 120:
         raise UserError("Pause between emails must be between 2 and 120 seconds.")
-    SETTINGS.write_text(SETTINGS_TEXT.format(client_id=client_id, tenant_id=tenant_id,
+    SETTINGS.write_text(SETTINGS_TEXT.format(provider=provider, client_id=client_id, tenant_id=tenant_id,
+                                             google_client_id=g_id, google_client_secret=g_secret,
                                              delay_seconds=delay_seconds, daily_cap=daily_cap),
                         encoding="utf-8")
     return load_settings()
 
 
+def ids_ok(s):
+    if s["provider"] == "google":
+        return bool(s["google_client_id"] and s["google_client_secret"])
+    return bool(s["client_id"] and s["tenant_id"])
+
+
 def make_client(settings=None):
+    """The sending client for the chosen mailbox: Microsoft 365 or Google. Both have the same methods."""
     s = settings or load_settings()
+    if s["provider"] == "google":
+        return GmailClient(s["google_client_id"], s["google_client_secret"])
     return OutlookClient(s["client_id"], s["tenant_id"])
 
 
@@ -940,9 +982,11 @@ def encode_attachments(files):
 
 # ------------------------------------------------------------------ planning and sending
 def plan_campaign(port_names, service_names, template_name, campaign=None, limit=None,
-                  strict_template=False, settings=None, values=None, include_signature=True, extra_files=()):
+                  strict_template=False, settings=None, values=None, include_signature=True, extra_files=(),
+                  resend=False):
     """Work out exactly who would get which email, without sending anything.
-    values: shipment details for the template's own {fields}. extra_files: [(name, bytes)] for this send."""
+    values: shipment details for the template's own {fields}. extra_files: [(name, bytes)] for this send.
+    resend: also email carriers already emailed in this campaign (the do-not-email list still applies)."""
     settings = settings or load_settings()
     rows = load_rows()
     ports = resolve_ports(port_names, sorted({r["port"] for r in rows}))
@@ -975,12 +1019,13 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
             status[rec["email"]] = "skip: on do-not-email list"
         elif rec["email"] in bad:
             status[rec["email"]] = "skip: failed or bounced before"
-        elif rec["email"] in already:
+        elif rec["email"] in already and not resend:
             status[rec["email"]] = "skip: already sent in this campaign"
         else:
             todo.append(rec)
     for i, rec in enumerate(todo):
-        status[rec["email"]] = ("will send" if i < limit else
+        again = " again" if rec["email"] in already else ""
+        status[rec["email"]] = ("will send" + again if i < limit else
                                 "later: daily limit reached" if i >= room else "later: beyond limit")
     batch = todo[:limit]
     sample = batch[0] if batch else recips[0]
@@ -989,7 +1034,7 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     if sum(len(d) for _, d in files) + picture_bytes > MAX_ATTACH_BYTES:
         raise UserError("Attachments and pictures must add up to 3 MB or less per email.")
     return {
-        "campaign": campaign, "ports": ports, "services": services, "template": tpl,
+        "campaign": campaign, "resend": bool(resend), "ports": ports, "services": services, "template": tpl,
         "fields": fields, "optional": sorted(optional), "values": values, "signature": signature,
         "attachments": encode_attachments(files), "attachment_names": [n for n, _ in files],
         "recips": recips, "todo": todo, "batch": batch, "status": status,

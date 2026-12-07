@@ -1,11 +1,12 @@
-"""Send emails to carriers at chosen ports from your Microsoft 365 mailbox (command line).
+"""Send emails to carriers at chosen ports from your Microsoft 365 or Google Workspace
+mailbox (command line). Which one is set in settings.ini ([account] provider = microsoft / google).
 For the point-and-click screen, run web_app.py (or double-click "Start Carrier Mailer.bat").
 
 Run these from this folder:
 
   python send_emails.py ports                    list every port and how many emails it has
   python send_emails.py ports Savannah           services and counts for one port
-  python send_emails.py login                    sign in to Microsoft (opens your browser)
+  python send_emails.py login                    sign in to Microsoft or Google (opens your browser)
   python send_emails.py send --port "Savannah, GA" --service Hazmat --template rate_request
          --details "shipment_type=Import; delivery=Gaffney, SC; equipment=40 HQ; commodity=Non Haz; weight=55050 lbs"
                                                  DRY RUN: shows recipients and a sample, sends nothing
@@ -60,6 +61,9 @@ def report_bad(res):
 
 def cmd_bounces(args):
     client = mailer.make_client()
+    if mailer.load_settings()["provider"] != "microsoft":
+        sys.exit("Finding bounced emails works with Microsoft 365 only. Failed sends are still "
+                 "recorded in bad_emails.csv automatically.")
     if not client.can_read_mail():
         sys.exit("First allow reading bounce notices: python send_emails.py login --read-mail")
     res = mailer.check_bad_emails(client, full=True)
@@ -85,7 +89,7 @@ def cmd_send(args):
     plan = mailer.plan_campaign(args.port, args.service or [], args.template, args.campaign, args.limit,
                                 values=parse_fields(args.field, args.details),
                                 include_signature=not args.no_signature,
-                                extra_files=mailer.read_files(args.attach or []))
+                                extra_files=mailer.read_files(args.attach or []), resend=args.resend)
     preview = mailer.write_preview(plan)
     batch, todo = plan["batch"], plan["todo"]
     names = plan["attachment_names"]
@@ -98,7 +102,8 @@ def cmd_send(args):
         print("Details  : " + "; ".join(f"{mailer.field_label(f)} = "
                                         f"{plan['values'].get(f) or ('(optional)' if f in plan['optional'] else '(missing)')}"
                                         for f in plan["fields"]))
-    print(f"Addresses: {len(plan['recips'])} unique  ({plan['n_done']} already sent in this campaign, "
+    print(f"Addresses: {len(plan['recips'])} unique  ({plan['n_done']} already sent in this campaign"
+          f"{' - sending to them again' if plan['resend'] else ''}, "
           f"{plan['n_unsub']} unsubscribed)")
     print(f"Today    : {plan['sent_today']} sent so far, daily cap {plan['cap']}")
     print(f"This run : {len(batch)} to send"
@@ -153,15 +158,15 @@ def main():
         sys.stdout.reconfigure(errors="replace")
     except AttributeError:
         pass
-    ap = argparse.ArgumentParser(description="Email carriers at chosen ports from Microsoft 365.",
+    ap = argparse.ArgumentParser(description="Email carriers at chosen ports from Microsoft 365 or Google Workspace.",
                                  epilog=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("ports", help="list ports and email counts")
     p.add_argument("port", nargs="?", help="show the services for one port")
-    lg = sub.add_parser("login", help="sign in to Microsoft 365 (opens your browser)")
-    lg.add_argument("--read-mail", action="store_true", help="also allow reading bounce notices")
-    sub.add_parser("bounces", help="find emails that bounced (reads bounce notices only), list them in "
-                                   "bad_emails.csv and take them off the carrier list")
+    lg = sub.add_parser("login", help="sign in to Microsoft 365 or Google (opens your browser)")
+    lg.add_argument("--read-mail", action="store_true", help="also allow reading bounce notices (Microsoft 365 only)")
+    sub.add_parser("bounces", help="find emails that bounced (reads bounce notices only, Microsoft 365), list them "
+                                   "in bad_emails.csv and take them off the carrier list")
     s = sub.add_parser("send", help="preview a campaign (default) or send it with --send")
     s.add_argument("--port", action="append", required=True, help='e.g. "Savannah, GA" (repeat for several ports)')
     s.add_argument("--service", action="append", help="e.g. Hazmat (repeat for several; default: all services)")
@@ -173,6 +178,8 @@ def main():
     s.add_argument("--details", metavar='"NAME=VALUE; NAME=VALUE"',
                    help='all shipment details in one, separated by ; e.g. "equipment=40 HQ; weight=55050 lbs"')
     s.add_argument("--no-signature", action="store_true", help="leave out signature.html")
+    s.add_argument("--resend", action="store_true",
+                   help="also email carriers already emailed in this campaign (do-not-email list still applies)")
     s.add_argument("--limit", type=int, help="send to at most this many addresses in this run")
     group = s.add_mutually_exclusive_group()
     group.add_argument("--test-to", help="send ONE sample to this address only")
@@ -185,7 +192,7 @@ def main():
     except (mailer.UserError, AuthError) as e:
         sys.exit(str(e))
     except GraphError as e:
-        sys.exit(f"Microsoft said: {e}")
+        sys.exit(f"The mail service said: {e}")
 
 
 if __name__ == "__main__":
