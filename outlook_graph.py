@@ -219,9 +219,9 @@ class OutlookClient:
 
     def iter_messages(self, folder, since_utc):
         """Messages received since since_utc ("2026-12-04T13:00:00Z") in a mail folder
-        ("inbox", "junkemail"). Only subject, sender and date: no message text."""
+        ("inbox", "junkemail"). Subject, sender, date and the first line (bodyPreview)."""
         query = urllib.parse.urlencode({"$filter": f"receivedDateTime ge {since_utc}",
-                                        "$select": "id,subject,from,receivedDateTime", "$top": "100"},
+                                        "$select": "id,subject,from,receivedDateTime,bodyPreview", "$top": "100"},
                                        quote_via=urllib.parse.quote)
         url = f"/me/mailFolders/{folder}/messages?{query}"
         while url:

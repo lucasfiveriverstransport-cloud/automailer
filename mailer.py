@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+import customers
 import extract_emails
 from gmail_api import GmailClient
 from outlook_graph import GraphError, OutlookClient
@@ -29,6 +30,7 @@ UNSUB = HERE / "unsubscribes.txt"
 BAD = HERE / "bad_emails.csv"                               # every address that failed or bounced
 REMOVED_BACKUP = HERE / "backup" / "removed_carriers.csv"  # carrier rows taken out, for "Put back"
 BOUNCE_STATE = HERE / "bounce_check.json"                  # when the inbox was last checked
+REPLIES = HERE / "replies.json"                            # who emailed back, and when (for follow-ups)
 TEMPLATES = HERE / "templates"
 PREVIEWS = HERE / "previews"
 SIGNATURE = HERE / "signature.html"
@@ -39,7 +41,8 @@ FILL_ME_RE = re.compile(r"\[(?:your|company)[^\]]*\]", re.I)
 # {delivery} = a detail you must fill in; {pickup_date|ASAP} = optional, "ASAP" when left empty;
 # {notes|} = optional, and the whole line is left out of the email when it is empty.
 FIELD_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:\|([^{}<>\n]{0,80}))?\}")
-BUILTIN_FIELDS = ("port", "service", "name", "email")
+BUILTIN_FIELDS = ("port", "service", "name", "email", "company", "first_name", "city", "group")
+AUDIENCES = ("carriers", "customers", "follow_up")
 TEMPLATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$")
 FILE_NAME_RE = re.compile(r'^[^\\/:*?"<>|\x00-\x1f]{1,120}$')
 GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -272,9 +275,44 @@ def make_client(settings=None):
 
 # ------------------------------------------------------------------ carrier list
 _rows_cache = {"mtime": None, "rows": []}
+_customer_cache = {"mtime": None, "rows": []}
 
 
-def load_rows():
+def load_customer_rows():
+    """The customer list in the same shape as carrier rows: the group stands where the port is."""
+    path = customers.DATA
+    if not path.exists():
+        raise UserError("The customer list has not been added yet. Upload it on the Customer list tab.")
+    mtime = path.stat().st_mtime
+    if _customer_cache["mtime"] != mtime:
+        try:
+            records = customers.load_current()
+        except customers.ListError as e:
+            raise UserError(str(e)) from None
+        rows, seen = [], set()
+        for r in records:
+            email = r["email"].strip("<>").lower()
+            if not r["group"] or not EMAIL_RE.fullmatch(email) or (r["group"], email) in seen:
+                continue
+            seen.add((r["group"], email))
+            name, company = r["name"].lstrip("'"), r["company"].lstrip("'")
+            rows.append({"port": r["group"], "service": "Customer", "email": email, "name": name,
+                         "first_name": customers.first_name(name), "company": company, "city": r["city"].lstrip("'")})
+        _customer_cache.update(mtime=mtime, rows=rows)
+    if not _customer_cache["rows"]:
+        raise UserError("The customer list is empty. Upload your customers on the Customer list tab.")
+    return _customer_cache["rows"]
+
+
+def customer_info():
+    rows = load_customer_rows()
+    return {"unique_emails": len({r["email"] for r in rows}), "groups": len({r["port"] for r in rows}),
+            "updated": datetime.fromtimestamp(customers.DATA.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}
+
+
+def load_rows(kind="carriers"):
+    if kind == "customers":
+        return load_customer_rows()
     if not DATA.exists():
         raise UserError("The carrier list has not been added yet. Upload it on the Carrier list tab, "
                         'or run: python extract_emails.py "D:\\Carrier List (updated).xlsx"')
@@ -359,9 +397,11 @@ def build_recipients(rows, ports, services):
     recips = {}
     for r in rows:
         if r["port"] in ports and (not services or r["service"] in services):
-            rec = recips.setdefault(r["email"], {"email": r["email"], "name": "", "ports": [], "services": []})
-            if r["name"] and not rec["name"]:
-                rec["name"] = r["name"]
+            rec = recips.setdefault(r["email"], {"email": r["email"], "name": "", "ports": [], "services": [],
+                                                 "first_name": "", "company": "", "city": ""})
+            for key in ("name", "first_name", "company", "city"):
+                if r.get(key) and not rec[key]:
+                    rec[key] = r[key]
             for key, val in (("ports", r["port"]), ("services", r["service"])):
                 if val not in rec[key]:
                     rec[key].append(val)
@@ -544,8 +584,9 @@ def fill(text, fields, escape=False):
 
 
 def recipient_fields(rec):
-    return {"port": " / ".join(rec["ports"]), "service": ", ".join(rec["services"]),
-            "name": rec["name"], "email": rec["email"]}
+    return {"port": " / ".join(rec["ports"]), "group": " / ".join(rec["ports"]),
+            "service": ", ".join(rec["services"]), "name": rec["name"], "email": rec["email"],
+            "first_name": rec.get("first_name", ""), "company": rec.get("company", ""), "city": rec.get("city", "")}
 
 
 def render_email(tpl, rec, values=None, signature=""):
@@ -645,16 +686,38 @@ def bounce_reason(text, subject=""):
     return ("Bounce notice: " + subject)[:180]
 
 
+AUTO_REPLY_RE = re.compile(r"^\W*(?:automatic reply|auto(?:matic)?[ -]?(?:reply|response)|out of (?:the )?office|"
+                           r"autoreply|away from (?:the )?office|on vacation|accepted:|declined:|read:)", re.I)
+STOP_RE = re.compile(r"^\W*stop\b\W*(?:$|please\b|sending\b|e-?mailing\b|from\b|on\b|sent\b|>)|"
+                     r"^\W*(?:unsubscribe|remove me|opt[ -]?out)\b|\bunsubscribe\b|"
+                     r"\bremove (?:me|us|my email) from (?:your|the|this) (?:list|mailing|emails?)\b|"
+                     r"\b(?:do not|don't|please stop) (?:e-?mail|contact)(?:ing)? (?:me|us)\b", re.I)
+
+
+def email_domain(email):
+    return email.rsplit("@", 1)[-1].lower()
+
+
+def is_stop_request(subject, preview):
+    """A reply asking not to be emailed: "STOP", "unsubscribe", "remove me from your list"..."""
+    subject = re.sub(r"^\s*(?:re|aw|sv|fw|fwd)\s*:\s*", "", subject or "", flags=re.I)
+    return bool(re.fullmatch(r"\W*(?:stop|unsubscribe|remove me)\W*", subject, re.I)
+                or STOP_RE.search(" ".join((preview or "").split())[:160]))
+
+
 def find_bounces(client, after=None):
     """Read bounce notices in the inbox (and junk) and match them to carriers that were emailed.
     Looks at mail received since the first send of the last 30 days, or since `after` when that is
-    later. Only notices are opened; other mail is not read."""
+    later. Only notices are opened. For other mail only the sender, subject and first line are looked
+    at, to note who replied (for follow-ups) and who asked to be taken off the list ("STOP")."""
     sent_rows = [r for r in read_log() if r["status"] == "sent"]
     sent, last_campaign = {}, {}
     for r in sent_rows:
         e = r["email"].lower()
         sent.setdefault(e, set()).update(p for p in r["port"].split(" / ") if p)
         last_campaign[e] = r["campaign"]
+    sent_domains = {email_domain(e) for e in sent} - customers.FREE_DOMAINS
+    replies, stops = {}, set()
     cutoff = datetime.now() - timedelta(days=30)
     recent = [t for t in (datetime.fromisoformat(r["timestamp"]) for r in sent_rows) if t >= cutoff]
     since = min(recent) - timedelta(hours=1) if recent else datetime.now()
@@ -669,6 +732,13 @@ def find_bounces(client, after=None):
                 subject = msg.get("subject") or ""
                 sender = ((msg.get("from") or {}).get("emailAddress") or {}).get("address") or ""
                 if not is_bounce_notice(subject, sender):
+                    s = sender.lower()
+                    if folder == "inbox" and s and not AUTO_REPLY_RE.search(subject) and (
+                            s in sent or email_domain(s) in sent_domains):
+                        when = msg.get("receivedDateTime") or ""
+                        replies[s] = max(replies.get(s, ""), when)
+                        if s in sent and is_stop_request(subject, msg.get("bodyPreview")):
+                            stops.add(s)
                     continue
                 notices += 1
                 text = client.message_text(msg["id"])
@@ -683,7 +753,58 @@ def find_bounces(client, after=None):
                         found[e] = {"email": e, "ports": sorted(sent[e]), "reason": reason, "date": when,
                                     "soft": bool(SOFT_BOUNCE_RE.search(reason)), "campaign": last_campaign[e]}
     return {"since": since.strftime("%b %d, %Y %H:%M"), "checked": checked, "notices": notices,
-            "unmatched": unmatched, "bounces": sorted(found.values(), key=lambda b: b["email"])}
+            "unmatched": unmatched, "bounces": sorted(found.values(), key=lambda b: b["email"]),
+            "replies": replies, "stops": sorted(stops)}
+
+
+# ------------------------------------------------------------------ replies (for follow-ups)
+def load_replies():
+    """{sender address: last time they emailed you (UTC, ISO)} from the inbox checks."""
+    try:
+        data = json.loads(REPLIES.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_replies(new):
+    if not new:
+        return
+    data = load_replies()
+    for e, when in new.items():
+        data[e] = max(data.get(e, ""), when)
+    tmp = REPLIES.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=0, sort_keys=True), encoding="utf-8")
+    tmp.replace(REPLIES)
+
+
+def _utc(ts):
+    """A sent_log time (local, no zone) or a received time ("...Z") as a comparable UTC string."""
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return (dt if dt.tzinfo else dt.astimezone()).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def who_replied(first_sent):
+    """first_sent: {email: when it was first emailed (sent_log time)}. Returns {email: reason} for everyone
+    who wrote back after that: the address itself, or someone else at the same company (not gmail etc.)."""
+    by_addr, by_domain = {}, {}
+    for sender, when in load_replies().items():
+        w = _utc(when)
+        by_addr[sender] = w
+        d = email_domain(sender)
+        if d not in customers.FREE_DOMAINS:
+            by_domain[d] = max(by_domain.get(d, ""), w)
+    out = {}
+    for e, ts in first_sent.items():
+        start = _utc(ts)
+        if by_addr.get(e, "") > start:
+            out[e] = "skip: replied"
+        elif by_domain.get(email_domain(e), "") > start:
+            out[e] = "skip: someone at the same company replied"
+    return out
 
 
 # ------------------------------------------------------------------ failed and bounced list
@@ -852,6 +973,11 @@ def check_bad_emails(client=None, full=False):
             after = None if full or not last else datetime.fromisoformat(last) - timedelta(hours=1)
             bounce = find_bounces(client, after=after)
             new += [row for b in bounce["bounces"] if (row := _merge(rows, _bounce_entry(b)))]
+            save_replies(bounce["replies"])
+            if bounce["stops"]:
+                added, _ = add_unsubscribes(" ".join(bounce["stops"]),
+                                            note=f"Replied STOP or unsubscribe ({_stamp()})")
+                bounce["stopped"] = added
         removed, problem = 0, ""
         if new or any(r["status"] == "waiting" for r in rows):
             _save_bad(rows)  # first, so nothing leaves the carrier list without being recorded
@@ -981,26 +1107,90 @@ def encode_attachments(files):
 
 
 # ------------------------------------------------------------------ planning and sending
+def _contact_details():
+    """{email: {name, first_name, company, city}} from the customer and carrier lists, for follow-ups."""
+    out = {}
+    for kind in ("customers", "carriers"):
+        try:
+            rows = load_rows(kind)
+        except UserError:
+            continue
+        for r in rows:
+            d = out.setdefault(r["email"], {"name": "", "first_name": "", "company": "", "city": ""})
+            for k in d:
+                if r.get(k) and not d[k]:
+                    d[k] = r[k]
+    return out
+
+
+def campaign_list():
+    """Earlier campaigns that can be followed up: name, people emailed, first and last send."""
+    return [h for h in history() if h["sent"]]
+
+
+def follow_up_recipients(source, days, skip_replied=True):
+    """Everyone emailed in campaign `source`. Returns (recipients, {email: status} for people to leave out:
+    emailed less than `days` days ago, or (skip_replied) people who wrote back since)."""
+    sent = [r for r in read_log() if r["campaign"] == source and r["status"] == "sent"]
+    if not sent:
+        raise UserError(f'Nobody was emailed in the campaign "{source}". Pick another one.')
+    first, last, recips = {}, {}, {}
+    details = _contact_details()
+    for r in sent:
+        e = r["email"].lower()
+        first.setdefault(e, r["timestamp"])
+        last[e] = max(last.get(e, ""), r["timestamp"])
+        rec = recips.setdefault(e, {"email": e, "ports": [], "services": [], **details.get(
+            e, {"name": "", "first_name": "", "company": "", "city": ""})})
+        for key, vals in (("ports", r["port"].split(" / ")), ("services", r["services"].split(", "))):
+            rec[key] += [v for v in vals if v and v not in rec[key]]
+    hold = who_replied(first) if skip_replied else {}
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    for e, ts in last.items():
+        if e not in hold and ts > cutoff:
+            hold[e] = f"later: emailed less than {days} day{'s' if days != 1 else ''} ago"
+    return list(recips.values()), hold
+
+
 def plan_campaign(port_names, service_names, template_name, campaign=None, limit=None,
                   strict_template=False, settings=None, values=None, include_signature=True, extra_files=(),
-                  resend=False):
+                  resend=False, audience="carriers", follow_up=None):
     """Work out exactly who would get which email, without sending anything.
     values: shipment details for the template's own {fields}. extra_files: [(name, bytes)] for this send.
-    resend: also email carriers already emailed in this campaign (the do-not-email list still applies)."""
+    resend: also email carriers already emailed in this campaign (the do-not-email list still applies).
+    audience: "carriers" (port_names = ports), "customers" (port_names = customer groups) or "follow_up"
+    (follow_up = {"campaign": earlier campaign, "days": wait at least this long, "skip_replied": bool})."""
     settings = settings or load_settings()
-    rows = load_rows()
-    ports = resolve_ports(port_names, sorted({r["port"] for r in rows}))
-    services = resolve_services(service_names or [], sorted({r["service"] for r in rows if r["port"] in ports}))
+    if audience not in AUDIENCES:
+        raise UserError("Choose who the email is for.")
     tpl = load_template(template_name, strict=strict_template)
     fields = template_fields(tpl["body"], tpl["subject"])  # boxes in the order they appear in the email
     optional = optional_fields(tpl["body"], tpl["subject"])
     values = {k: " ".join(str(v).split()) for k, v in (values or {}).items() if k in fields}
     detail = " / ".join(values[f] for f in fields if values.get(f))
-    campaign = (campaign or "").strip() or " | ".join(
-        x for x in (tpl["name"], " + ".join(ports), detail[:90]) if x)
-    recips = build_recipients(rows, ports, services)
+    hold = {}
+    if audience == "follow_up":
+        follow_up = follow_up or {}
+        source = (follow_up.get("campaign") or "").strip()
+        if not source:
+            raise UserError("Choose the earlier send to follow up.")
+        days = follow_up.get("days", 3)
+        recips, hold = follow_up_recipients(source, days, follow_up.get("skip_replied", True))
+        ports, services = [f"Follow-up of {source}"], []
+        campaign = (campaign or "").strip() or f"{tpl['name']} | follow-up of {source}"[:200]
+    else:
+        rows = load_rows(audience)
+        if audience == "customers" and not [p for p in port_names if p and p.strip()]:
+            raise UserError("Tick at least one customer group.")
+        ports = resolve_ports(port_names, sorted({r["port"] for r in rows}))
+        services = (resolve_services(service_names or [], sorted({r["service"] for r in rows if r["port"] in ports}))
+                    if audience == "carriers" else [])
+        campaign = (campaign or "").strip() or " | ".join(
+            x for x in (tpl["name"], " + ".join(ports), detail[:90]) if x)
+        recips = build_recipients(rows, ports, services)
     if not recips:
-        raise UserError("No emails found for that port and service.")
+        raise UserError("No emails found for that port and service." if audience == "carriers"
+                        else "No emails found in those groups.")
     signature = load_signature() if include_signature else ""
     files = read_template_files(tpl["name"]) + list(extra_files)
 
@@ -1021,6 +1211,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
             status[rec["email"]] = "skip: failed or bounced before"
         elif rec["email"] in already and not resend:
             status[rec["email"]] = "skip: already sent in this campaign"
+        elif rec["email"] in hold:
+            status[rec["email"]] = hold[rec["email"]]
         else:
             todo.append(rec)
     for i, rec in enumerate(todo):
@@ -1034,6 +1226,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     if sum(len(d) for _, d in files) + picture_bytes > MAX_ATTACH_BYTES:
         raise UserError("Attachments and pictures must add up to 3 MB or less per email.")
     return {
+        "audience": audience, "n_replied": sum(1 for v in hold.values() if v.startswith("skip")),
+        "n_recent": sum(1 for v in hold.values() if v.startswith("later")),
         "campaign": campaign, "resend": bool(resend), "ports": ports, "services": services, "template": tpl,
         "fields": fields, "optional": sorted(optional), "values": values, "signature": signature,
         "attachments": encode_attachments(files), "attachment_names": [n for n, _ in files],
@@ -1055,10 +1249,10 @@ def write_preview(plan):
     try:
         with path.open("w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["email", "name", "port", "services", "status"])
+            w.writerow(["email", "name", "company", "port or group", "services", "status"])
             for rec in plan["recips"]:
-                w.writerow([rec["email"], rec["name"], " / ".join(rec["ports"]),
-                            ", ".join(rec["services"]), plan["status"][rec["email"]]])
+                w.writerow([rec["email"], rec["name"], customers._cell(rec.get("company", "")),
+                            " / ".join(rec["ports"]), ", ".join(rec["services"]), plan["status"][rec["email"]]])
     except PermissionError:
         return None  # open in Excel
     return path

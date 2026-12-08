@@ -22,9 +22,10 @@ A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
 
 | Tab | What you do there |
 |---|---|
-| **Send emails** | Pick a port, tick services, pick a template, fill in the shipment details, attach files if needed, press **Preview**, send a test to yourself, then **Send** |
+| **Send emails** | Choose **Carriers** (a port and services), **Customers** (one or more customer groups) or **Follow-up** (everyone from an earlier send who has not replied, after a few days). Pick a template, fill in the shipment details, attach files if needed, press **Preview**, send a test to yourself, then **Send** |
 | **Templates & signature** | Write the email like in Outlook (bold, colours, fonts, lists, links, pictures), add shipment-detail boxes, attach files that always go with a template, and set up **My signature** |
-| **History** | See every campaign: how many sent, failed, when |
+| **History** | See every campaign: how many sent, failed, when. **Follow up** starts a follow-up of that campaign |
+| **Customer list** | Drag in an Excel or CSV file of customers (messy is fine). Every sheet with email addresses becomes a group; tick the sheets to keep, rename them, then **add** or **replace**. Rows marked DND go on the do-not-email list. Add one customer by hand, download, undo |
 | **Bounced & do-not-email** | The list of addresses that failed or bounced (taken off the carrier list automatically), **Put back** if one was a mistake; paste addresses that must never be emailed (unsubscribes) |
 | **Carrier list** | Drag in an Excel or CSV file of carriers, check what was found, then **add** it to your list or **replace** the list (addresses that failed or bounced before are left out). Add one carrier by hand, download the list to edit in Excel, undo the last change |
 | **Settings** | Choose Microsoft 365 or Google Workspace, its one-time app setup, sign in or out, daily limit |
@@ -42,6 +43,9 @@ version for people who prefer typing.
 | `web_app.py`, `ui\index.html` | The screen (a small local web server and its page) |
 | `mailer.py` | Shared logic used by the screen and the command line |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
+| `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
+| `customer_emails.csv` | The customer list: group, email, contact name, company, city |
+| `replies.json` | Who emailed you back and when (Microsoft 365), so follow-ups skip them |
 | `carrier_emails.csv` | One row per port + service + email (the sender reads this) |
 | `emails_by_port.csv` | One row per port with all its emails, for copy/paste |
 | `carrier_list.xlsx` | The last Excel file used to replace the carrier list |
@@ -64,7 +68,7 @@ version for people who prefer typing.
 The GitHub copy has only the program. These stay private, listed in
 `.gitignore`: the carrier lists (`carrier_emails.csv`, `emails_by_port.csv`,
 `*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `bad_emails.csv`,
-`bounce_check.json`, `settings.ini`
+`bounce_check.json`, `customer_emails.csv`, `replies.json`, `settings.ini`
 (Microsoft and Google app codes), `signature.html`, `backup\` and files attached to templates.
 
 To set it up on another computer after downloading the code:
@@ -279,3 +283,18 @@ python extract_emails.py "D:\Carrier List (updated).xlsx"
 ```
 
 Addresses in `bad_emails.csv` that were taken off the list stay out.
+
+## Customers and follow-ups
+
+* **Customer templates**: `customer_intro` and `customer_follow_up`. Besides `{name}` and `{email}` they can use
+  `{first_name|there}`, `{company|your organization}`, `{city}` and `{group}`. A company name is only kept when it
+  matches the email's domain, and a contact name only when it clearly belongs to that address, so a wrong name is
+  not put in front of a customer.
+* **The law (CAN-SPAM)**: sales emails must show your business's postal address and a way to opt out. Both customer
+  templates end with a line for this; replace `[your company mailing address]` before sending (sending is blocked
+  until you do).
+* **Replies and STOP** (Microsoft 365, after "Allow reading bounce notices"): the check that finds bounces also notes
+  who replied (looking only at the sender and first line). A follow-up skips anyone who replied, or whose company
+  replied from another address. Anyone who replies "STOP" or "unsubscribe" goes on the do-not-email list
+  automatically. With Google, replies are not detected, so check the follow-up's address list before sending.
+* Failed, bounced and do-not-email addresses stay in the customer list but are always skipped.

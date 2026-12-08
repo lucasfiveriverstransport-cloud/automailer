@@ -4,6 +4,8 @@
 # Carrier lists (thousands of carrier email addresses)
 carrier_emails.csv
 emails_by_port.csv
+# Customer list (customer email addresses)
+customer_emails.csv
 *.xlsx
 *.uploading
 # Who was emailed and recipient previews
@@ -13,6 +15,8 @@ unsubscribes.txt
 # Addresses that failed or bounced, and when the inbox was last checked
 bad_emails.csv
 bounce_check.json
+# Who replied (sender addresses), for follow-ups
+replies.json
 # Microsoft app IDs, signature (phone number), backups, template attachments
 settings.ini
 signature.html

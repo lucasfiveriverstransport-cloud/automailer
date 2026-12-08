@@ -23,6 +23,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import customers  # noqa: E402
 import extract_emails  # noqa: E402
 import mailer  # noqa: E402
 from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
@@ -30,12 +31,12 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "3"
+APP_VERSION = "4"
 UI_FILE = HERE / "ui" / "index.html"
 API_TOKEN = secrets.token_urlsafe(24)  # put into the page; required on every API call
 ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}  # blocks DNS-rebinding tricks
 MAX_UPLOAD = 30 * 1024 * 1024
-RAW_BODY_PATHS = {"/api/list/upload", "/api/attachment", "/api/template-file"}
+RAW_BODY_PATHS = {"/api/list/upload", "/api/customers/upload", "/api/attachment", "/api/template-file"}
 MAX_KEPT_ATTACHMENTS = 40
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
        "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -52,6 +53,7 @@ class App:
     check = {"running": False, "time": "", "message": "", "error": ""}  # last failed/bounced check
     check_wake = threading.Event()           # set to run the automatic check now (e.g. after a send)
     pending_list = None                      # an uploaded carrier file waiting for "Use this list"
+    pending_customers = None                 # an uploaded customer file waiting to be added
 
 
 # ------------------------------------------------------------------ helpers
@@ -94,7 +96,27 @@ def plan_from(b):
     values = b.get("values") or {}
     if not isinstance(values, dict):
         raise mailer.UserError("Bad shipment details.")
-    return mailer.plan_campaign([b.get("port") or ""], b.get("services") or [], b.get("template") or "",
+    audience = b.get("audience") or "carriers"
+    follow_up = None
+    if audience == "customers":
+        groups = b.get("groups") or []
+        if not isinstance(groups, list):
+            raise mailer.UserError("Tick at least one customer group.")
+        ports = [str(g) for g in groups]
+    elif audience == "follow_up":
+        f = b.get("follow_up") or {}
+        try:
+            days = int(f.get("days", 3))
+        except (TypeError, ValueError):
+            raise mailer.UserError("'Wait at least' must be a whole number of days.") from None
+        if not 0 <= days <= 365:
+            raise mailer.UserError("'Wait at least' must be between 0 and 365 days.")
+        follow_up = {"campaign": str(f.get("campaign") or ""), "days": days, "skip_replied": f.get("skip_replied") is not False}
+        ports = []
+    else:
+        ports = [b.get("port") or ""]
+    return mailer.plan_campaign(ports, b.get("services") or [], b.get("template") or "",
+                                audience=audience, follow_up=follow_up,
                                 campaign=b.get("campaign"), limit=limit, strict_template=True,
                                 values={str(k): str(v) for k, v in values.items()},
                                 include_signature=b.get("signature", True) is not False,
@@ -131,6 +153,15 @@ def run_job(job, plan, client):
 
 
 # ------------------------------------------------------------------ failed and bounced emails
+def mail_reader_ok(s):
+    """True when the inbox can be read for bounces and replies (Microsoft 365 with permission)."""
+    try:
+        return s["provider"] == "microsoft" and bool(s["client_id"] and s["tenant_id"] and TOKEN_FILE.exists()) \
+            and mailer.make_client(s).can_read_mail()
+    except Exception:
+        return False
+
+
 def mail_reader():
     """A client that may read bounce notices, or None (not signed in, or not allowed yet)."""
     s = mailer.load_settings()
@@ -152,6 +183,9 @@ def run_check(full=False):
         msg = (f"Found {n} new failed or bounced address{'es' if n != 1 else ''}"
                f"{f', took {res['removed']} off the carrier list' if res['removed'] else ''}." if n
                else "Nothing new.")
+        if res["bounce"] and res["bounce"].get("stopped"):
+            k = len(res["bounce"]["stopped"])
+            msg += f" {k} {'person' if k == 1 else 'people'} replied STOP and went on the do-not-email list."
         if res["bounce"]:
             msg += f" Looked at {res['bounce']['checked']:,} emails received since {res['bounce']['since']}."
         App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message=msg, error=res["problem"])
@@ -205,6 +239,9 @@ def api_state(h, q, b):
         "ports": [], "list": None, "list_error": "",
         "can_undo_list": extract_emails.latest_backup() is not None,
         "services_all": [],
+        "customers": None, "customer_groups": [], "customers_error": "",
+        "can_undo_customers": customers.latest_backup() is not None,
+        "replies_checked": App.check["time"] if mail_reader_ok(s) else "",
     }
     if out["user"]:
         out["can_read_mail"] = mailer.make_client(s).can_read_mail()
@@ -215,6 +252,11 @@ def api_state(h, q, b):
         out["services_all"] = sorted({r["service"] for r in rows}, key=str.casefold)
     except mailer.UserError as e:
         out["list_error"] = str(e)
+    try:
+        out["customer_groups"] = mailer.port_counts(mailer.load_rows("customers"))
+        out["customers"] = mailer.customer_info()
+    except mailer.UserError as e:
+        out["customers_error"] = str(e)
     return out
 
 
@@ -258,7 +300,9 @@ def api_preview(h, q, b):
     n = len(plan["batch"])
     e = plan["sample_email"]
     return {
-        "campaign": plan["campaign"], "port": plan["ports"][0], "services": plan["services"],
+        "campaign": plan["campaign"], "port": " + ".join(plan["ports"]), "services": plan["services"],
+        "audience": plan["audience"], "replied": plan["n_replied"], "recent": plan["n_recent"],
+        "can_check_replies": mail_reader_ok(mailer.load_settings()), "replies_checked": App.check["time"],
         "template": plan["template"]["name"], "html": e["html"],
         "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"], "bad": plan["n_bad"],
         "resend": plan["resend"],
@@ -268,7 +312,8 @@ def api_preview(h, q, b):
         "sample": {"to": plan["sample_to"], "subject": e["subject"], "preview": e["preview"]},
         "attachments": plan["attachment_names"], "signature": bool(plan["signature"]),
         "problems": plan["problems"],
-        "recipients": [{"email": r["email"], "name": r["name"], "services": ", ".join(r["services"]),
+        "recipients": [{"email": r["email"], "name": r["name"], "company": r.get("company", ""),
+                        "services": ", ".join(r["services"]) if plan["audience"] == "carriers" else " / ".join(r["ports"]),
                         "status": plan["status"][r["email"]]} for r in plan["recips"][:300]],
         "preview_file": str(path.relative_to(mailer.HERE)) if path else "",
     }
@@ -285,7 +330,7 @@ def api_test(h, q, b):
     client = mailer.make_client()
     who, _ = client.me()
     mailer.send_test(client, plan, to)
-    return {"message": f"Test email sent from {who} to {to}. Nothing was sent to carriers."}
+    return {"message": f"Test email sent from {who} to {to}. Nobody on your lists was emailed."}
 
 
 def api_send(h, q, b):
@@ -303,7 +348,8 @@ def api_send(h, q, b):
     mailer.SendLog().close()  # fail now (in plain words) if sent_log.csv is locked by Excel
     client = mailer.make_client()
     who, _ = client.me()  # fail now, not after starting, if the sign-in is missing
-    job = {"id": uuid.uuid4().hex[:8], "campaign": plan["campaign"], "port": plan["ports"][0],
+    job = {"id": uuid.uuid4().hex[:8], "campaign": plan["campaign"], "port": " + ".join(plan["ports"])[:200],
+           "audience": plan["audience"],
            "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
            "finished": "", "stop": threading.Event()}
@@ -530,6 +576,102 @@ def api_list_example(h, q, b):
         "\"Charleston, SC\",Overweight,rates@exampleow.com,\r\n")}
 
 
+# ------------------------------------------------------------------ customer list
+def _customers_pending(b):
+    p = App.pending_customers
+    if not p or b.get("id") != p["id"]:
+        raise mailer.UserError("Choose the file again: the upload is no longer available.")
+    return p
+
+
+def api_customers_upload(h, q, raw):
+    name = Path(urllib.parse.unquote(h.headers.get("X-Filename", "") or "")).name or "customers.csv"
+    try:
+        summary = customers.read_file(name, raw)
+    except customers.ListError as e:
+        raise mailer.UserError(str(e)) from None
+    current = {r["email"] for r in customers.load_current()}
+    blocked, unsub = mailer.blocked_emails(), mailer.load_unsubscribes()
+    for s in summary["sheets"]:
+        emails = {r["email"] for r in s["records"]}
+        s["new"] = len(emails - current)
+        s["skipped_later"] = len(emails & (blocked | unsub))
+        s["dnd"] = [e for e in s["dnd"] if e not in unsub]
+    App.pending_customers = {"id": customers.new_id(), "filename": name, "summary": summary}
+    return {"id": App.pending_customers["id"], "filename": name, "current": len(current),
+            **customers.public(summary)}
+
+
+def api_customers_apply(h, q, b):
+    p = _customers_pending(b)
+    mode = b.get("mode")
+    if mode not in ("add", "replace"):
+        raise mailer.UserError("Choose whether to add these customers or replace the whole list.")
+    choices = b.get("sheets") or []
+    if not isinstance(choices, list):
+        raise mailer.UserError("Tick at least one sheet to add.")
+    try:
+        records, dnd = customers.records_from(p["summary"], choices)
+        final = customers.merge(customers.load_current(), records) if mode == "add" else records
+        result = customers.write_list(final)
+    except customers.ListError as e:
+        raise mailer.UserError(str(e)) from None
+    added_dnd = []
+    if b.get("add_dnd") is True and dnd:
+        added_dnd, _ = mailer.add_unsubscribes(" ".join(sorted(dnd)), note=f"Marked DND in {p['filename']}")
+    App.pending_customers = None
+    return {**result, "mode": mode, "dnd_added": len(added_dnd)}
+
+
+def api_customers_undo(h, q, b):
+    src = customers.latest_backup()
+    if not src:
+        raise mailer.UserError("There is no earlier version of the customer list to go back to.")
+    with src.open(encoding="utf-8-sig", newline="") as f:
+        records = [{k: (r.get(k) or "").strip() for k in customers.FIELDS} for r in csv.DictReader(f)]
+    try:
+        customers.write_list(records, backup=False)
+    except customers.ListError as e:
+        raise mailer.UserError(str(e)) from None
+    src.unlink(missing_ok=True)
+    return {"message": "Went back to the previous customer list."}
+
+
+def api_customers_download(h, q, b):
+    try:
+        rows = customers.load_current()
+    except customers.ListError as e:
+        raise mailer.UserError(str(e)) from None
+    return {"filename": "customer_list.csv", "csv": customers.to_csv(rows)}
+
+
+def api_customers_add_one(h, q, b):
+    email = (b.get("email") or "").strip().lower()
+    if not mailer.EMAIL_RE.fullmatch(email):
+        raise mailer.UserError("Type a valid email address, like john@customer.com.")
+    try:
+        group = customers.clean_group(b.get("group") or "")
+    except customers.ListError:
+        raise mailer.UserError("Type or choose the group this customer belongs in.") from None
+    try:
+        current = customers.load_current()
+        groups = {r["group"].casefold(): r["group"] for r in current}
+        group = groups.get(group.casefold(), group)
+        if any(r["group"] == group and r["email"] == email for r in current):
+            raise mailer.UserError(f"{email} is already in {group}.")
+        one = {"group": group, "email": email, "name": customers.clean_person(b.get("name") or ""),
+               "company": " ".join((b.get("company") or "").split())[:90], "city": ""}
+        customers.write_list(customers.merge(current, [one]))
+    except customers.ListError as e:
+        raise mailer.UserError(str(e)) from None
+    note = " It is on the do-not-email list, so it will be skipped." if email in mailer.load_unsubscribes() else ""
+    return {"message": f"Added {email} to {group}.{note}"}
+
+
+def api_campaigns(h, q, b):
+    return {"campaigns": mailer.campaign_list()}
+
+
 def api_attachment(h, q, raw):
     name = Path(urllib.parse.unquote(h.headers.get("X-Filename", "") or "file")).name.strip() or "file"
     if not raw:
@@ -579,6 +721,12 @@ ROUTES = {
     ("POST", "/api/list/undo"): api_list_undo,
     ("GET", "/api/list/download"): api_list_download,
     ("GET", "/api/list/example"): api_list_example,
+    ("POST", "/api/customers/upload"): api_customers_upload,
+    ("POST", "/api/customers/apply"): api_customers_apply,
+    ("POST", "/api/customers/undo"): api_customers_undo,
+    ("GET", "/api/customers/download"): api_customers_download,
+    ("POST", "/api/customers/add-one"): api_customers_add_one,
+    ("GET", "/api/campaigns"): api_campaigns,
     ("POST", "/api/attachment"): api_attachment,
     ("POST", "/api/attachment/remove"): api_attachment_remove,
 }

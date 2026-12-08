@@ -136,6 +136,12 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
 .steps { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 12px; padding:0; list-style:none; font-size:13px; color:var(--muted); }
 .steps li { padding:3px 10px; border-radius:999px; background:#eef1f5; }
 .steps li.on { background:var(--primary-bg); color:var(--primary); font-weight:600; }
+.audience { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin:0 0 14px; }
+.audience label { display:block; border:1px solid #cdd3dc; border-radius:10px; padding:10px 14px; cursor:pointer; background:#fff; }
+.audience label:has(input:checked) { border-color:var(--primary); background:var(--primary-bg); }
+.audience input { accent-color:var(--primary); margin:0 6px 0 0; }
+.audience .hint { margin:2px 0 0 22px; }
+td input[type=text] { padding:5px 8px; }
 @media (max-width:760px) {
   .tpl-layout { grid-template-columns:1fr; }
   main { padding:12px; }
@@ -154,6 +160,7 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
   <nav id="tabs">
     <button data-tab="send" class="active">Send emails</button>
     <button data-tab="list">Carrier list</button>
+    <button data-tab="customers">Customer list</button>
     <button data-tab="templates">Templates &amp; signature</button>
     <button data-tab="history">History</button>
     <button data-tab="unsub">Bounced &amp; do-not-email</button>
@@ -171,7 +178,40 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
   <section data-panel="send">
     <div class="card" id="sendForm">
       <h2>1. Who should get the email?</h2>
-      <div class="row">
+      <div class="audience" id="audience">
+        <label><input type="radio" name="aud" value="carriers" checked><b>Carriers</b>
+          <div class="hint">At a port, by service</div></label>
+        <label><input type="radio" name="aud" value="customers"><b>Customers</b>
+          <div class="hint">From your customer list, by group</div></label>
+        <label><input type="radio" name="aud" value="follow_up"><b>Follow-up</b>
+          <div class="hint">Everyone from an earlier send who has not replied</div></label>
+      </div>
+      <div id="audCustomers" class="hidden">
+        <div class="field"><span>Customer groups</span>
+          <div id="groupChips" class="chips"></div>
+          <div class="actions" id="groupActions">
+            <button class="btn small" type="button" id="grpAll">Select all</button>
+            <button class="btn small" type="button" id="grpNone">Clear</button>
+          </div>
+          <p class="hint" id="groupHint">A customer in several ticked groups still gets just one email.</p>
+        </div>
+      </div>
+      <div id="audFollow" class="hidden">
+        <div class="row">
+          <label class="field grow" style="flex-basis:420px"><span>Follow up on this earlier send</span>
+            <select id="fuCampaign"></select>
+          </label>
+          <label class="field" style="width:190px"><span>Wait at least (days)</span>
+            <input type="number" id="fuDays" min="0" max="365" value="3">
+          </label>
+        </div>
+        <div class="field">
+          <label class="chip"><input type="checkbox" id="fuSkipReplied" checked> Skip anyone who replied (or whose
+            company replied)</label>
+          <p class="hint" id="fuHint"></p>
+        </div>
+      </div>
+      <div class="row" id="audCarriers">
         <div class="grow">
           <label class="field"><span>Port</span>
             <input type="text" id="portSearch" placeholder="Type to find a port, e.g. Savannah" autocomplete="off">
@@ -236,7 +276,7 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
           </label>
         </div>
         <div class="field">
-          <label class="chip"><input type="checkbox" id="resendCheck"> Send again to carriers already emailed in this campaign</label>
+          <label class="chip"><input type="checkbox" id="resendCheck"> <span id="resendLabel">Send again to carriers already emailed in this campaign</span></label>
           <p class="hint">Tick this only when you mean to email them a second time. The do-not-email list and
             today's limit still apply.</p>
         </div>
@@ -311,6 +351,62 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
     </div>
   </section>
 
+  <!-- ============================== CUSTOMER LIST ============================== -->
+  <section data-panel="customers" class="hidden">
+    <div class="card">
+      <h2>Your customer list</h2>
+      <div id="custSummary"></div>
+      <div class="actions">
+        <button class="btn" type="button" id="custDownload">⬇ Download my list (opens in Excel)</button>
+        <button class="btn" type="button" id="custUndo">↶ Undo last change</button>
+      </div>
+      <p class="hint">Customers are kept apart from carriers, so a carrier email never goes to a customer. Addresses that
+        failed, bounced or are on the do-not-email list stay here but are always skipped when sending.</p>
+    </div>
+
+    <div class="card">
+      <h2>Add customers from a file</h2>
+      <ol class="steps" id="custSteps"><li class="on">1. Choose your file</li><li>2. Pick the sheets</li><li>3. Add or replace</li></ol>
+      <div id="custDrop" class="drop" role="button" tabindex="0">
+        <div class="icon">📄</div>
+        <div class="big">Drag your customer file here, or click to choose it</div>
+        <div class="hint">Excel (.xlsx) or CSV file. Messy is fine: every sheet is searched for email addresses.</div>
+      </div>
+      <input type="file" id="custInput" accept=".xlsx,.csv,.txt,text/csv" class="hidden">
+      <details>
+        <summary>How are the customers read?</summary>
+        <ul>
+          <li>Every sheet with email addresses becomes a <b>group</b> named after the sheet. You can rename it before saving,
+            and send to one group at a time.</li>
+          <li>Columns like <b>Company</b>, <b>Name of person</b>, <b>Main contact</b> or <b>City</b> are picked up when the
+            sheet has a heading row. A company written on its own row, with its address and emails on the next row, works too.</li>
+          <li>A company name is kept only when it matches the email address (so an importer's name is not put on their
+            forwarder's address). A contact name is kept only when the row has one address or the name matches it.</li>
+          <li>Rows marked <b>DND</b>, "do not email" or "not interested" can go straight onto the do-not-email list.</li>
+        </ul>
+      </details>
+      <div id="custCheck"></div>
+    </div>
+
+    <div class="card">
+      <h2>Add one customer</h2>
+      <div class="row">
+        <label class="field grow"><span>Email</span>
+          <input type="email" id="custOneEmail" placeholder="john@customer.com" autocomplete="off"></label>
+        <label class="field grow"><span>Group</span>
+          <input type="text" id="custOneGroup" list="groupOptions" placeholder="e.g. Importers" autocomplete="off"></label>
+      </div>
+      <div class="row">
+        <label class="field grow"><span>Contact name <span class="opt">(optional)</span></span>
+          <input type="text" id="custOneName" placeholder="e.g. John Smith" autocomplete="off"></label>
+        <label class="field grow"><span>Company <span class="opt">(optional)</span></span>
+          <input type="text" id="custOneCompany" placeholder="e.g. ABC Imports Inc." autocomplete="off"></label>
+      </div>
+      <button class="btn primary" type="button" id="custOneAdd">Add customer</button>
+      <datalist id="groupOptions"></datalist>
+    </div>
+  </section>
+
   <!-- ============================== TEMPLATES ============================== -->
   <section data-panel="templates" class="hidden">
     <div class="card">
@@ -381,6 +477,11 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
               <button class="btn small" type="button" data-insert="{name|there}">{name|there}</button>
               <button class="btn small" type="button" data-insert="{email}">{email}</button>
             </div>
+            <div class="insert">Filled in for each customer:
+              <button class="btn small" type="button" data-insert="{first_name|there}">{first_name|there}</button>
+              <button class="btn small" type="button" data-insert="{company|your organization}">{company|your organization}</button>
+              <button class="btn small" type="button" data-insert="{group}">{group}</button>
+            </div>
             <div class="insert">Shipment detail box:
               <input type="text" id="newField" placeholder="e.g. delivery, weight">
               <label class="chip" style="padding:3px 10px" title="The box may be left empty; then the whole line is left out of the email">
@@ -397,6 +498,8 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
                 <li><code>{port}</code> becomes "Savannah, GA", <code>{service}</code> becomes "Hazmat".</li>
                 <li><code>{name}</code> is the carrier's name when known (often blank), so write
                   <code>Hi {name|there},</code> to get "Hi there," when there is no name.</li>
+                <li>For customers, <code>{first_name|there}</code> is the contact's first name and
+                  <code>{company|your organization}</code> the company, each with a fallback for when it is not known.</li>
               </ul>
             </details>
           </div>
@@ -434,10 +537,11 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
   <section data-panel="unsub" class="hidden">
     <div class="card">
       <h2>Failed &amp; bounced emails</h2>
-      <p class="hint" style="margin-top:0">Every carrier address that failed to send, or came back as
-        "Undeliverable", is recorded here and taken off the carrier list automatically, so it is never emailed
-        again. Carrier Mailer checks after each send and every 20 minutes while it is open. To find bounces it
-        opens only the "Undeliverable" notices in your inbox; your other emails are not read.</p>
+      <p class="hint" style="margin-top:0">Every address that failed to send, or came back as
+        "Undeliverable", is recorded here and never emailed again (carriers are also taken off the carrier list).
+        Carrier Mailer checks after each send and every 20 minutes while it is open. It opens only the
+        "Undeliverable" notices in your inbox. For your other emails it looks only at the sender and first line, to
+        note who replied (so follow-ups skip them) and who replied "STOP" (they go on the do-not-email list).</p>
       <div id="bounceBox"></div>
     </div>
     <div class="card">
@@ -562,14 +666,17 @@ code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
 <script>
 "use strict";
 const TOKEN = "__API_TOKEN__";
-const APP_VERSION = "3";  // must match APP_VERSION in web_app.py
+const APP_VERSION = "4";  // must match APP_VERSION in web_app.py
 const SIG = "__signature__";
-const BUILTIN = ["port", "service", "name", "email"];
+const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group"];
 const $ = (id) => document.getElementById(id);
 const S = { state: null, preview: null, previewReq: null, attachments: [], jobTimer: null, loginTimer: null,
             portsKey: "", tplInfo: null, tplInfoName: null, sigTouched: false,
             tplLoaded: null, tplWasText: false, editorOpened: false, editorDirty: false,
-            savedRange: null, pickedImg: null, settingsDirty: false, bad: null, listCheck: null };
+            savedRange: null, pickedImg: null, settingsDirty: false, bad: null, listCheck: null,
+            audience: "carriers", groupsChecked: new Set(), groupsKey: "", campaigns: null, custCheck: null };
+const nounFor = (aud, n) => aud === "carriers" ? (n === 1 ? "carrier" : "carriers")
+  : aud === "customers" ? (n === 1 ? "customer" : "customers") : (n === 1 ? "person" : "people");
 
 // ---------------------------------------------------------------- helpers
 function h(tag, props, ...kids) {
@@ -633,6 +740,7 @@ function showTab(name) {
   if (name === "history") loadHistory();
   if (name === "unsub") { loadUnsub(); loadBad(); }
   if (name === "list") renderListTab();
+  if (name === "customers") renderCustomersTab();
   if (name === "templates") {
     renderTplList();
     if (!S.editorOpened) {
@@ -662,6 +770,9 @@ async function refreshState() {
   renderSettings(st);
   renderBounceBox();
   renderListTab();
+  renderGroups(st);
+  renderCustomersTab();
+  renderFollowHint();
   renderJob(st.job);
   if (st.job && st.job.running) startJobPolling();
   await syncTplInfo();
@@ -685,8 +796,9 @@ $("userPill").addEventListener("click", () => { if (!S.state || !S.state.user) s
 
 function renderChecklist(st) {
   const items = [
-    [!!st.list, st.list ? `Carrier list loaded: ${fmt(st.list.ports)} port${st.list.ports === 1 ? "" : "s"}, ${fmt(st.list.unique_emails)} email addresses.`
-                        : "Add your carrier list (Carrier list tab): an Excel or CSV file of carrier emails.", "list"],
+    [!!(st.list || st.customers), st.list ? `Carrier list loaded: ${fmt(st.list.ports)} port${st.list.ports === 1 ? "" : "s"}, ${fmt(st.list.unique_emails)} email addresses.`
+        : st.customers ? `Customer list loaded: ${fmt(st.customers.unique_emails)} email addresses.`
+        : "Add your carrier list (Carrier list tab) or customer list (Customer list tab): an Excel or CSV file.", "list"],
     [st.ids_ok, st.ids_ok ? `${st.provider_name} app connected.`
                           : `Connect the ${st.provider_name} app: paste its two codes in Settings (one time).`, "settings"],
     [!!st.user, st.user ? `Signed in as ${st.user.email}.` : `Sign in to ${st.provider_name} (Settings tab).`, "settings"],
@@ -734,6 +846,78 @@ async function onPortChange() {
 $("services").addEventListener("change", hidePreview);
 $("svcAll").addEventListener("click", () => { document.querySelectorAll("#services input").forEach(c => c.checked = true); hidePreview(); });
 $("svcNone").addEventListener("click", () => { document.querySelectorAll("#services input").forEach(c => c.checked = false); hidePreview(); });
+
+// who: carriers, customers, or a follow-up of an earlier send
+function setAudience(aud) {
+  S.audience = aud;
+  document.querySelectorAll("#audience input").forEach(r => { r.checked = r.value === aud; });
+  $("audCarriers").classList.toggle("hidden", aud !== "carriers");
+  $("audCustomers").classList.toggle("hidden", aud !== "customers");
+  $("audFollow").classList.toggle("hidden", aud !== "follow_up");
+  $("resendLabel").textContent = `Send again to ${nounFor(aud, 2)} already emailed in this campaign`;
+  hidePreview();
+}
+document.querySelectorAll("#audience input").forEach(r => r.addEventListener("change", guard(async () => {
+  setAudience(r.value);
+  const names = S.state ? S.state.templates : [];
+  const pick = (n) => { if (names.includes(n)) $("tplSelect").value = n; };
+  if (r.value === "customers") pick("customer_intro");
+  if (r.value === "carriers") pick("rate_request");
+  if (r.value === "follow_up") { await loadCampaigns(); pickFollowTemplate(); }
+  await syncTplInfo();
+})));
+function renderGroups(st) {
+  const groups = st.customer_groups || [];
+  const key = groups.map(g => g.name + g.count).join("|");
+  if (key === S.groupsKey) return;
+  S.groupsKey = key;
+  if (!groups.length) {
+    $("groupActions").style.display = "none";
+    return $("groupChips").replaceChildren(h("span", { class: "empty" }, st.customers_error || "No customers yet. ",
+      h("button", { class: "btn link", type: "button", text: " Add your customers", onclick: () => showTab("customers") })));
+  }
+  $("groupActions").style.display = "";
+  $("groupChips").replaceChildren(...groups.map(g => h("label", { class: "chip" },
+    h("input", { type: "checkbox", value: g.name, checked: S.groupsChecked.has(g.name),
+      onchange: (e) => { e.target.checked ? S.groupsChecked.add(g.name) : S.groupsChecked.delete(g.name); hidePreview(); } }),
+    g.name, h("span", { class: "n", text: fmt(g.count) }))));
+}
+$("grpAll").addEventListener("click", () => { document.querySelectorAll("#groupChips input").forEach(c => { c.checked = true; S.groupsChecked.add(c.value); }); hidePreview(); });
+$("grpNone").addEventListener("click", () => { document.querySelectorAll("#groupChips input").forEach(c => { c.checked = false; }); S.groupsChecked.clear(); hidePreview(); });
+
+async function loadCampaigns(force = false) {
+  if (S.campaigns && !force) return;
+  const { campaigns } = await api("/api/campaigns");
+  S.campaigns = campaigns;
+  const sel = $("fuCampaign"), current = sel.value;
+  const day = (ts) => ts.replace("T", " ").slice(0, 10);
+  sel.replaceChildren(...(campaigns.length ? campaigns.map(c => h("option", { value: c.campaign,
+      text: `${c.campaign}  (${fmt(c.sent)} emailed, ${day(c.first)}${day(c.last) !== day(c.first) ? " to " + day(c.last) : ""})` }))
+    : [h("option", { value: "", text: "Nothing has been sent yet" })]));
+  if (campaigns.some(c => c.campaign === current)) sel.value = current;
+}
+function pickFollowTemplate() {
+  const names = S.state ? S.state.templates : [];
+  const src = $("fuCampaign").value;
+  const want = /^customer/i.test(src) ? "customer_follow_up" : "follow_up";
+  if (names.includes(want)) $("tplSelect").value = want;
+}
+$("fuCampaign").addEventListener("change", guard(async () => { hidePreview(); pickFollowTemplate(); await syncTplInfo(); }));
+["fuDays"].forEach(id => $(id).addEventListener("input", hidePreview));
+$("fuSkipReplied").addEventListener("change", () => { hidePreview(); renderFollowHint(); });
+function renderFollowHint() {
+  const st = S.state;
+  if (!st) return;
+  let text;
+  if (!$("fuSkipReplied").checked) text = "Everyone from that send gets the follow-up, even people who already replied.";
+  else if (st.provider !== "microsoft") text = "Spotting replies works with Microsoft 365 only. With Google, people who replied " +
+    "will get the follow-up too, so check the address list on the next step.";
+  else if (!st.can_read_mail) text = "Carrier Mailer cannot see replies yet: on the Bounced & do-not-email tab, click " +
+    "\"Allow reading bounce notices\" (one time). Until then, people who replied will get the follow-up too.";
+  else text = `Replies are checked every 20 minutes while Carrier Mailer is open${st.replies_checked ? ` (last: ${st.replies_checked})` : ""}. ` +
+    "Click Check now on the Bounced & do-not-email tab for the latest.";
+  $("fuHint").textContent = text;
+}
 
 function renderTplSelect(st) {
   const sel = $("tplSelect"), current = sel.value;
@@ -833,17 +1017,30 @@ function renderAttachments() {
 }
 
 function currentRequest() {
-  const port = $("portSelect").value;
-  if (!port) throw new Error("Choose a port first.");
-  const boxes = [...document.querySelectorAll("#services input[type=checkbox]")];
-  const checked = boxes.filter(b => b.checked).map(b => b.value);
-  if (!checked.length) throw new Error("Tick at least one service.");
+  const aud = S.audience;
+  let who = {};
+  if (aud === "carriers") {
+    const port = $("portSelect").value;
+    if (!port) throw new Error("Choose a port first.");
+    const boxes = [...document.querySelectorAll("#services input[type=checkbox]")];
+    const checked = boxes.filter(b => b.checked).map(b => b.value);
+    if (!checked.length) throw new Error("Tick at least one service.");
+    who = { port, services: checked.length === boxes.length ? [] : checked };
+  } else if (aud === "customers") {
+    const groups = [...document.querySelectorAll("#groupChips input:checked")].map(c => c.value);
+    if (!groups.length) throw new Error("Tick at least one customer group.");
+    who = { groups };
+  } else {
+    const campaign = $("fuCampaign").value;
+    if (!campaign) throw new Error("Choose the earlier send to follow up.");
+    who = { follow_up: { campaign, days: Number($("fuDays").value || 0), skip_replied: $("fuSkipReplied").checked } };
+  }
   const template = $("tplSelect").value;
   if (!template) throw new Error("Choose an email template.");
   const values = {};
   document.querySelectorAll("#fieldsGrid input").forEach(i => { values[i.dataset.field] = i.value.trim(); });
   const limit = $("limitInput").value.trim();
-  return { port, services: checked.length === boxes.length ? [] : checked, template, values,
+  return { audience: aud, ...who, template, values,
            signature: $("sigCheck").checked, campaign: $("campaignInput").value.trim(),
            resend: $("resendCheck").checked,
            limit: limit === "" ? null : Number(limit), attachments: S.attachments.map(a => a.id) };
@@ -872,7 +1069,8 @@ function sendBlocker(p) {
   if (p.problems.length) return "Fix the problems listed above first.";
   if (!p.to_send && p.already && !p.resend && !p.later_cap)
     return "Everyone here was already emailed in this campaign. To email them again, open More options " +
-           "and tick \"Send again to carriers already emailed\", then Preview.";
+           `and tick "Send again to ${nounFor(p.audience, 2)} already emailed", then Preview.`;
+  if (!p.to_send && p.recent) return "Everyone left was emailed too recently. Lower \"Wait at least\" or come back later.";
   if (!p.to_send) return "There is nobody left to send to right now.";
   return "";
 }
@@ -880,7 +1078,9 @@ function sendBlocker(p) {
 function renderPreview() {
   const p = S.preview, card = $("previewCard");
   if (!p) return card.classList.add("hidden");
-  const services = p.services.length ? p.services.join(", ") : "all services";
+  const services = p.audience !== "carriers" ? (p.audience === "customers" ? "customers" : "follow-up")
+    : p.services.length ? p.services.join(", ") : "all services";
+  const who = (n) => nounFor(p.audience, n);
   const kids = [
     h("h2", { text: "3. Check and send" }),
     h("p", { style: "margin-top:0" }, h("b", { text: p.port }), ` · ${services} · template "${p.template}"`),
@@ -888,13 +1088,18 @@ function renderPreview() {
       h("div", { class: "stat main" }, h("b", { text: fmt(p.to_send) }), h("span", { text: "will be emailed now" })),
       h("div", { class: "stat" }, h("b", { text: fmt(p.later_cap + p.later_limit) }), h("span", { text: "left for a later send" })),
       h("div", { class: "stat" }, h("b", { text: fmt(p.already) }), h("span", { text: p.resend ? "emailed before, sending again" : "already emailed in this campaign" })),
-      h("div", { class: "stat" }, h("b", { text: fmt(p.unsub + p.bad) }), h("span", { text: "skipped: do-not-email list or bounced before" }))),
+      h("div", { class: "stat" }, h("b", { text: fmt(p.unsub + p.bad) }), h("span", { text: "skipped: do-not-email list or bounced before" })),
+      p.audience === "follow_up" ? h("div", { class: "stat" }, h("b", { text: fmt(p.replied) }), h("span", { text: "skipped: replied" })) : null,
+      p.audience === "follow_up" ? h("div", { class: "stat" }, h("b", { text: fmt(p.recent) }), h("span", { text: "emailed too recently" })) : null),
   ];
+  if (p.audience === "follow_up" && !p.can_check_replies && $("fuSkipReplied").checked) kids.push(h("div", { class: "notice warn", text:
+    "Replies could not be checked (see the note under Follow-up), so people who already replied may get this email. " +
+    "Look through the addresses below before sending." }));
   if (p.to_send) kids.push(h("p", { class: "hint", text:
     `Sending takes about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} (one email every ${p.delay} seconds).` }));
   if (p.later_cap) kids.push(h("div", { class: "notice warn", text:
-    `${fmt(p.later_cap)} carriers are over today's limit of ${fmt(p.cap)} emails (${fmt(p.sent_today)} already sent today). ` +
-    "Send this again on another day to reach them; carriers already emailed are skipped automatically." }));
+    `${fmt(p.later_cap)} ${who(p.later_cap)} are over today's limit of ${fmt(p.cap)} emails (${fmt(p.sent_today)} already sent today). ` +
+    `Send this again on another day to reach them; ${who(2)} already emailed are skipped automatically.` }));
   if (p.problems.length) kids.push(h("div", { class: "notice err" }, h("b", { text: "Before sending:" }),
     h("ul", {}, p.problems.map(x => h("li", { text: x }))),
     p.problems.some(x => x.startsWith("Replace")) ? h("button", { class: "btn small", type: "button", text: "Open the template",
@@ -905,7 +1110,7 @@ function renderPreview() {
   else { mail.style.whiteSpace = "pre-wrap"; mail.textContent = p.sample.preview; }
   kids.push(h("div", { class: "email" },
     h("div", { class: "head" },
-      h("div", {}, "To: ", h("b", { text: p.sample.to }), " (one of the carriers, as an example)"),
+      h("div", {}, "To: ", h("b", { text: p.sample.to }), ` (one of the ${who(2)}, as an example)`),
       h("div", {}, "Subject: ", h("b", { text: p.sample.subject })),
       p.attachments.length ? h("div", { text: "Attachments: " + p.attachments.join(", ") }) : null,
       p.signature ? null : h("div", { class: "hint", text: "Without signature." })),
@@ -922,15 +1127,15 @@ function renderPreview() {
   }));
   kids.push(h("h2", { text: "Send a test to yourself first", style: "margin-top:18px" }),
     h("div", { class: "row" }, h("div", { class: "grow" }, testInput), h("div", {}, testBtn)),
-    h("p", { class: "hint", text: "Only this one address gets it, with [TEST] in the subject. Carriers get nothing." }));
+    h("p", { class: "hint", text: `Only this one address gets it, with [TEST] in the subject. The ${who(2)} get nothing.` }));
 
   const blocker = sendBlocker(p);
   const sendBtn = h("button", { class: "btn danger big", type: "button",
-    text: `Send to ${fmt(p.to_send)} carrier${p.to_send === 1 ? "" : "s"} now` });
+    text: `Send to ${fmt(p.to_send)} ${who(p.to_send)} now` });
   sendBtn.disabled = !!blocker;
   sendBtn.addEventListener("click", guard(async () => {
     const from = S.state.user ? S.state.user.email : "your mailbox";
-    if (!confirm(`Send ${p.to_send} emails to carriers at ${p.port} from ${from}?\n\nEach carrier gets their own email. ` +
+    if (!confirm(`Send ${p.to_send} emails to ${who(2)} (${p.port}) from ${from}?\n\nEach one gets their own email. ` +
                  "This cannot be undone, but you can press Stop at any time.")) return;
     const res = await busy(sendBtn, "Starting…", () =>
       api("/api/send", { method: "POST", body: { ...S.previewReq, confirm_count: p.to_send } }));
@@ -944,13 +1149,13 @@ function renderPreview() {
 
   const rows = p.recipients.map(r => {
     const kind = r.status.startsWith("will") ? "send" : r.status.startsWith("later") ? "later" : "skip";
-    return h("tr", {}, h("td", { text: r.email }), h("td", { text: r.name }), h("td", { text: r.services }),
+    return h("tr", {}, h("td", { text: r.email }), h("td", { text: r.name }), h("td", { text: r.company || "" }), h("td", { text: r.services }),
       h("td", {}, h("span", { class: "st " + kind, text: r.status })));
   });
   kids.push(h("details", {},
     h("summary", { text: `See the addresses (${p.total > p.recipients.length ? `first ${fmt(p.recipients.length)} of ` : ""}${fmt(p.total)})` }),
     h("div", { class: "tablewrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Email", "Name", "Listed under", "Status"].map(t => h("th", { text: t })))),
+      h("thead", {}, h("tr", {}, ["Email", "Name", "Company", "Listed under", "Status"].map(t => h("th", { text: t })))),
       h("tbody", {}, rows))),
     p.preview_file ? h("p", { class: "hint" }, "The full list is saved in ", h("code", { text: p.preview_file }), " (opens in Excel).") : null));
   card.replaceChildren(...kids);
@@ -983,8 +1188,8 @@ function renderJob(job) {
     else if (job.message && job.message !== "Finished.") kids.push(h("div", { class: "notice warn", text: job.message }));
     const left = job.left - job.sent;
     if (left > 0) kids.push(h("div", { class: "notice info", text:
-      `${fmt(left)} carriers in this campaign have not been emailed yet. Preview and send again (on another day if ` +
-      "today's limit is used up). Carriers already emailed are skipped automatically." }));
+      `${fmt(left)} ${nounFor(job.audience || "carriers", left)} in this campaign have not been emailed yet. Preview and send again (on another day if ` +
+      "today's limit is used up). Anyone already emailed is skipped automatically." }));
     else if (!job.error) kids.push(h("div", { class: "notice ok", text: "Everyone in this campaign has been emailed." }));
   }
   if (job.lines.length) {
@@ -1003,6 +1208,8 @@ function startJobPolling() {
       renderJob(job);
       if (!job || !job.running) {
         clearInterval(S.jobTimer); S.jobTimer = null;
+        S.campaigns = null;  // the send just made is now one to follow up
+        if (S.audience === "follow_up") await loadCampaigns().catch(() => {});
         await refreshState();
       }
     } catch (e) { /* server busy or closed; keep trying */ }
@@ -1227,12 +1434,22 @@ async function loadHistory() {
     const day = (ts) => ts.replace("T", " ").slice(0, 16);
     body.replaceChildren(h("div", { class: "tablewrap" }, h("table", {},
       h("thead", {}, h("tr", {}, h("th", { text: "Campaign" }), h("th", { class: "num", text: "Sent" }),
-        h("th", { class: "num", text: "Failed attempts" }), h("th", { text: "First email" }), h("th", { text: "Last email" }))),
+        h("th", { class: "num", text: "Failed attempts" }), h("th", { text: "First email" }), h("th", { text: "Last email" }), h("th", { text: "" }))),
       h("tbody", {}, campaigns.map(c => h("tr", {}, h("td", { text: c.campaign }), h("td", { class: "num", text: fmt(c.sent) }),
-        h("td", { class: "num", text: fmt(c.failed) }), h("td", { text: day(c.first) }), h("td", { text: day(c.last) })))))));
+        h("td", { class: "num", text: fmt(c.failed) }), h("td", { text: day(c.first) }), h("td", { text: day(c.last) }),
+        h("td", {}, c.sent ? h("button", { class: "btn small", type: "button", text: "Follow up", onclick: guard(() => followUp(c.campaign)) }) : null)))))));
   } catch (e) { toast(e.message, true); }
 }
 $("historyRefresh").addEventListener("click", loadHistory);
+async function followUp(campaign) {
+  showTab("send");
+  setAudience("follow_up");
+  await loadCampaigns(true);
+  $("fuCampaign").value = campaign;
+  pickFollowTemplate();
+  await syncTplInfo();
+  renderFollowHint();
+}
 
 // ---------------------------------------------------------------- do-not-email
 async function loadUnsub() {
@@ -1587,6 +1804,148 @@ $("oneAdd").addEventListener("click", guard(async () => {
     email: $("oneEmail").value, port: $("onePort").value, service: $("oneService").value, name: $("oneName").value } }));
   $("oneEmail").value = ""; $("oneName").value = "";
   await afterListChange(r.message);
+}));
+
+// ---------------------------------------------------------------- customer list
+function renderCustomersTab() {
+  const st = S.state;
+  if (!st) return;
+  const groups = st.customer_groups || [];
+  if (st.customers) {
+    $("custSummary").replaceChildren(
+      h("div", { class: "stats" },
+        h("div", { class: "stat main" }, h("b", { text: fmt(st.customers.unique_emails) }), h("span", { text: "customer email addresses" })),
+        h("div", { class: "stat" }, h("b", { text: fmt(st.customers.groups) }), h("span", { text: st.customers.groups === 1 ? "group" : "groups" }))),
+      h("p", { class: "hint", style: "margin-top:0", text: `Last changed ${st.customers.updated}.` }),
+      h("details", {}, h("summary", { text: "See every group" }),
+        h("div", { class: "tablewrap" }, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", { text: "Group" }), h("th", { class: "num", text: "Customers" }))),
+          h("tbody", {}, groups.map(g => h("tr", {}, h("td", { text: g.name }), h("td", { class: "num", text: fmt(g.count) }))))))));
+  } else {
+    $("custSummary").replaceChildren(h("div", { class: "notice warn", text: "You have no customer list yet. Add one from a file below." }));
+  }
+  $("custDownload").disabled = !st.customers;
+  $("custUndo").disabled = !st.can_undo_customers;
+  $("groupOptions").replaceChildren(...groups.map(g => h("option", { value: g.name })));
+}
+function setCustStep(n) {
+  [...$("custSteps").children].forEach((li, i) => li.classList.toggle("on", i === n - 1));
+}
+async function afterCustomerChange(message) {
+  S.groupsKey = "";
+  hidePreview();
+  await refreshState();
+  toast(message);
+}
+async function uploadCustomerFile(file) {
+  if (!file) return;
+  if (file.size > 25 * 1024 * 1024) throw new Error("That file is too big (over 25 MB).");
+  $("custCheck").replaceChildren(h("div", { class: "notice info", text: `Reading ${file.name}…` }));
+  try {
+    S.custCheck = await api("/api/customers/upload", { method: "POST", raw: file, headers: uploadHeaders(file) });
+  } catch (e) {
+    $("custCheck").replaceChildren(h("div", { class: "notice err", text: e.message }));
+    setCustStep(1);
+    throw e;
+  }
+  renderCustCheck();
+}
+function renderCustCheck() {
+  const c = S.custCheck, box = $("custCheck");
+  if (!c) { setCustStep(1); return box.replaceChildren(); }
+  setCustStep(2);
+  const kids = [h("h3", { style: "margin-top:16px", text: `What we found in ${c.filename}` }),
+    h("p", { class: "hint", text: "Tick the sheets that hold customers. Each ticked sheet becomes a group; you can rename it here. " +
+      "Sheets that look risky are left unticked: read the note before ticking them." })];
+  const rows = c.sheets.map(s => {
+    const on = h("input", { type: "checkbox", checked: s.on });
+    const name = h("input", { type: "text", value: s.group, maxlength: "60" });
+    s._on = on; s._name = name;
+    on.addEventListener("change", updateTotals);
+    return h("tr", {},
+      h("td", {}, on),
+      h("td", { style: "min-width:180px" }, name, h("div", { class: "hint", text: `Sheet "${s.sheet}"` })),
+      h("td", { class: "num", text: fmt(s.emails) }),
+      h("td", { class: "num", text: fmt(s.new) }),
+      h("td", { class: "num", text: fmt(s.with_company) }),
+      h("td", { class: "num", text: fmt(s.with_name) }),
+      h("td", {},
+        ...s.warnings.map(w => h("div", { class: "notice warn", style: "margin:0 0 4px; padding:4px 8px", text: w })),
+        s.dnd.length ? h("div", { class: "hint", style: "margin:0", text: `${s.dnd.length} marked DND / not interested` }) : null,
+        s.skipped_later ? h("div", { class: "hint", style: "margin:0", text: `${fmt(s.skipped_later)} on the do-not-email or bounced list (skipped when sending)` }) : null,
+        h("details", { style: "margin:2px 0 0" }, h("summary", { text: "Examples" }),
+          h("div", { class: "hint" }, s.sample.map(r => h("div", { text: [r.email, r.name, r.company, r.city].filter(Boolean).join(" · ") }))))));
+  });
+  kids.push(h("div", { class: "tablewrap", style: "max-height:520px" }, h("table", {},
+    h("thead", {}, h("tr", {}, ["Use", "Group name", "Emails", "New", "With company", "With contact name", "Notes"].map((t, i) =>
+      h("th", { class: i >= 2 && i <= 5 ? "num" : "", text: t })))),
+    h("tbody", {}, rows))));
+  if (c.skipped.length) kids.push(h("p", { class: "hint", text: `Sheets with no email addresses (left out): ${c.skipped.join(", ")}.` }));
+
+  const allDnd = [...new Set(c.sheets.flatMap(s => s.dnd))];
+  const dndBox = h("input", { type: "checkbox", checked: true });
+  if (allDnd.length) kids.push(h("div", { class: "notice info" },
+    h("label", { class: "chip", style: "background:#fff" }, dndBox,
+      `Put the addresses marked DND or "not interested" in the ticked sheets on the do-not-email list`),
+    h("div", { class: "hint", text: allDnd.join(", ") })));
+  const totals = h("p", { style: "font-weight:600" });
+  kids.push(totals);
+  function updateTotals() {
+    const on = c.sheets.filter(s => s._on.checked);
+    totals.textContent = on.length ? `Ticked: ${on.length} sheet${on.length === 1 ? "" : "s"}, up to ${fmt(on.reduce((n, s) => n + s.emails, 0))} addresses.`
+                                   : "Tick at least one sheet.";
+  }
+  updateTotals();
+
+  const apply = (mode) => guard(async () => {
+    const sheets = c.sheets.map(s => ({ sheet: s.sheet, group: s._name.value.trim(), on: s._on.checked }));
+    if (!sheets.some(s => s.on)) return toast("Tick at least one sheet.", true);
+    if (mode === "replace" && c.current &&
+        !confirm(`Replace your whole customer list (${fmt(c.current)} addresses) with the ticked sheets?\n\nYou can undo this with "Undo last change".`)) return;
+    const res = await api("/api/customers/apply", { method: "POST", body: { id: c.id, mode, sheets, add_dnd: dndBox.checked } });
+    S.custCheck = null; renderCustCheck();
+    await afterCustomerChange(`Customer list ${mode === "add" ? "updated" : "saved"}: ${fmt(res.unique_emails)} addresses in ${fmt(res.groups)} group${res.groups === 1 ? "" : "s"}.` +
+      (res.dnd_added ? ` ${fmt(res.dnd_added)} added to the do-not-email list.` : ""));
+  });
+  const choice = c.current
+    ? h("div", { class: "choice" },
+        h("button", { type: "button", onclick: apply("add") }, h("b", { text: "➕ Add to my customer list" }),
+          h("span", { class: "hint", text: "Keeps everyone already on your list and adds the ticked sheets." })),
+        h("button", { type: "button", class: "danger", onclick: apply("replace") }, h("b", { text: "🔄 Replace my whole customer list" }),
+          h("span", { class: "hint", text: `Your current list (${fmt(c.current)} addresses) is swapped for the ticked sheets. You can undo it.` })))
+    : h("div", { class: "choice" }, h("button", { type: "button", onclick: apply("replace") },
+        h("b", { text: "✔ Save as my customer list" }), h("span", { class: "hint", text: "Save the ticked sheets as your customer list." })));
+  box.replaceChildren(...kids, choice,
+    h("button", { class: "btn small", type: "button", text: "Cancel", onclick: () => { S.custCheck = null; renderCustCheck(); } }));
+}
+const custDrop = $("custDrop");
+custDrop.addEventListener("click", () => $("custInput").click());
+custDrop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("custInput").click(); } });
+["dragenter", "dragover"].forEach(ev => custDrop.addEventListener(ev, e => { e.preventDefault(); custDrop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => custDrop.addEventListener(ev, () => custDrop.classList.remove("over")));
+custDrop.addEventListener("drop", e => {
+  e.preventDefault();
+  uploadCustomerFile(e.dataTransfer.files[0]).catch(err => toast(err.message, true));
+});
+$("custInput").addEventListener("change", guard(async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  await uploadCustomerFile(file);
+}));
+$("custDownload").addEventListener("click", guard(async () => {
+  const r = await api("/api/customers/download");
+  saveText(r.filename, r.csv);
+}));
+$("custUndo").addEventListener("click", guard(async () => {
+  if (!confirm("Go back to your customer list as it was before the last change?")) return;
+  const r = await api("/api/customers/undo", { method: "POST" });
+  await afterCustomerChange(r.message);
+}));
+$("custOneAdd").addEventListener("click", guard(async () => {
+  const r = await busy($("custOneAdd"), "Adding…", () => api("/api/customers/add-one", { method: "POST", body: {
+    email: $("custOneEmail").value, group: $("custOneGroup").value, name: $("custOneName").value, company: $("custOneCompany").value } }));
+  $("custOneEmail").value = ""; $("custOneName").value = ""; $("custOneCompany").value = "";
+  await afterCustomerChange(r.message);
 }));
 
 // ---------------------------------------------------------------- start
