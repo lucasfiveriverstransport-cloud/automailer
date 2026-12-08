@@ -482,6 +482,9 @@ td input[type=text] { padding:5px 8px; }
               <button class="btn small" type="button" data-insert="{company|your organization}">{company|your organization}</button>
               <button class="btn small" type="button" data-insert="{group}">{group}</button>
             </div>
+            <div class="insert">Your signature goes here (optional):
+              <button class="btn small" type="button" data-insert="{signature}">{signature}</button>
+            </div>
             <div class="insert">Shipment detail box:
               <input type="text" id="newField" placeholder="e.g. delivery, weight">
               <label class="chip" style="padding:3px 10px" title="The box may be left empty; then the whole line is left out of the email">
@@ -500,6 +503,8 @@ td input[type=text] { padding:5px 8px; }
                   <code>Hi {name|there},</code> to get "Hi there," when there is no name.</li>
                 <li>For customers, <code>{first_name|there}</code> is the contact's first name and
                   <code>{company|your organization}</code> the company, each with a fallback for when it is not known.</li>
+                <li><code>{signature}</code> puts your signature at that spot, for example above a small-print line at
+                  the bottom. Without it, your signature goes at the very end of the email.</li>
               </ul>
             </details>
           </div>
@@ -670,7 +675,7 @@ td input[type=text] { padding:5px 8px; }
 const TOKEN = "__API_TOKEN__";
 const APP_VERSION = "4";  // must match APP_VERSION in web_app.py
 const SIG = "__signature__";
-const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group"];
+const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group", "signature"];
 const $ = (id) => document.getElementById(id);
 const S = { state: null, preview: null, previewReq: null, attachments: [], jobTimer: null, loginTimer: null,
             portsKey: "", tplInfo: null, tplInfoName: null, sigTouched: false,

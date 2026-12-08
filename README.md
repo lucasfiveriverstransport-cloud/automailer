@@ -290,7 +290,9 @@ Addresses in `bad_emails.csv` that were taken off the list stay out.
 ## Customers and follow-ups
 
 * **Customer templates**: `customer_intro` and `customer_follow_up`. Besides `{name}` and `{email}` they can use
-  `{first_name|there}`, `{company|your organization}`, `{city}` and `{group}`. A company name is only kept when it
+  `{first_name|there}`, `{company|your organization}`, `{city}` and `{group}`. Any template can hold `{signature}`
+  to put your signature at that spot (both customer templates have it above the small-print line); without it the
+  signature goes at the very end. A company name is only kept when it
   matches the email's domain, and a contact name only when it clearly belongs to that address, so a wrong name is
   not put in front of a customer.
 * **The law (CAN-SPAM)**: sales emails must show your business's postal address and a way to opt out. Both customer

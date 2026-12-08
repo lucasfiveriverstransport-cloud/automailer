@@ -41,7 +41,8 @@ FILL_ME_RE = re.compile(r"\[(?:your|company)[^\]]*\]", re.I)
 # {delivery} = a detail you must fill in; {pickup_date|ASAP} = optional, "ASAP" when left empty;
 # {notes|} = optional, and the whole line is left out of the email when it is empty.
 FIELD_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:\|([^{}<>\n]{0,80}))?\}")
-BUILTIN_FIELDS = ("port", "service", "name", "email", "company", "first_name", "city", "group")
+BUILTIN_FIELDS = ("port", "service", "name", "email", "company", "first_name", "city", "group", "signature")
+SIGNATURE_TOKEN = "{signature}"  # where the signature goes in a template; without it, it goes at the very end
 AUDIENCES = ("carriers", "customers", "follow_up")
 TEMPLATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$")
 FILE_NAME_RE = re.compile(r'^[^\\/:*?"<>|\x00-\x1f]{1,120}$')
@@ -597,12 +598,21 @@ def render_email(tpl, rec, values=None, signature=""):
     subject = " ".join(fill(tpl["subject"], fields).split())
     if tpl["html"]:
         filled = fill(drop_blank_lines(tpl["body"], fields, True), fields, escape=True)
-        doc = EMAIL_WRAPPER.replace("{content}", filled + ("<div><br></div>" + signature if signature else ""))
+        if SIGNATURE_TOKEN in filled:  # the template says where the signature goes
+            content = filled.replace(SIGNATURE_TOKEN, signature, 1).replace(SIGNATURE_TOKEN, "")
+        else:
+            content = filled + ("<div><br></div>" + signature if signature else "")
+        doc = EMAIL_WRAPPER.replace("{content}", content)
         body, inline = extract_inline_images(doc)
-        return {"subject": subject, "body": body, "html": True, "inline": inline, "preview": doc, "check": filled}
+        return {"subject": subject, "body": body, "html": True, "inline": inline, "preview": doc,
+                "check": filled.replace(SIGNATURE_TOKEN, "")}
     filled = fill(drop_blank_lines(tpl["body"], fields, False), fields)
-    body = filled.rstrip() + ("\n\n" + html_to_text(signature) if signature else "")
-    return {"subject": subject, "body": body, "html": False, "inline": [], "preview": body, "check": filled}
+    if SIGNATURE_TOKEN in filled:
+        body = filled.replace(SIGNATURE_TOKEN, html_to_text(signature), 1).replace(SIGNATURE_TOKEN, "").rstrip()
+    else:
+        body = filled.rstrip() + ("\n\n" + html_to_text(signature) if signature else "")
+    return {"subject": subject, "body": body, "html": False, "inline": [], "preview": body,
+            "check": filled.replace(SIGNATURE_TOKEN, "")}
 
 
 def template_problems(subject, text, fields=(), values=None):
