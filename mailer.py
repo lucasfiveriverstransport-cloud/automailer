@@ -706,10 +706,12 @@ def is_stop_request(subject, preview):
 
 
 def find_bounces(client, after=None):
-    """Read bounce notices in the inbox (and junk) and match them to carriers that were emailed.
+    """Read bounce notices in the Inbox and match them to carriers that were emailed.
     Looks at mail received since the first send of the last 30 days, or since `after` when that is
     later. Only notices are opened. For other mail only the sender, subject and first line are looked
-    at, to note who replied (for follow-ups) and who asked to be taken off the list ("STOP")."""
+    at, to note who replied (for follow-ups) and who asked to be taken off the list ("STOP").
+    "matched" in the result lists each notice that matched a carrier ({"id", "emails"}), so it can be
+    cleared once recorded."""
     sent_rows = [r for r in read_log() if r["status"] == "sent"]
     sent, last_campaign = {}, {}
     for r in sent_rows:
@@ -723,38 +725,37 @@ def find_bounces(client, after=None):
     since = min(recent) - timedelta(hours=1) if recent else datetime.now()
     if after and after > since:
         since = after
-    found, checked, notices, unmatched = {}, 0, 0, 0
+    found, matched, checked, notices, unmatched = {}, [], 0, 0, 0
     if recent:  # nothing sent in the last 30 days: nothing to look for
         since_utc = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        for folder in ("inbox", "junkemail"):
-            for msg in client.iter_messages(folder, since_utc):
-                checked += 1
-                subject = msg.get("subject") or ""
-                sender = ((msg.get("from") or {}).get("emailAddress") or {}).get("address") or ""
-                if not is_bounce_notice(subject, sender):
-                    s = sender.lower()
-                    if folder == "inbox" and s and not AUTO_REPLY_RE.search(subject) and (
-                            s in sent or email_domain(s) in sent_domains):
-                        when = msg.get("receivedDateTime") or ""
-                        replies[s] = max(replies.get(s, ""), when)
-                        if s in sent and is_stop_request(subject, msg.get("bodyPreview")):
-                            stops.add(s)
-                    continue
-                notices += 1
-                text = client.message_text(msg["id"])
-                emails = {e.lower() for e in EMAIL_RE.findall(subject + "\n" + text)} & sent.keys()
-                if not emails:
-                    unmatched += 1
-                    continue
-                reason = bounce_reason(text, subject)
-                when = msg.get("receivedDateTime") or ""
-                for e in emails:
-                    if e not in found or when > found[e]["date"]:
-                        found[e] = {"email": e, "ports": sorted(sent[e]), "reason": reason, "date": when,
-                                    "soft": bool(SOFT_BOUNCE_RE.search(reason)), "campaign": last_campaign[e]}
+        for msg in client.iter_messages("inbox", since_utc):
+            checked += 1
+            subject = msg.get("subject") or ""
+            sender = ((msg.get("from") or {}).get("emailAddress") or {}).get("address") or ""
+            if not is_bounce_notice(subject, sender):
+                s = sender.lower()
+                if s and not AUTO_REPLY_RE.search(subject) and (s in sent or email_domain(s) in sent_domains):
+                    when = msg.get("receivedDateTime") or ""
+                    replies[s] = max(replies.get(s, ""), when)
+                    if s in sent and is_stop_request(subject, msg.get("bodyPreview")):
+                        stops.add(s)
+                continue
+            notices += 1
+            text = client.message_text(msg["id"])
+            emails = {e.lower() for e in EMAIL_RE.findall(subject + "\n" + text)} & sent.keys()
+            if not emails:
+                unmatched += 1  # not about a carrier: left alone
+                continue
+            matched.append({"id": msg["id"], "emails": sorted(emails)})
+            reason = bounce_reason(text, subject)
+            when = msg.get("receivedDateTime") or ""
+            for e in emails:
+                if e not in found or when > found[e]["date"]:
+                    found[e] = {"email": e, "ports": sorted(sent[e]), "reason": reason, "date": when,
+                                "soft": bool(SOFT_BOUNCE_RE.search(reason)), "campaign": last_campaign[e]}
     return {"since": since.strftime("%b %d, %Y %H:%M"), "checked": checked, "notices": notices,
             "unmatched": unmatched, "bounces": sorted(found.values(), key=lambda b: b["email"]),
-            "replies": replies, "stops": sorted(stops)}
+            "replies": replies, "stops": sorted(stops), "matched": matched}
 
 
 # ------------------------------------------------------------------ replies (for follow-ups)
@@ -961,8 +962,9 @@ def _load_state():
 
 def check_bad_emails(client=None, full=False):
     """Record sends that failed and emails that bounced in bad_emails.csv, and take those addresses
-    off the carrier list. client: an OutlookClient allowed to read mail, or None to look at failed
-    sends only. full: look at all bounce notices since the first send of the last 30 days instead of
+    off the carrier list. client: an OutlookClient allowed to read and move mail, or None to look at
+    failed sends only; with a client, the recorded bounce emails are moved from the Inbox to Deleted
+    Items. full: look at all bounce notices since the first send of the last 30 days instead of
     only the ones that came in since the last check."""
     with _bad_lock:
         rows = load_bad()
@@ -983,9 +985,22 @@ def check_bad_emails(client=None, full=False):
             _save_bad(rows)  # first, so nothing leaves the carrier list without being recorded
             removed, problem = _apply_removals(rows)
             _save_bad(rows)
+        cleared, clear_failed = 0, 0
         if bounce is not None:
+            # The bounce emails are recorded now: move them out of the Inbox to Deleted Items
+            # (still restorable from Outlook). Never one whose address is not in bad_emails.csv.
+            recorded = {r["email"] for r in rows}
+            for notice in bounce["matched"]:
+                if not set(notice["emails"]) <= recorded:
+                    continue
+                try:
+                    client.move_to_deleted(notice["id"])
+                    cleared += 1
+                except GraphError as e:
+                    clear_failed += e.status != 404  # 404: already moved
             BOUNCE_STATE.write_text(json.dumps({"last": started.isoformat(timespec="seconds")}), encoding="utf-8")
-        return {"new": new, "removed": removed, "problem": problem, "bounce": bounce}
+        return {"new": new, "removed": removed, "problem": problem, "bounce": bounce,
+                "cleared": cleared, "clear_failed": clear_failed}
 
 
 def remove_bad_now(email):

@@ -163,7 +163,7 @@ def mail_reader_ok(s):
 
 
 def mail_reader():
-    """A client that may read bounce notices, or None (not signed in, or not allowed yet)."""
+    """A client that may read bounce notices and move them, or None (not signed in, or not allowed yet)."""
     s = mailer.load_settings()
     if s["provider"] != "microsoft" or not (s["client_id"] and s["tenant_id"] and TOKEN_FILE.exists()):
         return None  # reading bounce notices works with Microsoft 365 only
@@ -187,7 +187,12 @@ def run_check(full=False):
             k = len(res["bounce"]["stopped"])
             msg += f" {k} {'person' if k == 1 else 'people'} replied STOP and went on the do-not-email list."
         if res["bounce"]:
-            msg += f" Looked at {res['bounce']['checked']:,} emails received since {res['bounce']['since']}."
+            msg += f" Looked at {res['bounce']['checked']:,} Inbox emails received since {res['bounce']['since']}."
+            if res["cleared"]:
+                msg += (f" Moved {res['cleared']} bounce email{'s' if res['cleared'] != 1 else ''} "
+                        "from your Inbox to Deleted Items.")
+            if res["clear_failed"]:
+                msg += f" {res['clear_failed']} bounce email(s) could not be moved; they are still in your Inbox."
         App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message=msg, error=res["problem"])
         return res
     except Exception as e:

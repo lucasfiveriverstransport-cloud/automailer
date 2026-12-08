@@ -540,8 +540,10 @@ td input[type=text] { padding:5px 8px; }
       <p class="hint" style="margin-top:0">Every address that failed to send, or came back as
         "Undeliverable", is recorded here and never emailed again (carriers are also taken off the carrier list).
         Carrier Mailer checks after each send and every 20 minutes while it is open. It opens only the
-        "Undeliverable" notices in your inbox. For your other emails it looks only at the sender and first line, to
-        note who replied (so follow-ups skip them) and who replied "STOP" (they go on the do-not-email list).</p>
+        "Undeliverable" notices in your Inbox; once a bounce is recorded here, that email is moved from your Inbox
+        to Deleted Items (you can still restore it from there in Outlook). For your other emails it looks only at
+        the sender and first line, to note who replied (so follow-ups skip them) and who replied "STOP" (they go
+        on the do-not-email list).</p>
       <div id="bounceBox"></div>
     </div>
     <div class="card">
@@ -1510,8 +1512,9 @@ function renderBounceBox() {
     allow.disabled = st.login.running;
     allow.addEventListener("click", guard(() => startLogin(true)));
     kids.push(h("div", { class: "notice info" }, h("b", { text: "One time only: " }),
-        "to find bounced emails, Carrier Mailer needs your permission to read the \"Undeliverable\" notices. ",
-        "A Microsoft page opens and asks to ", h("b", { text: "Read your mail" }), ". Click ", h("b", { text: "Accept" }),
+        "to find bounced emails, Carrier Mailer needs your permission to read the \"Undeliverable\" notices in your Inbox ",
+        "and, once they are on the list, move them to Deleted Items. ",
+        "A Microsoft page opens and asks to ", h("b", { text: "Read and write access to your mail" }), ". Click ", h("b", { text: "Accept" }),
         ", then come back here. (Emails that fail to send are handled already, without this.)"),
       st.login.error ? h("div", { class: "notice err", text: st.login.error }) : null,
       h("div", { class: "actions" }, allow,

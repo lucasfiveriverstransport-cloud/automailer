@@ -19,7 +19,9 @@ import webbrowser
 from pathlib import Path
 
 SCOPES = "offline_access User.Read Mail.Send"
-READ_SCOPE = "Mail.Read"  # asked for only when you use "Find bounced emails"
+# Asked for only for bounce emails: read the "Undeliverable" notices in the Inbox, then move the
+# ones that were recorded to Deleted Items. Reading alone (Mail.Read) cannot move or delete mail.
+READ_SCOPE = "Mail.ReadWrite"
 GRAPH = "https://graph.microsoft.com/v1.0"
 TOKEN_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "carrier-mailer" / "token.json"
 
@@ -47,7 +49,7 @@ def pkce_challenge(verifier):
 
 
 def has_read_scope(tok):
-    """True when the saved sign-in allows reading mail (for bounce notices)."""
+    """True when the saved sign-in may read bounce notices and move them to Deleted Items."""
     return any(s.rsplit("/", 1)[-1].lower() == READ_SCOPE.lower() for s in (tok or {}).get("scope", "").split())
 
 
@@ -154,7 +156,7 @@ class OutlookClient:
         return has_read_scope(self._token or self._load())
 
     def login(self, read_mail=False):
-        """read_mail=True also asks for permission to read mail (bounce notices).
+        """read_mail=True also asks for permission to read and tidy mail (bounce notices).
         A sign-in that already had it keeps it."""
         scopes = SCOPES + (" " + READ_SCOPE if read_mail or self.can_read_mail() else "")
         verifier, challenge = pkce_pair()
@@ -219,7 +221,7 @@ class OutlookClient:
 
     def iter_messages(self, folder, since_utc):
         """Messages received since since_utc ("2026-12-04T13:00:00Z") in a mail folder
-        ("inbox", "junkemail"). Subject, sender, date and the first line (bodyPreview)."""
+        ("inbox"). Subject, sender, date and the first line (bodyPreview)."""
         query = urllib.parse.urlencode({"$filter": f"receivedDateTime ge {since_utc}",
                                         "$select": "id,subject,from,receivedDateTime,bodyPreview", "$top": "100"},
                                        quote_via=urllib.parse.quote)
@@ -234,6 +236,11 @@ class OutlookClient:
         d = self._graph("GET", f"/me/messages/{urllib.parse.quote(message_id, safe='')}?$select=body",
                         headers={"Prefer": 'outlook.body-content-type="text"'})
         return ((d or {}).get("body") or {}).get("content", "")
+
+    def move_to_deleted(self, message_id):
+        """Move one message to Deleted Items, where it can still be restored from Outlook."""
+        self._graph("POST", f"/me/messages/{urllib.parse.quote(message_id, safe='')}/move",
+                    {"destinationId": "deleteditems"})
 
     def send_mail(self, to, subject, body, html=False, to_name="", attachments=(), inline=()):
         """Send one message. Retries on throttling.

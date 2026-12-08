@@ -12,8 +12,9 @@ Run these from this folder:
                                                  DRY RUN: shows recipients and a sample, sends nothing
      ... add --test-to you@yourcompany.com       sends ONE sample email, to you only
      ... add --send                              really sends, one email per address
-  python send_emails.py bounces                  finds emails that bounced, lists them in bad_emails.csv
-                                                 and takes them off the carrier list
+  python send_emails.py bounces                  finds emails that bounced (Inbox), lists them in
+                                                 bad_emails.csv, takes them off the carrier list and
+                                                 moves those bounce emails to Deleted Items
                                                  (once first: python send_emails.py login --read-mail)
 
 Built-in safety: dry run by default, one email per address (never a big CC list),
@@ -55,6 +56,10 @@ def report_bad(res):
         print(f"  {r['email']:<40} {r['ports'][:22]:<22} {r['what']}: {r['reason'][:60]}{note}")
     if res["removed"]:
         print(f"Took {res['removed']} address(es) off the carrier list. All of them are in {mailer.BAD.name}.")
+    if res.get("cleared"):
+        print(f"Moved {res['cleared']} bounce email(s) from your Inbox to Deleted Items.")
+    if res.get("clear_failed"):
+        print(f"{res['clear_failed']} bounce email(s) could not be moved; they are still in your Inbox.")
     if res["problem"]:
         print(res["problem"])
 
@@ -65,10 +70,10 @@ def cmd_bounces(args):
         sys.exit("Finding bounced emails works with Microsoft 365 only. Failed sends are still "
                  "recorded in bad_emails.csv automatically.")
     if not client.can_read_mail():
-        sys.exit("First allow reading bounce notices: python send_emails.py login --read-mail")
+        sys.exit("First allow reading and clearing bounce emails: python send_emails.py login --read-mail")
     res = mailer.check_bad_emails(client, full=True)
     b = res["bounce"]
-    print(f"Checked {b['checked']} emails received since {b['since']}: {b['notices']} bounce notices "
+    print(f"Checked {b['checked']} Inbox emails received since {b['since']}: {b['notices']} bounce notices "
           f"({b['unmatched']} matched no carrier). {len(res['new'])} new failed or bounced addresses.")
     report_bad(res)
 
@@ -146,8 +151,15 @@ def cmd_send(args):
     if res["stopped"]:
         print("\n" + res["stopped"])
     print(f"\nDone: {res['sent']} sent, {res['failed']} failed. Every attempt is in {mailer.LOG.name}.")
-    if res["failed"]:
-        report_bad(mailer.check_bad_emails())  # addresses Microsoft refused come off the carrier list
+    # Addresses Microsoft refused, and carriers whose email bounced, come off the carrier list.
+    reader = client if client.can_read_mail() else None
+    if res["failed"] or reader:
+        report_bad(mailer.check_bad_emails(reader))
+    if reader:
+        print("Bounces can take a few minutes to arrive: run  python send_emails.py bounces  later, "
+              "or keep the Carrier Mailer screen open (it checks every 20 minutes).")
+    elif mailer.load_settings()["provider"] == "microsoft":  # finding bounces works with Microsoft 365 only
+        print("To catch bounced emails too, allow it once: python send_emails.py login --read-mail")
     if res["left"]:
         print(f"{res['left']} address(es) still to go for this campaign. Run the same command again to "
               "continue; people already emailed are skipped.")
@@ -164,9 +176,11 @@ def main():
     p = sub.add_parser("ports", help="list ports and email counts")
     p.add_argument("port", nargs="?", help="show the services for one port")
     lg = sub.add_parser("login", help="sign in to Microsoft 365 or Google (opens your browser)")
-    lg.add_argument("--read-mail", action="store_true", help="also allow reading bounce notices (Microsoft 365 only)")
-    sub.add_parser("bounces", help="find emails that bounced (reads bounce notices only, Microsoft 365), list them "
-                                   "in bad_emails.csv and take them off the carrier list")
+    lg.add_argument("--read-mail", action="store_true",
+                    help="also allow reading bounce notices and moving them to Deleted Items (Microsoft 365 only)")
+    sub.add_parser("bounces", help="find emails that bounced (Inbox, bounce notices only, Microsoft 365), list "
+                                   "them in bad_emails.csv, take them off the carrier list and move those "
+                                   "bounce emails to Deleted Items")
     s = sub.add_parser("send", help="preview a campaign (default) or send it with --send")
     s.add_argument("--port", action="append", required=True, help='e.g. "Savannah, GA" (repeat for several ports)')
     s.add_argument("--service", action="append", help="e.g. Hazmat (repeat for several; default: all services)")

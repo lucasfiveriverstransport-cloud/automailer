@@ -265,11 +265,14 @@ email, and sends only after you say yes.
   the list, with **Check now**, **Download the list (Excel)**, **Take off the
   list** and **Put back**.
 
-  To find bounces it opens only the "Undeliverable" notices in your inbox and junk
-  folder. The first time, press **Allow reading bounce notices** and click
-  **Accept** on the Microsoft page (this adds the *Mail.Read* permission; if it
-  says *Need admin approval*, add **Mail.Read** under the app's **API
-  permissions** in Entra, or ask IT). Failed sends are handled without it.
+  To find bounces it opens only the "Undeliverable" notices in your Inbox. Once a
+  bounce is recorded in `bad_emails.csv`, its notice is moved from the Inbox to
+  **Deleted Items** (still restorable in Outlook); notices that match no carrier
+  are left alone. The first time, press **Allow reading bounce notices** and click
+  **Accept** on the Microsoft page (this adds the *Mail.ReadWrite* permission,
+  needed to move the notices; if it says *Need admin approval*, add
+  **Mail.ReadWrite** under the app's **API permissions** in Entra, or ask IT).
+  Failed sends are handled without it.
   Command line: `python send_emails.py login --read-mail` once, then
   `python send_emails.py bounces`. Lots of bounces can get a mailbox blocked from
   sending, which is why bad addresses are removed straight away.

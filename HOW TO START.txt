@@ -62,14 +62,18 @@ FAILED AND BOUNCED EMAILS (automatic)
 -------------------------------------
 Carrier Mailer does this by itself, after each send and every 20 minutes
 while the black window is open:
-  - every address that failed to send, or came back as "Undeliverable", is
-    written to the list bad_emails.csv (date, email, port, reason, campaign)
-  - and it is taken off the carrier list (carrier_emails.csv and
+  - every address that failed to send, or came back as "Undeliverable" in
+    your Inbox, is written to the list bad_emails.csv (date, email, port,
+    reason, campaign)
+  - it is taken off the carrier list (carrier_emails.csv and
     emails_by_port.csv), so it is never emailed again
+  - the "Undeliverable" email is then moved from your Inbox to Deleted Items
+    (you can still get it back from Deleted Items in Outlook)
   - it also stays out when you upload an updated Excel file later
 FIRST TIME ONLY: open the "Bounced & do-not-email" tab, press "Allow reading
-bounce notices" and click Accept on the Microsoft page. (Only the
-"Undeliverable" notices are opened, nothing else.)
+bounce notices" and click Accept on the Microsoft page (it asks for "read and
+write access to your mail"). Only the "Undeliverable" notices in your Inbox
+are opened and moved, nothing else.
 On that tab you can see the list, press "Check now", and "Download the list
 (Excel)".
   - "Mailbox full" may be temporary: it is kept the first time and removed if
