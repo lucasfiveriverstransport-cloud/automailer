@@ -6,167 +6,342 @@
 <title>Carrier Mailer</title>
 <style>
 :root {
-  --bg:#f5f6f8; --card:#fff; --line:#e3e6eb; --text:#1d2330; --muted:#5f6b7e;
-  --primary:#1f5fbf; --primary-d:#174a96; --primary-bg:#e9f0fb; --primary-line:#a9c3ea;
-  --danger:#c62828; --danger-d:#a11f1f; --ok:#1e7d45; --ok-bg:#e7f4ec;
-  --warn:#8a5d00; --warn-bg:#fff6dc; --err:#8a1c1c; --err-bg:#fdecec; --radius:10px;
+  --bg:#f3f5f9; --card:#fff; --line:#e3e7ee; --line-strong:#cdd5e1; --text:#111827; --muted:#5b6578; --faint:#8b94a7;
+  --primary:#2453d4; --primary-d:#1b43b0; --primary-bg:#edf2ff; --primary-line:#b8caf6; --ring:rgba(36,83,212,.18);
+  --danger:#c8312b; --danger-d:#a5241f; --ok:#15784a; --ok-bg:#e5f5ec; --ok-line:#a9dcc0;
+  --warn:#8a5a00; --warn-bg:#fff5d6; --warn-line:#f0d58c; --err:#9b1c1c; --err-bg:#fdecec; --err-line:#f3b7b7;
+  --side:#0f1a2c; --side-2:#17253b; --side-3:#22324c; --side-text:#b9c4d7; --side-muted:#7d8aa3;
+  --radius:14px; --shadow:0 1px 2px rgba(16,24,40,.04), 0 2px 6px rgba(16,24,40,.05);
 }
 * { box-sizing:border-box; }
-body { margin:0; font:15px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; background:var(--bg); color:var(--text); }
-header { background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
-.bar { max-width:1040px; margin:0 auto; padding:12px 20px 4px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-.brand { font-weight:700; font-size:18px; margin-right:auto; }
-.pill { display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border-radius:999px; background:#eef1f5; color:var(--muted); font-size:13px; border:none; font-family:inherit; }
-.pill.ok { background:var(--ok-bg); color:var(--ok); }
-.pill.warn { background:var(--warn-bg); color:var(--warn); cursor:pointer; }
-nav { max-width:1040px; margin:0 auto; padding:0 12px; display:flex; gap:2px; overflow-x:auto; }
-nav button { background:none; border:none; border-bottom:3px solid transparent; padding:10px 12px; font:inherit; color:var(--muted); cursor:pointer; white-space:nowrap; }
-nav button.active { color:var(--primary); border-bottom-color:var(--primary); font-weight:600; }
-main { max-width:1040px; margin:0 auto; padding:20px; }
-.card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; margin-bottom:16px; }
-.card h2 { margin:0 0 12px; font-size:17px; }
+html { scroll-padding-top:16px; }
+body { margin:0; font:15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  background:var(--bg); color:var(--text); display:grid; grid-template-columns:252px minmax(0, 1fr); min-height:100vh; }
+svg.i { width:18px; height:18px; flex:none; }
+
+/* ---------- sidebar */
+.side { position:sticky; top:0; height:100vh; overflow-y:auto; background:var(--side); color:var(--side-text);
+  display:flex; flex-direction:column; gap:22px; padding:20px 14px 16px; }
+.brand { display:flex; align-items:center; gap:11px; padding:0 6px; color:#fff; font-weight:700; font-size:16.5px; letter-spacing:-.01em; }
+.brand .logo { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; color:#fff;
+  background:linear-gradient(140deg, #4a7cff, #2453d4); box-shadow:0 4px 12px rgba(36,83,212,.45); }
+.brand small { display:block; color:var(--side-muted); font-weight:500; font-size:12px; letter-spacing:0; }
+.side-label { font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--side-muted); padding:0 12px; margin:0 0 6px; }
+nav#tabs { display:flex; flex-direction:column; gap:2px; }
+nav#tabs button { display:flex; align-items:center; gap:12px; width:100%; padding:9px 12px; border:none; border-radius:9px; background:none;
+  font:inherit; font-size:14.5px; color:var(--side-text); cursor:pointer; text-align:left; transition:background .12s, color .12s; }
+nav#tabs button svg { opacity:.8; }
+nav#tabs button:hover { background:rgba(255,255,255,.06); color:#fff; }
+nav#tabs button.active { background:var(--side-3); color:#fff; font-weight:600; box-shadow:inset 3px 0 0 #6f97ff; }
+nav#tabs button.active svg { opacity:1; color:#9ab6ff; }
+nav#tabs button:focus-visible, .side button:focus-visible { outline:2px solid #6f97ff; outline-offset:1px; }
+#sideJobs:empty { display:none; }
+.side-job { display:block; width:100%; text-align:left; border:1px solid var(--side-3); background:var(--side-2); color:#fff; border-radius:10px;
+  padding:9px 11px; margin-bottom:6px; font:inherit; font-size:13px; cursor:pointer; }
+.side-job:hover { border-color:#3c5175; }
+.side-job .top { display:flex; align-items:center; gap:7px; }
+.side-job .top b { margin-left:auto; font-weight:600; }
+.side-job small { color:var(--side-muted); font-size:12px; }
+.dot { width:8px; height:8px; border-radius:50%; background:#4ade80; box-shadow:0 0 0 3px rgba(74,222,128,.2); flex:none; animation:pulse 1.6s infinite; }
+.paused .dot { background:#fbbf24; box-shadow:0 0 0 3px rgba(251,191,36,.2); animation:none; }
+@keyframes pulse { 50% { box-shadow:0 0 0 6px rgba(74,222,128,0); } }
+.mini-bar { height:4px; border-radius:99px; background:var(--side-3); overflow:hidden; margin:7px 0 4px; }
+.mini-bar > div { height:100%; background:#6f97ff; border-radius:99px; transition:width .4s; }
+.paused .mini-bar > div { background:#fbbf24; }
+.side-foot { margin-top:auto; display:flex; flex-direction:column; gap:10px; }
+.meter-card { background:var(--side-2); border-radius:12px; padding:12px 13px; font-size:13px; }
+.meter-card .top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+.meter-card .top span { color:var(--side-muted); }
+.meter-card .top b { color:#fff; font-weight:600; }
+.meter { height:6px; border-radius:99px; background:var(--side-3); overflow:hidden; margin-top:8px; }
+.meter > div { height:100%; width:0; border-radius:99px; background:#4ade80; transition:width .4s, background .4s; }
+.meter.high > div { background:#fbbf24; }
+.meter.full > div { background:#f87171; }
+.account { display:flex; align-items:center; gap:10px; width:100%; padding:9px 10px; border-radius:12px; border:1px solid var(--side-3);
+  background:none; color:#fff; font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+.account:hover { background:var(--side-2); }
+.account .avatar { width:32px; height:32px; border-radius:50%; flex:none; display:grid; place-items:center; font-weight:700; font-size:14px;
+  background:#2c4a86; color:#dbe6ff; }
+.account.warn .avatar { background:#5c4512; color:#ffd77a; }
+.account .who { min-width:0; display:flex; flex-direction:column; line-height:1.3; }
+.account .who b { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.account .who small { color:var(--side-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.account.warn .who small { color:#ffd77a; }
+
+/* ---------- page */
+main { width:100%; max-width:1200px; margin:0 auto; padding:30px 36px 80px; min-width:0; }
+.page-head { margin:0 0 22px; }
+.page-head h1 { margin:0; font-size:25px; line-height:1.25; letter-spacing:-.015em; }
+.page-head p { margin:5px 0 0; color:var(--muted); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:22px 24px; margin-bottom:18px; box-shadow:var(--shadow); }
+.card h2 { margin:0 0 14px; font-size:17px; line-height:1.35; letter-spacing:-.005em; }
+.card-title { display:flex; align-items:center; gap:11px; }
+.step { width:28px; height:28px; border-radius:50%; flex:none; display:inline-grid; place-items:center; font-size:13.5px; font-weight:700;
+  background:var(--primary-bg); color:var(--primary); }
 h3 { font-size:15px; margin:0; }
-.field { display:block; margin-bottom:14px; }
-.field > span { display:block; font-weight:600; margin-bottom:4px; font-size:14px; }
-.hint { color:var(--muted); font-size:13px; margin:4px 0 0; }
-input[type=text], input[type=email], input[type=number], select, textarea {
-  width:100%; padding:9px 11px; border:1px solid #cdd3dc; border-radius:8px; font:inherit; background:#fff; color:inherit; }
+.field { display:block; margin-bottom:16px; }
+.field > span { display:block; font-weight:600; margin-bottom:6px; font-size:14px; }
+.hint { color:var(--muted); font-size:13px; margin:5px 0 0; }
+input[type=text], input[type=email], input[type=number], input[type=password], select, textarea {
+  width:100%; padding:9px 12px; border:1px solid var(--line-strong); border-radius:10px; font:inherit; background:#fff; color:inherit;
+  transition:border-color .12s, box-shadow .12s; }
+input[type=text]:hover, input[type=email]:hover, input[type=number]:hover, input[type=password]:hover, select:hover, textarea:hover { border-color:#b3bdcc; }
 textarea { min-height:110px; resize:vertical; font-family:Consolas, "Courier New", monospace; font-size:14px; }
-select[size] { padding:4px; }
-input:focus, select:focus, textarea:focus { outline:2px solid #c3d6f4; border-color:var(--primary); }
-.row { display:flex; gap:14px; flex-wrap:wrap; align-items:flex-start; }
-.row > .grow { flex:1 1 240px; }
-.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 16px; border-radius:8px; border:1px solid #cdd3dc;
-  background:#fff; font:inherit; font-weight:600; cursor:pointer; color:var(--text); }
-.btn:hover:not(:disabled) { background:#f1f3f6; }
-.btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
-.btn.primary:hover:not(:disabled) { background:var(--primary-d); }
+input:focus, select:focus, textarea:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 3px var(--ring); }
+select[size] { padding:5px; }
+select[size] option { padding:7px 10px; border-radius:7px; }
+select[size] option:checked { background:var(--primary-bg) linear-gradient(var(--primary-bg), var(--primary-bg)); color:var(--primary); font-weight:600; }
+.row { display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; }
+.row > .grow { flex:1 1 240px; min-width:0; }
+
+/* ---------- buttons */
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:9px 16px; border-radius:10px;
+  border:1px solid var(--line-strong); background:#fff; font:inherit; font-size:14.5px; font-weight:600; cursor:pointer; color:var(--text);
+  transition:background .12s, border-color .12s, box-shadow .12s; }
+.btn:hover:not(:disabled) { background:#f3f5f8; border-color:#b9c2cf; }
+.btn:focus-visible { outline:none; box-shadow:0 0 0 3px var(--ring); }
+.btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; box-shadow:0 1px 2px rgba(36,83,212,.3); }
+.btn.primary:hover:not(:disabled) { background:var(--primary-d); border-color:var(--primary-d); }
 .btn.danger { background:var(--danger); border-color:var(--danger); color:#fff; }
-.btn.danger:hover:not(:disabled) { background:var(--danger-d); }
-.btn.big { padding:12px 22px; font-size:16px; }
-.btn.small { padding:4px 10px; font-size:13px; font-weight:500; }
-.btn.link { border:none; background:none; color:var(--primary); padding:0; font-weight:600; }
+.btn.danger:hover:not(:disabled) { background:var(--danger-d); border-color:var(--danger-d); }
+.btn.big { padding:12px 22px; font-size:16px; border-radius:11px; }
+.btn.block { width:100%; }
+.btn.small { padding:5px 11px; font-size:13px; font-weight:500; border-radius:8px; }
+.btn.link { border:none; background:none; color:var(--primary); padding:0; font-weight:600; box-shadow:none; }
+.btn.link:hover:not(:disabled) { background:none; text-decoration:underline; }
 .btn:disabled { opacity:.45; cursor:not-allowed; }
-.actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:6px; }
+.actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+
+/* ---------- chips and choices */
 .chips { display:flex; flex-wrap:wrap; gap:8px; }
-.chip { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border:1px solid #cdd3dc; border-radius:999px; cursor:pointer; user-select:none; background:#fff; font-size:14px; }
-.chip input { margin:0; accent-color:var(--primary); }
-.chip:has(input:checked) { background:var(--primary-bg); border-color:var(--primary-line); }
+.chip { display:inline-flex; align-items:center; gap:8px; padding:6px 13px; border:1px solid var(--line-strong); border-radius:999px; cursor:pointer;
+  user-select:none; background:#fff; font-size:14px; transition:background .12s, border-color .12s; }
+.chip:hover { border-color:#aab5c6; }
+.chip input { margin:0; accent-color:var(--primary); width:15px; height:15px; }
+.chip:has(input:checked) { background:var(--primary-bg); border-color:var(--primary-line); color:#16337f; }
 .chip:has(input:disabled) { opacity:.55; cursor:not-allowed; }
-.chip .n { color:var(--muted); font-size:12px; }
-.file-chip { display:inline-flex; align-items:center; gap:8px; padding:5px 6px 5px 12px; border-radius:999px; background:#eef1f5; font-size:14px; }
+.chip .n { color:var(--muted); font-size:12px; background:rgba(15,23,42,.06); border-radius:99px; padding:0 7px; }
+.file-chip { display:inline-flex; align-items:center; gap:8px; padding:5px 6px 5px 12px; border-radius:999px; background:#eef1f6; font-size:14px; }
 .file-chip button { border:none; background:none; cursor:pointer; font-size:16px; line-height:1; color:var(--muted); padding:0 4px; }
-.stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; margin-bottom:12px; }
-.stat { border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
-.stat b { display:block; font-size:26px; line-height:1.2; }
+.file-chip button:hover { color:var(--danger); }
+.audience { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin:0 0 18px; }
+.audience label { position:relative; display:grid; grid-template-columns:auto 1fr; column-gap:12px; align-items:center;
+  border:1.5px solid var(--line); border-radius:12px; padding:14px 16px; cursor:pointer; background:#fff; transition:border-color .12s, background .12s, box-shadow .12s; }
+.audience label:hover { border-color:var(--primary-line); }
+.audience label:has(input:checked) { border-color:var(--primary); background:var(--primary-bg); box-shadow:0 0 0 3px var(--ring); }
+.audience label:has(input:focus-visible) { box-shadow:0 0 0 3px var(--ring); }
+.audience input { position:absolute; opacity:0; pointer-events:none; }
+.audience .ico { grid-row:span 2; width:40px; height:40px; border-radius:10px; display:grid; place-items:center; background:#f0f3f8; color:var(--muted); }
+.audience label:has(input:checked) .ico { background:var(--primary); color:#fff; }
+.audience .ico svg { width:20px; height:20px; }
+.audience b { font-size:15px; }
+.audience .hint { margin:1px 0 0; }
+.choice { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin:14px 0 6px; }
+.choice button { text-align:left; border:1.5px solid var(--line); border-radius:12px; background:#fff; padding:15px 17px; font:inherit; cursor:pointer; color:inherit;
+  transition:border-color .12s, background .12s; }
+.choice button:hover { border-color:var(--primary); background:var(--primary-bg); }
+.choice button b { display:block; font-size:16px; margin-bottom:2px; }
+.choice button.danger:hover { border-color:var(--danger); background:var(--err-bg); }
+.tag { font-size:11px; padding:1px 8px; border-radius:999px; background:var(--ok-bg); color:var(--ok); margin-left:6px; font-weight:600; }
+.opt { color:var(--muted); font-weight:400; font-size:12px; }
+
+/* ---------- stats, notices, tables */
+.stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:14px; }
+.stat { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:#fbfcfd; }
+.stat b { display:block; font-size:27px; line-height:1.15; letter-spacing:-.02em; }
 .stat span { color:var(--muted); font-size:13px; }
 .stat.main { border-color:var(--primary-line); background:var(--primary-bg); }
-.notice { border-radius:8px; padding:10px 14px; margin:10px 0; }
-.notice.err { background:var(--err-bg); color:var(--err); }
-.notice.warn { background:var(--warn-bg); color:var(--warn); }
-.notice.ok { background:var(--ok-bg); color:var(--ok); }
-.notice.info { background:#eef1f5; color:var(--text); }
+.stat.main b { color:var(--primary); }
+.notice { border-radius:10px; padding:11px 14px 11px 15px; margin:10px 0; border:1px solid transparent; border-left-width:4px; }
+.notice.err { background:var(--err-bg); color:var(--err); border-color:var(--err-line); }
+.notice.warn { background:var(--warn-bg); color:var(--warn); border-color:var(--warn-line); }
+.notice.ok { background:var(--ok-bg); color:var(--ok); border-color:var(--ok-line); }
+.notice.info { background:#f1f4f9; color:var(--text); border-color:#d6dde8; }
 .notice ul { margin:4px 0 0; padding-left:20px; }
-.email { border:1px solid var(--line); border-radius:8px; overflow:hidden; margin:12px 0; }
-.email .head { background:#f7f8fa; padding:10px 14px; border-bottom:1px solid var(--line); font-size:14px; }
-.email .head div + div { margin-top:2px; }
-.preview-mail { padding:14px 16px; background:#fff; max-height:560px; overflow:auto; }
+#restartNotice { font-size:16px; }
+.email { border:1px solid var(--line); border-radius:12px; overflow:hidden; margin:14px 0; box-shadow:var(--shadow); }
+.email .head { background:#f7f9fc; padding:12px 16px; border-bottom:1px solid var(--line); font-size:14px; }
+.email .head div + div { margin-top:3px; }
+.preview-mail { padding:16px 18px; background:#fff; max-height:560px; overflow:auto; }
 table { width:100%; border-collapse:collapse; font-size:14px; }
-th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-th { color:var(--muted); font-weight:600; font-size:13px; background:#fafbfc; position:sticky; top:0; }
-td.num, th.num { text-align:right; }
-.tablewrap { max-height:380px; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:8px; }
-.st { font-size:12px; padding:2px 8px; border-radius:999px; white-space:nowrap; }
+th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:600; font-size:12.5px; background:#f7f9fc; position:sticky; top:0; z-index:1; }
+tbody tr:hover td { background:#fafbfd; }
+tbody tr:last-child td { border-bottom:none; }
+td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+.tablewrap { max-height:400px; overflow:auto; border:1px solid var(--line); border-radius:12px; margin-top:10px; }
+.st { font-size:12px; padding:2px 9px; border-radius:999px; white-space:nowrap; font-weight:500; }
 .st.send { background:var(--primary-bg); color:var(--primary); }
 .st.skip { background:#eef1f5; color:var(--muted); }
 .st.later { background:var(--warn-bg); color:var(--warn); }
-.progress { height:12px; background:#eef1f5; border-radius:999px; overflow:hidden; margin:10px 0; }
-.progress > div { height:100%; background:var(--primary); width:0; transition:width .4s; }
-.log { background:#121824; color:#d7dee9; font-family:Consolas, monospace; font-size:13px; border-radius:8px; padding:10px 12px; max-height:240px; overflow:auto; white-space:pre-wrap; margin-top:10px; }
-.checklist { list-style:none; padding:0; margin:0; }
-.checklist li { padding:5px 0; display:flex; gap:10px; align-items:flex-start; }
-.mark { width:22px; height:22px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:13px; flex:none; margin-top:1px; }
+.progress { height:10px; background:#e9edf3; border-radius:999px; overflow:hidden; margin:14px 0; }
+.progress > div { height:100%; background:var(--primary); width:0; border-radius:999px; transition:width .4s; }
+.log { background:#0f1726; color:#d3dbe8; font-family:Consolas, monospace; font-size:12.5px; border-radius:10px; padding:10px 12px; max-height:220px;
+  overflow:auto; white-space:pre-wrap; margin-top:10px; }
+.checklist { list-style:none; padding:0; margin:0; display:grid; gap:4px; }
+.checklist li { padding:6px 0; display:flex; gap:12px; align-items:flex-start; }
+.mark { width:24px; height:24px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; flex:none; }
 .mark.done { background:var(--ok-bg); color:var(--ok); }
 .mark.todo { background:var(--warn-bg); color:var(--warn); }
-details { margin-top:10px; }
-details summary { cursor:pointer; color:var(--primary); font-weight:600; }
+#setupCard { border-color:var(--warn-line); background:linear-gradient(180deg, #fffaf0, #fff 60%); }
+details { margin-top:12px; }
+details summary { cursor:pointer; color:var(--primary); font-weight:600; width:fit-content; }
+details summary:hover { text-decoration:underline; }
 details ol { margin:8px 0; padding-left:22px; }
 details li { margin-bottom:6px; }
-code { background:#eef1f5; padding:1px 5px; border-radius:4px; font-size:13px; }
+code { background:#eef1f6; padding:1px 6px; border-radius:5px; font-size:13px; }
 .hidden { display:none !important; }
-.tpl-layout { display:grid; grid-template-columns:210px 1fr; gap:18px; }
-.tpl-list button { display:block; width:100%; text-align:left; background:none; border:1px solid transparent; border-radius:8px; padding:8px 10px; font:inherit; cursor:pointer; color:inherit; margin-bottom:2px; }
-.tpl-list button.active { background:var(--primary-bg); border-color:var(--primary-line); font-weight:600; }
-.tpl-list button:hover { background:#f1f3f6; }
+.empty { color:var(--muted); padding:8px 0; }
+.listbox { max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-family:Consolas, monospace; font-size:13px; margin-top:8px; }
+.fields-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:0 16px; }
+.subcard { border:1px solid var(--line); border-radius:12px; padding:14px 16px 2px; margin-bottom:16px; background:#f9fbfd; }
+.divider { border:none; border-top:1px solid var(--line); margin:6px 0 18px; }
+
+/* ---------- send page */
+.send-grid { display:grid; grid-template-columns:minmax(0, 1fr) 320px; gap:20px; align-items:start; }
+.summary { position:sticky; top:20px; padding:20px; }
+.summary h2 { font-size:16px; margin-bottom:10px; }
+.sum { margin:0 0 16px; display:grid; gap:2px; }
+.sum-row { display:grid; grid-template-columns:22px 1fr; gap:10px; padding:8px 0; border-bottom:1px dashed var(--line); }
+.sum-row:last-child { border-bottom:none; }
+.sum-row .ic { width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-size:11px; font-weight:700; margin-top:1px;
+  background:var(--ok-bg); color:var(--ok); }
+.sum-row.todo .ic { background:#eef1f5; color:var(--faint); }
+.sum-row.warn .ic { background:var(--warn-bg); color:var(--warn); }
+.sum-row dt { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+.sum-row dd { margin:1px 0 0; font-size:14px; overflow-wrap:anywhere; }
+.sum-row.todo dd { color:var(--faint); }
+.summary .hint { text-align:center; margin-top:10px; }
+#previewCard { border-color:var(--primary-line); box-shadow:0 0 0 4px rgba(36,83,212,.06), var(--shadow); }
+.send-zone { margin-top:22px; padding:18px; border-radius:12px; background:#f7f9fc; border:1px solid var(--line); }
+.job { border-left:4px solid var(--primary); }
+.job.paused { border-left-color:#e0a500; }
+.job.done { border-left-color:var(--ok); }
+.job.stopped { border-left-color:var(--faint); }
+.job.error { border-left-color:var(--danger); }
+.job-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.job-head h2 { margin:2px 0 0; font-size:19px; }
+.job-head .actions { margin:0; }
+.kicker { display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+.badge { display:inline-flex; align-items:center; gap:6px; padding:2px 9px; border-radius:99px; font-size:11.5px; letter-spacing:.03em;
+  background:var(--primary-bg); color:var(--primary); }
+.paused .badge { background:var(--warn-bg); color:var(--warn); }
+.done .badge { background:var(--ok-bg); color:var(--ok); }
+.stopped .badge { background:#eef1f5; color:var(--muted); }
+.error .badge { background:var(--err-bg); color:var(--err); }
+.badge .dot { width:7px; height:7px; box-shadow:none; animation:none; background:currentColor; }
+.job.running .badge .dot { animation:blink 1.2s infinite; }
+@keyframes blink { 50% { opacity:.25; } }
+.job.paused .progress > div { background:#e0a500; }
+.job.done .progress > div { background:var(--ok); }
+.job.stopped .progress > div, .job.error .progress > div { background:var(--faint); }
+.job-stats { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; }
+.job-stats div { background:#f7f9fc; border-radius:10px; padding:9px 12px; }
+.job-stats b { display:block; font-size:21px; line-height:1.2; font-variant-numeric:tabular-nums; }
+.job-stats span { color:var(--muted); font-size:12.5px; }
+.job-stats .bad b { color:var(--danger); }
+
+/* ---------- templates & editor */
+.tpl-layout { display:grid; grid-template-columns:220px 1fr; gap:22px; }
+.tpl-list { border-right:1px solid var(--line); padding-right:14px; }
+.tpl-list button { display:block; width:100%; text-align:left; background:none; border:1px solid transparent; border-radius:9px; padding:8px 11px;
+  font:inherit; font-size:14px; cursor:pointer; color:inherit; margin-bottom:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tpl-list button:hover { background:#f2f5f9; }
+.tpl-list button.active { background:var(--primary-bg); border-color:var(--primary-line); color:#16337f; font-weight:600; }
 .insert { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:8px 0 4px; font-size:13px; color:var(--muted); }
 .insert input { width:190px; padding:5px 9px; }
-.listbox { max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:8px 12px; font-family:Consolas, monospace; font-size:13px; margin-top:8px; }
-.empty { color:var(--muted); padding:8px 0; }
-.fields-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:0 14px; }
-.subcard { border:1px solid var(--line); border-radius:8px; padding:12px 14px 2px; margin-bottom:14px; background:#fbfcfd; }
-/* rich text editor */
-.toolbar { display:flex; flex-wrap:wrap; gap:3px; align-items:center; padding:6px; border:1px solid #cdd3dc; border-bottom:none; border-radius:8px 8px 0 0; background:#f7f8fa; }
-.toolbar button { min-width:32px; height:30px; padding:0 8px; border:1px solid transparent; border-radius:6px; background:none; font:inherit; font-size:14px; cursor:pointer; color:var(--text); }
-.toolbar button:hover { background:#e7ebf0; border-color:#d5dbe3; }
-.toolbar select { width:auto; padding:3px 6px; font-size:13px; height:30px; }
+.toolbar { display:flex; flex-wrap:wrap; gap:3px; align-items:center; padding:6px; border:1px solid var(--line-strong); border-bottom:none;
+  border-radius:10px 10px 0 0; background:#f7f9fc; }
+.toolbar button { min-width:32px; height:30px; padding:0 8px; border:1px solid transparent; border-radius:7px; background:none; font:inherit; font-size:14px;
+  cursor:pointer; color:var(--text); }
+.toolbar button:hover { background:#e8edf4; border-color:#d5dce6; }
+.toolbar select { width:auto; padding:3px 6px; font-size:13px; height:30px; border-radius:7px; }
 .toolbar label { display:inline-flex; align-items:center; gap:3px; font-size:12px; color:var(--muted); padding:0 4px; }
-.toolbar input[type=color] { width:30px; height:26px; padding:0 2px; border:1px solid #cdd3dc; border-radius:6px; background:#fff; cursor:pointer; }
-.toolbar .sep { width:1px; height:22px; background:#d5dbe3; margin:0 4px; }
-.editor { min-height:320px; max-height:640px; overflow:auto; border:1px solid #cdd3dc; border-radius:0 0 8px 8px; padding:12px 14px;
+.toolbar input[type=color] { width:30px; height:26px; padding:0 2px; border:1px solid var(--line-strong); border-radius:6px; background:#fff; cursor:pointer; }
+.toolbar .sep { width:1px; height:22px; background:#d5dce6; margin:0 4px; }
+.editor { min-height:320px; max-height:640px; overflow:auto; border:1px solid var(--line-strong); border-radius:0 0 10px 10px; padding:14px 16px;
   background:#fff; font-family:Calibri, Arial, Helvetica, sans-serif; font-size:11pt; line-height:1.35; color:#000; outline:none; }
-.editor:focus { border-color:var(--primary); box-shadow:0 0 0 2px #c3d6f4; }
+.editor:focus { border-color:var(--primary); box-shadow:0 0 0 3px var(--ring); }
 .editor img { max-width:100%; cursor:pointer; }
 .editor img.picked { outline:2px solid var(--primary); outline-offset:2px; }
 .editor p { margin:0 0 1em; }
 .inline-form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:8px; }
 .inline-form input { flex:1 1 240px; width:auto; padding:6px 9px; }
-#toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); max-width:min(640px, 92vw); padding:12px 18px; border-radius:8px; color:#fff; background:#1d2330; box-shadow:0 6px 24px rgba(0,0,0,.2); z-index:50; }
-#toast.err { background:var(--danger); }
-.drop { border:2px dashed #b8c4d6; border-radius:12px; padding:28px 16px; text-align:center; cursor:pointer; background:#fafcff; transition:background .15s, border-color .15s; }
+
+/* ---------- uploads, steps, toast */
+.drop { border:2px dashed #b9c5d8; border-radius:14px; padding:30px 16px; text-align:center; cursor:pointer; background:#fafcff;
+  transition:background .15s, border-color .15s; }
 .drop:hover, .drop.over { background:var(--primary-bg); border-color:var(--primary); }
+.drop:focus-visible { outline:none; box-shadow:0 0 0 3px var(--ring); }
 .drop .big { font-size:17px; font-weight:600; }
 .drop .icon { font-size:30px; line-height:1; margin-bottom:6px; }
-.choice { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin:14px 0 6px; }
-.choice button { text-align:left; border:1px solid #cdd3dc; border-radius:10px; background:#fff; padding:14px 16px; font:inherit; cursor:pointer; color:inherit; }
-.choice button:hover { border-color:var(--primary); background:var(--primary-bg); }
-.choice button b { display:block; font-size:16px; margin-bottom:2px; }
-.choice button.danger:hover { border-color:var(--danger); background:var(--err-bg); }
-.tag { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--ok-bg); color:var(--ok); margin-left:6px; font-weight:600; }
-.opt { color:var(--muted); font-weight:400; font-size:12px; }
-.steps { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 12px; padding:0; list-style:none; font-size:13px; color:var(--muted); }
-.steps li { padding:3px 10px; border-radius:999px; background:#eef1f5; }
-.steps li.on { background:var(--primary-bg); color:var(--primary); font-weight:600; }
-.audience { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin:0 0 14px; }
-.audience label { display:block; border:1px solid #cdd3dc; border-radius:10px; padding:10px 14px; cursor:pointer; background:#fff; }
-.audience label:has(input:checked) { border-color:var(--primary); background:var(--primary-bg); }
-.audience input { accent-color:var(--primary); margin:0 6px 0 0; }
-.audience .hint { margin:2px 0 0 22px; }
+.steps { display:flex; gap:0; flex-wrap:wrap; margin:0 0 16px; padding:0; list-style:none; font-size:13px; color:var(--muted); counter-reset:s; }
+.steps li { display:flex; align-items:center; padding:4px 14px 4px 0; }
+.steps li + li::before { content:""; width:24px; height:1px; background:var(--line-strong); margin-right:14px; }
+.steps li.on { color:var(--primary); font-weight:600; }
+#toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); max-width:min(640px, 92vw); padding:12px 18px; border-radius:12px; color:#fff;
+  background:#111827; box-shadow:0 10px 30px rgba(0,0,0,.25); z-index:50; font-size:14.5px; }
+#toast.err { background:var(--danger); }
 td input[type=text] { padding:5px 8px; }
-@media (max-width:760px) {
+
+/* ---------- narrower windows */
+@media (max-width:1180px) {
+  .send-grid { grid-template-columns:1fr; }
+  .summary { position:static; }
+}
+@media (max-width:900px) {
+  body { display:block; }
+  .side { position:sticky; top:0; z-index:20; height:auto; flex-direction:row; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:10px 14px; }
+  .brand small { display:none; }
+  .side-nav { order:3; width:100%; }
+  .side-nav .side-label, #sideJobs { display:none; }
+  nav#tabs { flex-direction:row; overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--side-3) transparent; padding-bottom:2px; }
+  nav#tabs button { width:auto; white-space:nowrap; padding:7px 11px; }
+  nav#tabs button.active { box-shadow:inset 0 -2px 0 #6f97ff; }
+  .side-foot { margin:0 0 0 auto; flex-direction:row; align-items:center; }
+  .meter-card { padding:6px 10px; min-width:150px; }
+  .meter { margin-top:4px; }
+  .account { padding:5px 8px; }
+  .account .who small { display:none; }
+  main { padding:20px 14px 60px; }
+  .card { padding:16px; }
   .tpl-layout { grid-template-columns:1fr; }
-  main { padding:12px; }
-  .card { padding:14px; }
-  .bar { padding:10px 12px 4px; }
+  .tpl-list { border-right:none; padding-right:0; }
+  .job-stats { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width:600px) {
+  .side { position:static; }
+  .page-head h1 { font-size:22px; }
 }
 </style>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <div class="brand">Carrier Mailer</div>
-    <span id="todayPill" class="pill">Loading…</span>
-    <button id="userPill" class="pill" type="button">…</button>
+<aside class="side">
+  <div class="brand">
+    <span class="logo"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="m22 6-10 7L2 6"/></svg></span>
+    <div>Carrier Mailer<small>Freight Easy</small></div>
   </div>
-  <nav id="tabs">
-    <button data-tab="send" class="active">Send emails</button>
-    <button data-tab="list">Carrier list</button>
-    <button data-tab="customers">Customer list</button>
-    <button data-tab="templates">Templates &amp; signature</button>
-    <button data-tab="history">History</button>
-    <button data-tab="unsub">Bounced &amp; do-not-email</button>
-    <button data-tab="settings">Settings</button>
-  </nav>
-</header>
+  <div class="side-nav">
+    <div class="side-label">Menu</div>
+    <nav id="tabs">
+      <button data-tab="send" class="active" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>Send emails</button>
+      <button data-tab="list" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>Carrier list</button>
+      <button data-tab="customers" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Customer list</button>
+      <button data-tab="templates" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>Templates &amp; signature</button>
+      <button data-tab="history" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>History</button>
+      <button data-tab="unsub" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 14.14 14.14"/></svg>Bounced &amp; do-not-email</button>
+      <button data-tab="settings" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Settings</button>
+    </nav>
+  </div>
+  <div id="sideJobs"></div>
+  <div class="side-foot">
+    <div class="meter-card" title="Emails sent today, out of your daily limit (Settings)">
+      <div class="top"><span>Sent today</span><b id="todayPill">Loading…</b></div>
+      <div class="meter" id="todayMeter"><div></div></div>
+    </div>
+    <button id="userPill" class="account" type="button">…</button>
+  </div>
+</aside>
 
 <main>
   <section id="setupCard" class="card hidden">
@@ -176,124 +351,148 @@ td input[type=text] { padding:5px 8px; }
 
   <!-- ============================== SEND ============================== -->
   <section data-panel="send">
-    <div class="card" id="sendForm">
-      <h2>1. Who should get the email?</h2>
-      <div class="audience" id="audience">
-        <label><input type="radio" name="aud" value="carriers" checked><b>Carriers</b>
-          <div class="hint">At a port, by service</div></label>
-        <label><input type="radio" name="aud" value="customers"><b>Customers</b>
-          <div class="hint">From your customer list, by group</div></label>
-        <label><input type="radio" name="aud" value="follow_up"><b>Follow-up</b>
-          <div class="hint">Everyone from an earlier send who has not replied</div></label>
-      </div>
-      <div id="audCustomers" class="hidden">
-        <div class="field"><span>Customer groups</span>
-          <div id="groupChips" class="chips"></div>
-          <div class="actions" id="groupActions">
-            <button class="btn small" type="button" id="grpAll">Select all</button>
-            <button class="btn small" type="button" id="grpNone">Clear</button>
+    <div class="page-head">
+      <h1>Send emails</h1>
+      <p>Choose who gets it and what it says, then preview. Nothing is sent until you confirm.</p>
+    </div>
+    <div class="card hidden" id="jobCard-carriers"></div>
+    <div class="card hidden" id="jobCard-customers"></div>
+
+    <div class="send-grid">
+      <div class="send-main">
+        <div class="card" id="sendForm">
+          <h2 class="card-title"><span class="step">1</span>Who should get the email?</h2>
+          <div class="audience" id="audience">
+            <label><input type="radio" name="aud" value="carriers" checked>
+              <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span>
+              <b>Carriers</b><span class="hint">At a port, by service</span></label>
+            <label><input type="radio" name="aud" value="customers">
+              <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+              <b>Customers</b><span class="hint">From your customer list, by group</span></label>
+            <label><input type="radio" name="aud" value="follow_up">
+              <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 1 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 23-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span>
+              <b>Follow-up</b><span class="hint">Everyone from an earlier send who has not replied</span></label>
           </div>
-          <p class="hint" id="groupHint">A customer in several ticked groups still gets just one email.</p>
-        </div>
-      </div>
-      <div id="audFollow" class="hidden">
-        <div class="row">
-          <label class="field grow" style="flex-basis:420px"><span>Follow up on this earlier send</span>
-            <select id="fuCampaign"></select>
-          </label>
-          <label class="field" style="width:190px"><span>Wait at least (days)</span>
-            <input type="number" id="fuDays" min="0" max="365" value="3">
-          </label>
-        </div>
-        <div class="field">
-          <label class="chip"><input type="checkbox" id="fuSkipReplied" checked> Skip anyone who replied (or whose
-            company replied)</label>
-          <p class="hint" id="fuHint"></p>
-        </div>
-      </div>
-      <div class="row" id="audCarriers">
-        <div class="grow">
-          <label class="field"><span>Port</span>
-            <input type="text" id="portSearch" placeholder="Type to find a port, e.g. Savannah" autocomplete="off">
-          </label>
-          <select id="portSelect" size="7" aria-label="Port"></select>
-          <p class="hint" id="portHint">Click a port in the list.</p>
-        </div>
-        <div class="grow">
-          <div class="field"><span>Services at this port</span>
-            <div id="services" class="chips"><span class="empty">Choose a port first.</span></div>
-            <div class="actions" id="serviceActions" style="display:none">
-              <button class="btn small" type="button" id="svcAll">Select all</button>
-              <button class="btn small" type="button" id="svcNone">Clear</button>
+          <div id="audCustomers" class="hidden">
+            <div class="field"><span>Customer groups</span>
+              <div id="groupChips" class="chips"></div>
+              <div class="actions" id="groupActions">
+                <button class="btn small" type="button" id="grpAll">Select all</button>
+                <button class="btn small" type="button" id="grpNone">Clear</button>
+              </div>
+              <p class="hint" id="groupHint">A customer in several ticked groups still gets just one email.</p>
             </div>
-            <p class="hint">A carrier listed under several ticked services still gets just one email.</p>
+          </div>
+          <div id="audFollow" class="hidden">
+            <div class="row">
+              <label class="field grow" style="flex-basis:420px"><span>Follow up on this earlier send</span>
+                <select id="fuCampaign"></select>
+              </label>
+              <label class="field" style="width:190px"><span>Wait at least (days)</span>
+                <input type="number" id="fuDays" min="0" max="365" value="3">
+              </label>
+            </div>
+            <div class="field">
+              <label class="chip"><input type="checkbox" id="fuSkipReplied" checked> Skip anyone who replied (or whose
+                company replied)</label>
+              <p class="hint" id="fuHint"></p>
+            </div>
+          </div>
+          <div class="row" id="audCarriers">
+            <div class="grow">
+              <label class="field" style="margin-bottom:8px"><span>Port</span>
+                <input type="text" id="portSearch" placeholder="Type to find a port, e.g. Savannah" autocomplete="off">
+              </label>
+              <select id="portSelect" size="7" aria-label="Port"></select>
+              <p class="hint" id="portHint">Click a port in the list.</p>
+            </div>
+            <div class="grow">
+              <div class="field"><span>Services at this port</span>
+                <div id="services" class="chips"><span class="empty">Choose a port first.</span></div>
+                <div class="actions" id="serviceActions" style="display:none">
+                  <button class="btn small" type="button" id="svcAll">Select all</button>
+                  <button class="btn small" type="button" id="svcNone">Clear</button>
+                </div>
+                <p class="hint">A carrier listed under several ticked services still gets just one email.</p>
+              </div>
+            </div>
           </div>
         </div>
+
+        <div class="card">
+          <h2 class="card-title"><span class="step">2</span>What should it say?</h2>
+          <div class="row">
+            <label class="field grow"><span>Email template</span>
+              <select id="tplSelect"></select>
+            </label>
+            <div class="grow" style="padding-top:28px">
+              <button class="btn" type="button" id="editTplBtn">Edit this template</button>
+            </div>
+          </div>
+
+          <div id="fieldsBox" class="subcard hidden">
+            <div class="actions" style="justify-content:space-between; margin:0 0 10px">
+              <h3>Shipment details</h3>
+              <button class="btn link" type="button" id="lastValuesBtn">Fill in the last shipment's details</button>
+            </div>
+            <div class="fields-grid" id="fieldsGrid"></div>
+          </div>
+
+          <div class="field" style="margin-bottom:0">
+            <label class="chip"><input type="checkbox" id="sigCheck" checked> Add my signature</label>
+            <p class="hint" id="sigHint"></p>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title"><span class="step">3</span>Attachments and options <span class="opt">(optional)</span></h2>
+          <div class="field">
+            <p class="hint" id="tplFilesNote" style="margin:0 0 8px"></p>
+            <div class="chips" id="attachList"></div>
+            <div class="actions">
+              <button class="btn small" type="button" id="attachBtn">+ Attach a file to this send</button>
+              <span class="hint" style="margin:0">Files and pictures together: up to 3 MB per email.</span>
+            </div>
+            <input type="file" id="attachInput" multiple class="hidden">
+          </div>
+          <details>
+            <summary>More options</summary>
+            <div class="row" style="margin-top:12px">
+              <label class="field grow"><span>Campaign name (optional)</span>
+                <input type="text" id="campaignInput" placeholder="Empty = template + port + shipment details">
+                <p class="hint">Carriers already emailed in the same campaign are skipped, so sending the same shipment
+                  again just continues where it stopped. A different shipment starts a new campaign automatically.</p>
+              </label>
+              <label class="field grow"><span>Most emails this time (optional)</span>
+                <input type="number" id="limitInput" min="1" placeholder="Empty = up to today's limit">
+              </label>
+            </div>
+            <div class="field">
+              <label class="chip"><input type="checkbox" id="resendCheck"> <span id="resendLabel">Send again to carriers already emailed in this campaign</span></label>
+              <p class="hint">Tick this only when you mean to email them a second time. The do-not-email list and
+                today's limit still apply.</p>
+            </div>
+          </details>
+        </div>
       </div>
 
-      <h2 style="margin-top:8px">2. What should it say?</h2>
-      <div class="row">
-        <label class="field grow"><span>Email template</span>
-          <select id="tplSelect"></select>
-        </label>
-        <div class="grow" style="padding-top:27px">
-          <button class="btn" type="button" id="editTplBtn">Edit this template</button>
-        </div>
-      </div>
-
-      <div id="fieldsBox" class="subcard hidden">
-        <div class="actions" style="justify-content:space-between; margin:0 0 8px">
-          <h3>Shipment details</h3>
-          <button class="btn link" type="button" id="lastValuesBtn">Fill in the last shipment's details</button>
-        </div>
-        <div class="fields-grid" id="fieldsGrid"></div>
-      </div>
-
-      <div class="field">
-        <label class="chip"><input type="checkbox" id="sigCheck" checked> Add my signature</label>
-        <p class="hint" id="sigHint"></p>
-      </div>
-
-      <div class="field"><span>Attachments (optional)</span>
-        <p class="hint" id="tplFilesNote" style="margin:0 0 6px"></p>
-        <div class="chips" id="attachList"></div>
-        <div class="actions">
-          <button class="btn small" type="button" id="attachBtn">+ Attach a file to this send</button>
-          <span class="hint" style="margin:0">Files and pictures together: up to 3 MB per email.</span>
-        </div>
-        <input type="file" id="attachInput" multiple class="hidden">
-      </div>
-      <details>
-        <summary>More options</summary>
-        <div class="row" style="margin-top:10px">
-          <label class="field grow"><span>Campaign name (optional)</span>
-            <input type="text" id="campaignInput" placeholder="Empty = template + port + shipment details">
-            <p class="hint">Carriers already emailed in the same campaign are skipped, so sending the same shipment
-              again just continues where it stopped. A different shipment starts a new campaign automatically.</p>
-          </label>
-          <label class="field grow"><span>Most emails this time (optional)</span>
-            <input type="number" id="limitInput" min="1" placeholder="Empty = up to today's limit">
-          </label>
-        </div>
-        <div class="field">
-          <label class="chip"><input type="checkbox" id="resendCheck"> <span id="resendLabel">Send again to carriers already emailed in this campaign</span></label>
-          <p class="hint">Tick this only when you mean to email them a second time. The do-not-email list and
-            today's limit still apply.</p>
-        </div>
-      </details>
-      <div class="actions" style="margin-top:14px">
-        <button class="btn primary big" type="button" id="previewBtn">Preview</button>
-        <span class="hint" style="margin:0">Nothing is sent until you confirm on the next step.</span>
-      </div>
+      <aside class="card summary" aria-label="Your send">
+        <h2>Your send</h2>
+        <dl class="sum" id="sumList"></dl>
+        <button class="btn primary big block" type="button" id="previewBtn">Preview</button>
+        <p class="hint">Nothing is sent yet. You check the numbers and a sample email first.</p>
+      </aside>
     </div>
 
     <div class="card hidden" id="previewCard"></div>
-    <div class="card hidden" id="jobCard-carriers"></div>
-    <div class="card hidden" id="jobCard-customers"></div>
   </section>
 
   <!-- ============================== CARRIER LIST ============================== -->
   <section data-panel="list" class="hidden">
+    <div class="page-head">
+      <h1>Carrier list</h1>
+      <p>The carriers you email, by port and service.</p>
+    </div>
     <div class="card">
       <h2>Your carrier list</h2>
       <div id="listSummary"></div>
@@ -354,6 +553,10 @@ td input[type=text] { padding:5px 8px; }
 
   <!-- ============================== CUSTOMER LIST ============================== -->
   <section data-panel="customers" class="hidden">
+    <div class="page-head">
+      <h1>Customer list</h1>
+      <p>Your customers, in groups. They are kept apart from carriers.</p>
+    </div>
     <div class="card">
       <h2>Your customer list</h2>
       <div id="custSummary"></div>
@@ -410,6 +613,10 @@ td input[type=text] { padding:5px 8px; }
 
   <!-- ============================== TEMPLATES ============================== -->
   <section data-panel="templates" class="hidden">
+    <div class="page-head">
+      <h1>Templates &amp; signature</h1>
+      <p>The emails you send, and the signature that goes under them.</p>
+    </div>
     <div class="card">
       <div class="tpl-layout">
         <div>
@@ -529,6 +736,10 @@ td input[type=text] { padding:5px 8px; }
 
   <!-- ============================== HISTORY ============================== -->
   <section data-panel="history" class="hidden">
+    <div class="page-head">
+      <h1>History</h1>
+      <p>Every send so far. Follow up on one with a click.</p>
+    </div>
     <div class="card">
       <div class="actions" style="justify-content:space-between; margin:0 0 8px">
         <h2 style="margin:0">What has been sent</h2>
@@ -541,6 +752,10 @@ td input[type=text] { padding:5px 8px; }
 
   <!-- ============================== DO-NOT-EMAIL ============================== -->
   <section data-panel="unsub" class="hidden">
+    <div class="page-head">
+      <h1>Bounced &amp; do-not-email</h1>
+      <p>Addresses that are never emailed again.</p>
+    </div>
     <div class="card">
       <h2>Failed &amp; bounced emails</h2>
       <p class="hint" style="margin-top:0">Every address that failed to send, or came back as
@@ -567,6 +782,10 @@ td input[type=text] { padding:5px 8px; }
 
   <!-- ============================== SETTINGS ============================== -->
   <section data-panel="settings" class="hidden">
+    <div class="page-head">
+      <h1>Settings</h1>
+      <p>Your mailbox, sign-in and sending limits.</p>
+    </div>
     <div class="card">
       <h2>Which mailbox sends the emails?</h2>
       <div class="choice" id="providerChoice" style="margin-top:0">
@@ -788,23 +1007,44 @@ async function refreshState() {
   renderJobs(st.jobs);
   if (runningLanes(st.jobs).length) startJobPolling();
   await syncTplInfo();
+  renderSummary();
   if (S.preview) renderPreview();
   return st;
 }
 
-function renderHeader(st) {
-  $("todayPill").textContent = `${fmt(st.today.sent)} of ${fmt(st.today.cap)} sent today`;
-  const pill = $("userPill");
-  if (st.user) {
-    pill.className = "pill ok"; pill.textContent = `✓ ${st.user.name || st.user.email}`;
-    pill.title = `Signed in as ${st.user.email}`;
-  } else if (st.login.running) {
-    pill.className = "pill warn"; pill.textContent = "Signing in…"; pill.title = "";
-  } else {
-    pill.className = "pill warn"; pill.textContent = "Not signed in"; pill.title = "Open Settings to sign in";
+// "Sent today" in the sidebar: the count from the last state, plus what running sends have sent since
+function renderToday(jobs) {
+  const st = S.state;
+  if (!st) return;
+  let sent = st.today.sent;
+  for (const [lane, j] of Object.entries(jobs || {})) {
+    const base = (S.todayBase || {})[lane];
+    sent += Math.max(j.sent - (base && base.id === j.id ? base.sent : 0), 0);
   }
+  const cap = st.today.cap;
+  $("todayPill").textContent = `${fmt(sent)} of ${fmt(cap)}`;
+  const share = cap ? Math.min(sent / cap, 1) : 0;
+  const meter = $("todayMeter");
+  meter.firstElementChild.style.width = Math.round(share * 100) + "%";
+  meter.classList.toggle("high", share >= 0.8 && share < 1);
+  meter.classList.toggle("full", share >= 1);
 }
-$("userPill").addEventListener("click", () => { if (!S.state || !S.state.user) showTab("settings"); });
+function renderHeader(st) {
+  S.todayBase = Object.fromEntries(Object.entries(st.jobs || {}).map(([lane, j]) => [lane, { id: j.id, sent: j.sent }]));
+  renderToday(st.jobs);
+  const pill = $("userPill");
+  const show = (cls, initial, name, line, title) => {
+    pill.className = "account " + cls; pill.title = title;
+    pill.replaceChildren(h("span", { class: "avatar", text: initial }),
+      h("span", { class: "who" }, h("b", { text: name }), h("small", { text: line })));
+  };
+  if (st.user) {
+    const name = st.user.name || st.user.email;
+    show("ok", name.trim().charAt(0).toUpperCase() || "?", name, st.user.email, `Signed in as ${st.user.email}. Click for Settings.`);
+  } else if (st.login.running) show("warn", "…", "Signing in…", "Finish in the browser window", "");
+  else show("warn", "!", "Not signed in", `Click to sign in to ${st.provider_name}`, "Open Settings to sign in");
+}
+$("userPill").addEventListener("click", () => showTab("settings"));
 
 function renderChecklist(st) {
   const items = [
@@ -854,6 +1094,7 @@ async function onPortChange() {
     h("label", { class: "chip" }, h("input", { type: "checkbox", value: s.name, checked: true }),
       s.name, h("span", { class: "n", text: fmt(s.count) }))));
   $("serviceActions").style.display = "";
+  renderSummary();
 }
 $("services").addEventListener("change", hidePreview);
 $("svcAll").addEventListener("click", () => { document.querySelectorAll("#services input").forEach(c => c.checked = true); hidePreview(); });
@@ -907,6 +1148,7 @@ async function loadCampaigns(force = false) {
       text: `${c.campaign}  (${fmt(c.sent)} emailed, ${day(c.first)}${day(c.last) !== day(c.first) ? " to " + day(c.last) : ""})` }))
     : [h("option", { value: "", text: "Nothing has been sent yet" })]));
   if (campaigns.some(c => c.campaign === current)) sel.value = current;
+  renderSummary();
 }
 function pickFollowTemplate() {
   const names = S.state ? S.state.templates : [];
@@ -980,11 +1222,13 @@ function renderFields() {
       listId ? h("datalist", { id: listId }, help.list.map(v => h("option", { value: v }))) : null);
   }));
   $("fieldsBox").classList.toggle("hidden", !fields.length);
+  renderSummary();
 }
 function renderTplFilesNote() {
   const files = S.tplInfo ? S.tplInfo.files : [];
   $("tplFilesNote").textContent = files.length
     ? `Always attached with this template: ${files.map(f => f.name).join(", ")}` : "";
+  renderSummary();
 }
 $("lastValuesBtn").addEventListener("click", () => {
   let last = {};
@@ -1061,10 +1305,62 @@ function rememberValues(values) {
   if (values && Object.values(values).some(v => v)) localStorage.setItem("cm_last_values", JSON.stringify(values));
 }
 
+// ---------------------------------------------------------------- send: "Your send" summary beside the form
+function renderSummary() {
+  const box = $("sumList");
+  const st = S.state, aud = S.audience, rows = [];
+  const row = (state, name, text) => rows.push(h("div", { class: "sum-row " + state },
+    h("span", { class: "ic", text: state === "ok" ? "✓" : state === "warn" ? "!" : "" }),
+    h("div", {}, h("dt", { text: name }), h("dd", { text }))));
+  if (aud === "carriers") {
+    const port = $("portSelect").value;
+    const info = port && st ? st.ports.find(p => p.name === port) : null;
+    row(port ? "ok" : "todo", "Who", port ? `Carriers at ${port}${info ? ` (up to ${fmt(info.count)})` : ""}` : "Carriers: choose a port");
+    const boxes = [...document.querySelectorAll("#services input[type=checkbox]")];
+    if (port && boxes.length) {
+      const on = boxes.filter(b => b.checked).map(b => b.value);
+      row(on.length ? "ok" : "warn", "Services", !on.length ? "Tick at least one service"
+        : on.length === boxes.length ? `All ${boxes.length} service${boxes.length === 1 ? "" : "s"}` : on.join(", "));
+    }
+  } else if (aud === "customers") {
+    const groups = [...document.querySelectorAll("#groupChips input:checked")].map(c => c.value);
+    const counts = Object.fromEntries(((st && st.customer_groups) || []).map(g => [g.name, g.count]));
+    const n = groups.reduce((a, g) => a + (counts[g] || 0), 0);
+    row(groups.length ? "ok" : "todo", "Who", groups.length ? `Customers in ${groups.join(", ")} (up to ${fmt(n)})` : "Customers: tick a group");
+  } else {
+    const camp = $("fuCampaign").value;
+    row(camp ? "ok" : "todo", "Who", camp ? `Follow-up of "${camp}"` : "Follow-up: choose an earlier send");
+    if (camp) row("ok", "Wait", `At least ${fmt(Number($("fuDays").value || 0))} days` +
+      ($("fuSkipReplied").checked ? ", skipping anyone who replied" : ""));
+  }
+  const tpl = $("tplSelect").value;
+  row(tpl ? "ok" : "todo", "Template", tpl || "Choose a template");
+  const inputs = [...document.querySelectorAll("#fieldsGrid input")];
+  if (inputs.length) {
+    const needed = ((S.tplInfo && S.tplInfo.fields) || []).filter(f => !f.optional).map(f => f.name);
+    const empty = inputs.filter(i => needed.includes(i.dataset.field) && !i.value.trim()).length;
+    const filled = inputs.filter(i => i.value.trim()).length;
+    row(empty ? "warn" : "ok", "Shipment details", empty ? `${empty} still to fill in` : `${filled} of ${inputs.length} filled in`);
+  }
+  const noSig = st && !st.has_signature;
+  row($("sigCheck").checked || !noSig ? "ok" : "todo", "Signature",
+    $("sigCheck").checked ? "Added" : noSig ? "Not set up yet" : "Left off");
+  const files = S.attachments.length + ((S.tplInfo && S.tplInfo.files) || []).length;
+  row("ok", "Attachments", files ? `${files} file${files === 1 ? "" : "s"}` : "None");
+  const extra = [];
+  if ($("campaignInput").value.trim()) extra.push(`campaign "${$("campaignInput").value.trim()}"`);
+  if ($("limitInput").value.trim()) extra.push(`at most ${$("limitInput").value.trim()} emails`);
+  if ($("resendCheck").checked) extra.push(`sending again to ${nounFor(aud, 2)} already emailed`);
+  if (extra.length) row($("resendCheck").checked ? "warn" : "ok", "Options", extra.join("; "));
+  box.replaceChildren(...rows);
+}
+["input", "change"].forEach(ev => document.querySelector('[data-panel="send"] .send-grid').addEventListener(ev, renderSummary));
+
 // ---------------------------------------------------------------- send: preview
 function hidePreview() {
   S.preview = null; S.previewReq = null;
   $("previewCard").classList.add("hidden");
+  renderSummary();
 }
 $("previewBtn").addEventListener("click", guard(async () => {
   const req = currentRequest();
@@ -1097,7 +1393,7 @@ function renderPreview() {
     : p.services.length ? p.services.join(", ") : "all services";
   const who = (n) => nounFor(p.audience, n);
   const kids = [
-    h("h2", { text: "3. Check and send" }),
+    h("h2", { class: "card-title" }, h("span", { class: "step", text: "4" }), "Check and send"),
     h("p", { style: "margin-top:0" }, h("b", { text: p.port }), ` · ${services} · template "${p.template}"`),
     h("div", { class: "stats" },
       h("div", { class: "stat main" }, h("b", { text: fmt(p.to_send) }), h("span", { text: "will be emailed now" })),
@@ -1145,9 +1441,9 @@ function renderPreview() {
     rememberValues(S.previewReq.values);
     toast(res.message);
   }));
-  kids.push(h("h2", { text: "Send a test to yourself first", style: "margin-top:18px" }),
+  const testParts = [h("h3", { text: "Send a test to yourself first", style: "margin-bottom:8px" }),
     h("div", { class: "row" }, h("div", { class: "grow" }, testInput), h("div", {}, testBtn)),
-    h("p", { class: "hint", text: `Only this one address gets it, with [TEST] in the subject. The ${who(2)} get nothing.` }));
+    h("p", { class: "hint", text: `Only this one address gets it, with [TEST] in the subject. The ${who(2)} get nothing.` })];
 
   const blocker = sendBlocker(p);
   const sendBtn = h("button", { class: "btn danger big", type: "button",
@@ -1165,8 +1461,9 @@ function renderPreview() {
     renderJobs(res.jobs); startJobPolling();
     $("jobCard-" + res.lane).scrollIntoView({ behavior: "smooth", block: "start" });
   }));
-  kids.push(h("div", { class: "actions", style: "margin-top:18px" }, sendBtn,
-    blocker ? h("span", { class: "hint", style: "margin:0", text: blocker }) : null));
+  kids.push(h("div", { class: "send-zone" }, testParts, h("hr", { class: "divider", style: "margin:16px 0" }),
+    h("div", { class: "actions", style: "margin:0" }, sendBtn,
+      blocker ? h("span", { class: "hint", style: "margin:0", text: blocker }) : null)));
 
   const rows = p.recipients.map(r => {
     const kind = r.status.startsWith("will") ? "send" : r.status.startsWith("later") ? "later" : "skip";
@@ -1186,33 +1483,45 @@ function renderPreview() {
 // ---------------------------------------------------------------- send: progress
 function renderJobs(jobs) {
   for (const lane of Object.keys(LANES)) renderJob(lane, (jobs || {})[lane]);
+  renderSideJobs(jobs);
+  renderToday(jobs);
+}
+// the small "Sending now" cards in the sidebar, seen from every tab
+function renderSideJobs(jobs) {
+  const items = Object.keys(LANES).filter(l => jobs && jobs[l] && jobs[l].running).map(lane => {
+    const j = jobs[lane], done = j.sent + j.failed;
+    const bar = h("div", { class: "mini-bar" }, h("div"));
+    bar.firstChild.style.width = (j.total ? Math.round(100 * done / j.total) : 0) + "%";
+    return h("button", { class: "side-job" + (j.paused ? " paused" : ""), type: "button", title: "Show this send",
+      onclick: () => { showTab("send"); $("jobCard-" + lane).scrollIntoView({ behavior: "smooth", block: "start" }); } },
+      h("div", { class: "top" }, h("span", { class: "dot" }), h("span", { text: lane === "carriers" ? "Carriers" : "Customers" }),
+        h("b", { text: `${fmt(done)} / ${fmt(j.total)}` })),
+      bar, h("small", { text: j.paused ? `Paused at ${j.paused_at}` : "Sending…" }));
+  });
+  $("sideJobs").replaceChildren(...(items.length ? [h("div", { class: "side-label", text: "Sending now" }), ...items] : []));
+}
+function jobState(job) {
+  if (job.running) return job.paused ? "paused" : "running";
+  if (job.error) return "error";
+  return job.message && job.message !== "Finished." ? "stopped" : "done";
 }
 function renderJob(lane, job) {
   const card = $("jobCard-" + lane);
-  if (!job) return card.classList.add("hidden");
+  if (!job || (S.hiddenJobs && S.hiddenJobs[lane] === job.id && !job.running)) return card.classList.add("hidden");
   const done = job.sent + job.failed;
   const pct = job.total ? Math.round(100 * done / job.total) : 0;
-  let title;
-  if (job.running && job.paused) title = `Paused: ${fmt(done)} of ${fmt(job.total)} done`;
-  else if (job.running) title = `Sending… ${fmt(done)} of ${fmt(job.total)}`;
-  else if (job.error) title = "Sending stopped because of a problem";
-  else title = `${job.message && job.message !== "Finished." ? "Stopped" : "Finished"}: ${fmt(job.sent)} sent` +
-    `${job.failed ? `, ${fmt(job.failed)} failed` : ""}`;
-  const bar = h("div", { class: "progress" }, h("div"));
-  bar.firstChild.style.width = pct + "%";
-  const kids = [h("h2", { text: `${LANES[lane]}: ${title}` }), bar,
-    h("p", { class: "hint", style: "margin-top:0", text:
-      `${job.port} · campaign "${job.campaign}" · from ${job.from} · started ${job.started}${job.finished ? ", ended " + job.finished : ""}` })];
+  const state = jobState(job);
+  const title = {
+    paused: `Paused: ${fmt(done)} of ${fmt(job.total)} done`,
+    running: `Sending… ${fmt(done)} of ${fmt(job.total)}`,
+    error: "Sending stopped because of a problem",
+    stopped: `Stopped: ${fmt(job.sent)} sent${job.failed ? `, ${fmt(job.failed)} failed` : ""}`,
+    done: `Finished: ${fmt(job.sent)} sent${job.failed ? `, ${fmt(job.failed)} failed` : ""}`,
+  }[state];
+  const badge = { paused: "Paused", running: "Sending", error: "Problem", stopped: "Stopped", done: "Finished" }[state];
+
+  const buttons = [];
   if (job.running) {
-    const other = otherLane(lane);
-    if (job.paused) kids.push(h("div", { class: "notice warn", text:
-      `Paused at ${job.paused_at}. Nothing more goes out until you press Continue. Keep the black Carrier Mailer ` +
-      "window open: closing it ends this send (you can preview and send again later; anyone already emailed is skipped)." }));
-    else kids.push(h("div", { class: "notice info", text:
-      "You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open." +
-      (runningLanes(S.state && S.state.jobs).includes(other) ? "" :
-        ` You can send to ${other} at the same time: choose ${other === "carriers" ? "Carriers" : "Customers"} ` +
-        `under "1. Who should get the email?" above, then Preview.`) }));
     const pauseOrGo = job.paused
       ? h("button", { class: "btn primary", type: "button", text: "Continue sending" })
       : h("button", { class: "btn", type: "button", text: "Pause" });
@@ -1229,7 +1538,37 @@ function renderJob(lane, job) {
       await api("/api/stop", { method: "POST", body: { lane } });
       toast(`Stopping the send to ${lane} after the current email…`);
     }));
-    kids.push(h("div", { class: "actions" }, pauseOrGo, stop));
+    buttons.push(pauseOrGo, stop);
+  } else {
+    buttons.push(h("button", { class: "btn small", type: "button", text: "Hide", title: "Hide this card (History keeps every send)",
+      onclick: () => { S.hiddenJobs = { ...(S.hiddenJobs || {}), [lane]: job.id }; card.classList.add("hidden"); } }));
+  }
+
+  const bar = h("div", { class: "progress" }, h("div"));
+  bar.firstChild.style.width = pct + "%";
+  const stat = (n, text, cls) => h("div", { class: cls || "" }, h("b", { text: fmt(n) }), h("span", { text }));
+  const kids = [
+    h("div", { class: "job-head" },
+      h("div", {}, h("div", { class: "kicker" }, h("span", { class: "badge" }, h("span", { class: "dot" }), badge), LANES[lane]),
+        h("h2", { text: title })),
+      h("div", { class: "actions" }, buttons)),
+    bar,
+    h("div", { class: "job-stats" },
+      stat(job.sent, "sent"),
+      stat(job.failed, "failed", job.failed ? "bad" : ""),
+      job.running ? stat(Math.max(job.total - done, 0), "still to send") : stat(job.left || 0, "not emailed yet in this campaign")),
+    h("p", { class: "hint", text:
+      `${job.port} · campaign "${job.campaign}" · from ${job.from} · started ${job.started}${job.finished ? ", ended " + job.finished : ""}` })];
+  if (job.running) {
+    const other = otherLane(lane);
+    if (job.paused) kids.push(h("div", { class: "notice warn", text:
+      `Paused at ${job.paused_at}. Nothing more goes out until you press Continue. Keep the black Carrier Mailer ` +
+      "window open: closing it ends this send (you can preview and send again later; anyone already emailed is skipped)." }));
+    else kids.push(h("div", { class: "notice info", text:
+      "You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open." +
+      (runningLanes(S.state && S.state.jobs).includes(other) ? "" :
+        ` You can send to ${other} at the same time: choose ${other === "carriers" ? "Carriers" : "Customers"} ` +
+        `under "Who should get the email?" below, then Preview.`) }));
   } else {
     if (job.error) kids.push(h("div", { class: "notice err", text: job.error }));
     else if (job.message && job.message !== "Finished.") kids.push(h("div", { class: "notice warn", text: job.message }));
@@ -1240,12 +1579,15 @@ function renderJob(lane, job) {
     else if (!job.error) kids.push(h("div", { class: "notice ok", text: "Everyone in this campaign has been emailed." }));
   }
   if (job.lines.length) {
+    S.logOpen = S.logOpen || {};
     const log = h("div", { class: "log", text: job.lines.join("\n") });
-    kids.push(log);
+    const det = h("details", { open: !!S.logOpen[lane] }, h("summary", { text: `Show each email (${fmt(job.lines.length)})` }), log);
+    det.addEventListener("toggle", () => { S.logOpen[lane] = det.open; if (det.open) log.scrollTop = log.scrollHeight; });
+    kids.push(det);
     setTimeout(() => { log.scrollTop = log.scrollHeight; }, 0);
   }
+  card.className = "card job " + state;
   card.replaceChildren(...kids);
-  card.classList.remove("hidden");
 }
 function startJobPolling() {
   if (S.jobTimer) return;
