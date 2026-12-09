@@ -288,7 +288,8 @@ td input[type=text] { padding:5px 8px; }
     </div>
 
     <div class="card hidden" id="previewCard"></div>
-    <div class="card hidden" id="jobCard"></div>
+    <div class="card hidden" id="jobCard-carriers"></div>
+    <div class="card hidden" id="jobCard-customers"></div>
   </section>
 
   <!-- ============================== CARRIER LIST ============================== -->
@@ -673,7 +674,7 @@ td input[type=text] { padding:5px 8px; }
 <script>
 "use strict";
 const TOKEN = "__API_TOKEN__";
-const APP_VERSION = "4";  // must match APP_VERSION in web_app.py
+const APP_VERSION = "5";  // must match APP_VERSION in web_app.py
 const SIG = "__signature__";
 const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group", "signature"];
 const $ = (id) => document.getElementById(id);
@@ -682,6 +683,10 @@ const S = { state: null, preview: null, previewReq: null, attachments: [], jobTi
             tplLoaded: null, tplWasText: false, editorOpened: false, editorDirty: false,
             savedRange: null, pickedImg: null, settingsDirty: false, bad: null, listCheck: null,
             audience: "carriers", groupsChecked: new Set(), groupsKey: "", campaigns: null, custCheck: null };
+// Two sends can run at the same time: one to carriers and one to customers.
+const LANES = { carriers: "Task 1 · Carriers", customers: "Task 2 · Customers" };
+const otherLane = (lane) => lane === "carriers" ? "customers" : "carriers";
+const runningLanes = (jobs) => Object.entries(jobs || {}).filter(([, j]) => j.running).map(([lane]) => lane);
 const nounFor = (aud, n) => aud === "carriers" ? (n === 1 ? "carrier" : "carriers")
   : aud === "customers" ? (n === 1 ? "customer" : "customers") : (n === 1 ? "person" : "people");
 
@@ -780,8 +785,8 @@ async function refreshState() {
   renderGroups(st);
   renderCustomersTab();
   renderFollowHint();
-  renderJob(st.job);
-  if (st.job && st.job.running) startJobPolling();
+  renderJobs(st.jobs);
+  if (runningLanes(st.jobs).length) startJobPolling();
   await syncTplInfo();
   if (S.preview) renderPreview();
   return st;
@@ -1071,7 +1076,8 @@ $("previewBtn").addEventListener("click", guard(async () => {
 
 function sendBlocker(p) {
   const st = S.state;
-  if (st.job && st.job.running) return "A send is already running.";
+  if (runningLanes(st.jobs).includes(p.lane))
+    return `A send to ${p.lane} is already running (${LANES[p.lane]}). Wait for it to finish or press Stop there.`;
   if (!st.user) return `Sign in to ${st.provider_name} first (Settings tab).`;
   if (p.problems.length) return "Fix the problems listed above first.";
   if (!p.to_send && p.already && !p.resend && !p.later_cap)
@@ -1104,8 +1110,13 @@ function renderPreview() {
     "Look through the addresses below before sending." }));
   if (p.to_send) kids.push(h("p", { class: "hint", text:
     `Sending takes about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} (one email every ${p.delay} seconds).` }));
+  const others = runningLanes(S.state.jobs).filter(l => l !== p.lane);
+  if (others.length && !runningLanes(S.state.jobs).includes(p.lane)) kids.push(h("div", { class: "notice info", text:
+    `${LANES[others[0]]} is sending right now. This send runs at the same time, as ${LANES[p.lane]}.` +
+    (p.reserved ? ` Today's limit is shared: the other send still has ${fmt(p.reserved)} email${p.reserved === 1 ? "" : "s"} to go.` : "") }));
   if (p.later_cap) kids.push(h("div", { class: "notice warn", text:
-    `${fmt(p.later_cap)} ${who(p.later_cap)} are over today's limit of ${fmt(p.cap)} emails (${fmt(p.sent_today)} already sent today). ` +
+    `${fmt(p.later_cap)} ${who(p.later_cap)} are over today's limit of ${fmt(p.cap)} emails (${fmt(p.sent_today)} already sent today` +
+    `${p.reserved ? `, ${fmt(p.reserved)} more on the way from the other send` : ""}). ` +
     `Send this again on another day to reach them; ${who(2)} already emailed are skipped automatically.` }));
   if (p.problems.length) kids.push(h("div", { class: "notice err" }, h("b", { text: "Before sending:" }),
     h("ul", {}, p.problems.map(x => h("li", { text: x }))),
@@ -1143,13 +1154,14 @@ function renderPreview() {
   sendBtn.addEventListener("click", guard(async () => {
     const from = S.state.user ? S.state.user.email : "your mailbox";
     if (!confirm(`Send ${p.to_send} emails to ${who(2)} (${p.port}) from ${from}?\n\nEach one gets their own email. ` +
-                 "This cannot be undone, but you can press Stop at any time.")) return;
+                 `This runs as ${LANES[p.lane]}. It cannot be undone, but you can press Stop at any time.`)) return;
     const res = await busy(sendBtn, "Starting…", () =>
       api("/api/send", { method: "POST", body: { ...S.previewReq, confirm_count: p.to_send } }));
     rememberValues(S.previewReq.values);
     hidePreview();
-    renderJob(res.job); startJobPolling();
-    $("jobCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    S.state.jobs = res.jobs;
+    renderJobs(res.jobs); startJobPolling();
+    $("jobCard-" + res.lane).scrollIntoView({ behavior: "smooth", block: "start" });
   }));
   kids.push(h("div", { class: "actions", style: "margin-top:18px" }, sendBtn,
     blocker ? h("span", { class: "hint", style: "margin:0", text: blocker }) : null));
@@ -1170,30 +1182,41 @@ function renderPreview() {
 }
 
 // ---------------------------------------------------------------- send: progress
-function renderJob(job) {
-  const card = $("jobCard");
+function renderJobs(jobs) {
+  for (const lane of Object.keys(LANES)) renderJob(lane, (jobs || {})[lane]);
+}
+function renderJob(lane, job) {
+  const card = $("jobCard-" + lane);
   if (!job) return card.classList.add("hidden");
   const done = job.sent + job.failed;
   const pct = job.total ? Math.round(100 * done / job.total) : 0;
   let title;
   if (job.running) title = `Sending… ${fmt(done)} of ${fmt(job.total)}`;
   else if (job.error) title = "Sending stopped because of a problem";
-  else title = `Finished: ${fmt(job.sent)} sent${job.failed ? `, ${fmt(job.failed)} failed` : ""}`;
+  else title = `${job.message && job.message !== "Finished." ? "Stopped" : "Finished"}: ${fmt(job.sent)} sent` +
+    `${job.failed ? `, ${fmt(job.failed)} failed` : ""}`;
   const bar = h("div", { class: "progress" }, h("div"));
   bar.firstChild.style.width = pct + "%";
-  const kids = [h("h2", { text: title }), bar,
+  const kids = [h("h2", { text: `${LANES[lane]}: ${title}` }), bar,
     h("p", { class: "hint", style: "margin-top:0", text:
       `${job.port} · campaign "${job.campaign}" · from ${job.from} · started ${job.started}${job.finished ? ", ended " + job.finished : ""}` })];
   if (job.running) {
+    const other = otherLane(lane);
     kids.push(h("div", { class: "notice info", text:
-      "You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open." }));
-    const stop = h("button", { class: "btn", type: "button", text: "Stop sending" });
-    stop.addEventListener("click", guard(async () => { await api("/api/stop", { method: "POST" }); toast("Stopping after the current email…"); }));
+      "You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open." +
+      (runningLanes(S.state && S.state.jobs).includes(other) ? "" :
+        ` You can send to ${other} at the same time: choose ${other === "carriers" ? "Carriers" : "Customers"} ` +
+        `under "1. Who should get the email?" above, then Preview.`) }));
+    const stop = h("button", { class: "btn", type: "button", text: `Stop sending to ${lane}` });
+    stop.addEventListener("click", guard(async () => {
+      await api("/api/stop", { method: "POST", body: { lane } });
+      toast(`Stopping the send to ${lane} after the current email…`);
+    }));
     kids.push(h("div", { class: "actions" }, stop));
   } else {
     if (job.error) kids.push(h("div", { class: "notice err", text: job.error }));
     else if (job.message && job.message !== "Finished.") kids.push(h("div", { class: "notice warn", text: job.message }));
-    const left = job.left - job.sent;
+    const left = job.left;  // the server counts this when the send ends
     if (left > 0) kids.push(h("div", { class: "notice info", text:
       `${fmt(left)} ${nounFor(job.audience || "carriers", left)} in this campaign have not been emailed yet. Preview and send again (on another day if ` +
       "today's limit is used up). Anyone already emailed is skipped automatically." }));
@@ -1211,14 +1234,16 @@ function startJobPolling() {
   if (S.jobTimer) return;
   S.jobTimer = setInterval(async () => {
     try {
-      const { job } = await api("/api/job");
-      renderJob(job);
-      if (!job || !job.running) {
-        clearInterval(S.jobTimer); S.jobTimer = null;
+      const { jobs } = await api("/api/job");
+      const before = runningLanes(S.state && S.state.jobs).join(), now = runningLanes(jobs);
+      if (S.state) S.state.jobs = jobs;
+      renderJobs(jobs);
+      if (now.join() !== before) {  // a send finished (or one was started from another window)
         S.campaigns = null;  // the send just made is now one to follow up
         if (S.audience === "follow_up") await loadCampaigns().catch(() => {});
         await refreshState();
       }
+      if (!now.length) { clearInterval(S.jobTimer); S.jobTimer = null; }
     } catch (e) { /* server busy or closed; keep trying */ }
   }, 1500);
 }

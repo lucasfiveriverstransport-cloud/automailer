@@ -242,6 +242,10 @@ email, and sends only after you say yes.
 
 ## Limits and good practice
 
+- **Two sends at once:** one send to carriers (Task 1) and one to customers
+  (Task 2) can run side by side, each with its own progress and Stop button; a
+  follow-up runs as the task of the people it goes to. They share the daily cap
+  and one mailbox: emails still go out one at a time, at least 2 seconds apart.
 - **Daily cap:** `daily_cap` in `settings.ini` (default 300). Microsoft's hard
   limit is 10,000 recipients a day and 30 messages a minute, but a mailbox that
   suddenly emails hundreds of outside addresses can be blocked from sending.

@@ -31,7 +31,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "4"
+APP_VERSION = "5"
 UI_FILE = HERE / "ui" / "index.html"
 API_TOKEN = secrets.token_urlsafe(24)  # put into the page; required on every API call
 ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}  # blocks DNS-rebinding tricks
@@ -41,11 +41,14 @@ MAX_KEPT_ATTACHMENTS = 40
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
        "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 CHECK_MINUTES = 20  # how often failed sends and bounces are checked while the program is open
+# Two sends can run at the same time: one to carriers and one to customers (a follow-up goes with
+# the people it is for). Each has its own progress and Stop button; today's limit is shared.
+LANES = {"carriers": "carriers", "customers": "customers"}
 
 
 class App:
     lock = threading.Lock()
-    job = None                               # the current/last send
+    jobs = {}                                # lane ("carriers"/"customers") -> its current/last send
     login = {"running": False, "error": ""}
     who = None                               # {"email", "name"} once known
     who_checked = False
@@ -76,12 +79,25 @@ def current_user():
     return App.who
 
 
-def job_public():
+def _public(j):
+    return {k: (list(v) if isinstance(v, list) else v) for k, v in j.items() if k != "stop"}
+
+
+def jobs_public():
+    """{lane: send} for both send tasks (a lane is missing until it is first used)."""
     with App.lock:
-        j = App.job
-        if not j:
-            return None
-        return {k: (list(v) if isinstance(v, list) else v) for k, v in j.items() if k != "stop"}
+        return {lane: _public(j) for lane, j in App.jobs.items()}
+
+
+def running_lanes():
+    with App.lock:
+        return [lane for lane, j in App.jobs.items() if j["running"]]
+
+
+def _still_to_send():
+    """Emails that running sends will still send today (they count against today's limit).
+    Call with App.lock held."""
+    return sum(max(j["total"] - j["sent"] - j["failed"], 0) for j in App.jobs.values() if j["running"])
 
 
 def plan_from(b):
@@ -115,8 +131,10 @@ def plan_from(b):
         ports = []
     else:
         ports = [b.get("port") or ""]
+    with App.lock:
+        reserved = _still_to_send()
     return mailer.plan_campaign(ports, b.get("services") or [], b.get("template") or "",
-                                audience=audience, follow_up=follow_up,
+                                audience=audience, follow_up=follow_up, reserved=reserved,
                                 campaign=b.get("campaign"), limit=limit, strict_template=True,
                                 values={str(k): str(v) for k, v in values.items()},
                                 include_signature=b.get("signature", True) is not False,
@@ -143,10 +161,10 @@ def run_job(job, plan, client):
     try:
         res = mailer.send_batch(plan, client, on_event=on_event, should_stop=job["stop"].is_set)
         job["message"] = res["stopped"] or "Finished."
-        job["left"] = res["left"]
     except Exception as e:  # e.g. the sign-in expired in the middle
         job["error"] = str(e)
     finally:
+        job["left"] = max(len(plan["todo"]) - job["sent"], 0)  # not emailed yet in this campaign
         job["running"] = False
         job["finished"] = datetime.now().strftime("%H:%M:%S")
         App.check_wake.set()  # record any failed addresses right away
@@ -240,7 +258,7 @@ def api_state(h, q, b):
         "has_signature": bool(mailer.load_signature()),
         "can_read_mail": False,
         "today": {"sent": mailer.sent_today(), "cap": s["daily_cap"]},
-        "job": job_public(),
+        "jobs": jobs_public(),
         "ports": [], "list": None, "list_error": "",
         "can_undo_list": extract_emails.latest_backup() is not None,
         "services_all": [],
@@ -307,6 +325,7 @@ def api_preview(h, q, b):
     return {
         "campaign": plan["campaign"], "port": " + ".join(plan["ports"]), "services": plan["services"],
         "audience": plan["audience"], "replied": plan["n_replied"], "recent": plan["n_recent"],
+        "lane": plan["lane"], "reserved": plan["reserved"], "running": running_lanes(),
         "can_check_replies": mail_reader_ok(mailer.load_settings()), "replies_checked": App.check["time"],
         "template": plan["template"]["name"], "html": e["html"],
         "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"], "bad": plan["n_bad"],
@@ -338,10 +357,16 @@ def api_test(h, q, b):
     return {"message": f"Test email sent from {who} to {to}. Nobody on your lists was emailed."}
 
 
+def _busy_message(lane):
+    return (f"A send to {LANES[lane]} is already running. Wait for it to finish or stop it. "
+            f"(You can send to {LANES['customers' if lane == 'carriers' else 'carriers']} at the same time.)")
+
+
 def api_send(h, q, b):
-    if (job := App.job) and job["running"]:
-        raise mailer.UserError("A send is already running. Wait for it to finish or stop it.")
     plan = plan_from(b)
+    lane = plan["lane"]
+    if lane in running_lanes():
+        raise mailer.UserError(_busy_message(lane))
     if plan["problems"]:
         raise mailer.UserError("Fix the template first: " + " ".join(plan["problems"]))
     n = len(plan["batch"])
@@ -354,26 +379,31 @@ def api_send(h, q, b):
     client = mailer.make_client()
     who, _ = client.me()  # fail now, not after starting, if the sign-in is missing
     job = {"id": uuid.uuid4().hex[:8], "campaign": plan["campaign"], "port": " + ".join(plan["ports"])[:200],
-           "audience": plan["audience"],
+           "audience": plan["audience"], "lane": lane,
            "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
            "finished": "", "stop": threading.Event()}
-    with App.lock:
-        if App.job and App.job["running"]:
-            raise mailer.UserError("A send is already running.")
-        App.job = job
+    with App.lock:  # check again: the other task may have started since the preview
+        if (old := App.jobs.get(lane)) and old["running"]:
+            raise mailer.UserError(_busy_message(lane))
+        if n > max(plan["cap"] - mailer.sent_today() - _still_to_send(), 0):
+            raise mailer.UserError("The other send that is running uses part of today's limit. Please preview again.")
+        App.jobs[lane] = job
     threading.Thread(target=run_job, args=(job, plan, client), daemon=True).start()
-    return {"job": job_public()}
+    return {"jobs": jobs_public(), "lane": lane}
 
 
 def api_job(h, q, b):
-    return {"job": job_public()}
+    return {"jobs": jobs_public()}
 
 
 def api_stop(h, q, b):
-    if App.job and App.job["running"]:
-        App.job["stop"].set()
-    return {"job": job_public()}
+    lane = (b or {}).get("lane") if isinstance(b, dict) else None
+    with App.lock:
+        for name, j in App.jobs.items():
+            if j["running"] and lane in (None, name):  # no lane given: stop every send
+                j["stop"].set()
+    return {"jobs": jobs_public()}
 
 
 def api_login(h, q, b):
@@ -407,8 +437,8 @@ def api_logout(h, q, b):
 
 def api_settings(h, q, b):
     old = mailer.load_settings()
-    if App.job and App.job["running"] and b.get("provider") not in (None, old["provider"]):
-        raise mailer.UserError("Wait for the current send to finish before switching mailbox.")
+    if running_lanes() and b.get("provider") not in (None, old["provider"]):
+        raise mailer.UserError("Wait for the sends that are running to finish before switching mailbox.")
     new = mailer.save_settings(b.get("client_id"), b.get("tenant_id"), b.get("daily_cap"), b.get("delay_seconds"),
                                provider=b.get("provider"), google_client_id=b.get("google_client_id"),
                                google_client_secret=b.get("google_client_secret"))

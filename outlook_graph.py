@@ -11,6 +11,7 @@ import http.server
 import json
 import os
 import secrets
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -24,6 +25,9 @@ SCOPES = "offline_access User.Read Mail.Send"
 READ_SCOPE = "Mail.ReadWrite"
 GRAPH = "https://graph.microsoft.com/v1.0"
 TOKEN_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "carrier-mailer" / "token.json"
+# Sends can run side by side and share the saved sign-in: it is read, renewed and saved under this
+# lock, so one task never reads a half-written file and the sign-in is renewed only once.
+TOKEN_LOCK = threading.RLock()
 
 
 class AuthError(Exception):
@@ -110,7 +114,8 @@ class OutlookClient:
 
     def _load(self):
         try:
-            data = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
+            with TOKEN_LOCK:
+                data = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         return data if data.get("client_id") == self.client_id else None
@@ -133,9 +138,10 @@ class OutlookClient:
             tok["refresh_token"] = fields["refresh_token"]
         tok["expires_at"] = time.time() + int(tok.get("expires_in", 3600)) - 120
         tok["client_id"] = self.client_id
-        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        TOKEN_FILE.write_text(json.dumps(tok), encoding="utf-8")
-        self._token = tok
+        with TOKEN_LOCK:
+            TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+            TOKEN_FILE.write_text(json.dumps(tok), encoding="utf-8")
+            self._token = tok
         return tok
 
     def auth_url(self, redirect, state, challenge, scopes=SCOPES):
@@ -186,12 +192,18 @@ class OutlookClient:
         if time.time() < tok.get("expires_at", 0):
             self._token = tok
             return tok["access_token"]
-        scopes = SCOPES + (" " + READ_SCOPE if has_read_scope(tok) else "")
-        try:
-            return self._token_request({"grant_type": "refresh_token",
-                                        "refresh_token": tok["refresh_token"]}, scopes)["access_token"]
-        except (GraphError, KeyError) as e:
-            raise AuthError(f"Your Microsoft sign-in has expired ({e}). Please sign in again.") from None
+        with TOKEN_LOCK:
+            fresh = self._load()  # another send running at the same time may have just renewed it
+            if fresh and time.time() < fresh.get("expires_at", 0):
+                self._token = fresh
+                return fresh["access_token"]
+            tok = fresh or tok
+            scopes = SCOPES + (" " + READ_SCOPE if has_read_scope(tok) else "")
+            try:
+                return self._token_request({"grant_type": "refresh_token",
+                                            "refresh_token": tok["refresh_token"]}, scopes)["access_token"]
+            except (GraphError, KeyError) as e:
+                raise AuthError(f"Your Microsoft sign-in has expired ({e}). Please sign in again.") from None
 
     # ------------------------------------------------------------ Graph calls
     def _graph(self, method, path, payload=None, headers=None):

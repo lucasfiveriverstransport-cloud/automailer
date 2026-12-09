@@ -1076,22 +1076,30 @@ def read_log():
     return [{k: (r.get(k) or "") for k in LOG_FIELDS} for r in rows]
 
 
+# Two sends can run at the same time (one to carriers, one to customers). They share sent_log.csv,
+# so each line is written whole under this lock and lines never get mixed together.
+_log_lock = threading.Lock()
+
+
 class SendLog:
     def __init__(self):
-        new = not LOG.exists() or LOG.stat().st_size == 0
-        try:
-            self.f = LOG.open("a", encoding="utf-8-sig" if new else "utf-8", newline="")
-        except PermissionError:
-            raise UserError("sent_log.csv is open in Excel, so sends cannot be recorded. "
-                            "Close it in Excel and try again.") from None
-        self.w = csv.DictWriter(self.f, fieldnames=LOG_FIELDS)
-        if new:
-            self.w.writeheader()
+        with _log_lock:
+            new = not LOG.exists() or LOG.stat().st_size == 0
+            try:
+                self.f = LOG.open("a", encoding="utf-8-sig" if new else "utf-8", newline="")
+            except PermissionError:
+                raise UserError("sent_log.csv is open in Excel, so sends cannot be recorded. "
+                                "Close it in Excel and try again.") from None
+            self.w = csv.DictWriter(self.f, fieldnames=LOG_FIELDS)
+            if new:
+                self.w.writeheader()
+                self.f.flush()
 
     def write(self, **row):
         row["timestamp"] = datetime.now().isoformat(timespec="seconds")
-        self.w.writerow(row)
-        self.f.flush()
+        with _log_lock:
+            self.w.writerow(row)
+            self.f.flush()
 
     def close(self):
         self.f.close()
@@ -1177,14 +1185,24 @@ def follow_up_recipients(source, days, skip_replied=True):
     return list(recips.values()), hold
 
 
+def task_lane(audience, recips):
+    """Which of the two send tasks a send belongs to: "carriers" or "customers". A follow-up goes with
+    the people it is for (customers are listed under the service "Customer")."""
+    if audience in ("carriers", "customers"):
+        return audience
+    return "customers" if recips and all(r["services"] == ["Customer"] for r in recips) else "carriers"
+
+
 def plan_campaign(port_names, service_names, template_name, campaign=None, limit=None,
                   strict_template=False, settings=None, values=None, include_signature=True, extra_files=(),
-                  resend=False, audience="carriers", follow_up=None):
+                  resend=False, audience="carriers", follow_up=None, reserved=0):
     """Work out exactly who would get which email, without sending anything.
     values: shipment details for the template's own {fields}. extra_files: [(name, bytes)] for this send.
     resend: also email carriers already emailed in this campaign (the do-not-email list still applies).
     audience: "carriers" (port_names = ports), "customers" (port_names = customer groups) or "follow_up"
-    (follow_up = {"campaign": earlier campaign, "days": wait at least this long, "skip_replied": bool})."""
+    (follow_up = {"campaign": earlier campaign, "days": wait at least this long, "skip_replied": bool}).
+    reserved: emails another send running at the same time is still going to send today; they count
+    against today's limit too."""
     settings = settings or load_settings()
     if audience not in AUDIENCES:
         raise UserError("Choose who the email is for.")
@@ -1225,7 +1243,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     already = {r["email"] for r in log_rows if r["campaign"] == campaign and r["status"] == "sent"}
     today_count = sent_today(log_rows)
     cap = settings["daily_cap"]
-    room = max(cap - today_count, 0)
+    reserved = max(int(reserved or 0), 0)
+    room = max(cap - today_count - reserved, 0)
     limit = room if limit in (None, "") else min(room, max(int(limit), 0))
 
     status, todo = {}, []
@@ -1251,7 +1270,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     if sum(len(d) for _, d in files) + picture_bytes > MAX_ATTACH_BYTES:
         raise UserError("Attachments and pictures must add up to 3 MB or less per email.")
     return {
-        "audience": audience, "n_replied": sum(1 for v in hold.values() if v.startswith("skip")),
+        "audience": audience, "lane": task_lane(audience, recips), "reserved": reserved,
+        "n_replied": sum(1 for v in hold.values() if v.startswith("skip")),
         "n_recent": sum(1 for v in hold.values() if v.startswith("later")),
         "campaign": campaign, "resend": bool(resend), "ports": ports, "services": services, "template": tpl,
         "fields": fields, "optional": sorted(optional), "values": values, "signature": signature,
@@ -1283,10 +1303,23 @@ def write_preview(plan):
     return path
 
 
+# One mailbox, however many sends run at once: emails go out one at a time and at least MIN_DELAY
+# seconds apart in total, so two sends side by side stay under Microsoft's 30 emails a minute.
+_send_gate = threading.Lock()
+_last_send = [0.0]
+
+
 def send_one(client, plan, rec, to=None, subject_prefix=""):
     e = render_email(plan["template"], rec, plan["values"], plan["signature"])
-    client.send_mail(to or rec["email"], subject_prefix + e["subject"], e["body"], html=e["html"],
-                     to_name="" if to else rec["name"], attachments=plan["attachments"], inline=e["inline"])
+    with _send_gate:
+        wait = _last_send[0] + MIN_DELAY - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            client.send_mail(to or rec["email"], subject_prefix + e["subject"], e["body"], html=e["html"],
+                             to_name="" if to else rec["name"], attachments=plan["attachments"], inline=e["inline"])
+        finally:
+            _last_send[0] = time.monotonic()
 
 
 def send_test(client, plan, to):

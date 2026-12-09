@@ -57,6 +57,15 @@ SENDING EMAILS (every time)
    A progress bar shows each email. "Stop sending" stops it at any time.
    Keep the black window open until it says Finished.
 
+TWO SENDS AT THE SAME TIME (carriers + customers)
+-------------------------------------------------
+While carriers are being emailed (Task 1), you can also email customers
+(Task 2): choose "Customers" at the top, then Preview and Send as usual.
+  - Each task has its own progress bar and its own Stop button.
+  - A follow-up joins the task of the people it goes to (customers or carriers).
+  - Only one send to carriers and one to customers can run at a time.
+  - Today's limit is shared by both tasks.
+
 
 FAILED AND BOUNCED EMAILS (automatic)
 -------------------------------------

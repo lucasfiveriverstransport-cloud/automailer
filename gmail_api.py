@@ -20,7 +20,7 @@ from email.utils import formataddr
 from html import unescape
 from pathlib import Path
 
-from outlook_graph import TOKEN_FILE, AuthError, GraphError, loopback_signin, pkce_pair
+from outlook_graph import TOKEN_FILE, TOKEN_LOCK, AuthError, GraphError, loopback_signin, pkce_pair
 
 SCOPES = "openid email profile https://www.googleapis.com/auth/gmail.send"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -89,7 +89,8 @@ class GmailClient:
 
     def _load(self):
         try:
-            data = json.loads(GOOGLE_TOKEN_FILE.read_text(encoding="utf-8"))
+            with TOKEN_LOCK:
+                data = json.loads(GOOGLE_TOKEN_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         return data if data.get("client_id") == self.client_id else None
@@ -113,9 +114,10 @@ class GmailClient:
             tok["refresh_token"] = fields["refresh_token"]
         tok["expires_at"] = time.time() + int(tok.get("expires_in", 3600)) - 120
         tok["client_id"] = self.client_id
-        GOOGLE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        GOOGLE_TOKEN_FILE.write_text(json.dumps(tok), encoding="utf-8")
-        self._token = tok
+        with TOKEN_LOCK:
+            GOOGLE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+            GOOGLE_TOKEN_FILE.write_text(json.dumps(tok), encoding="utf-8")
+            self._token = tok
         return tok
 
     def auth_url(self, redirect, state, challenge):
@@ -171,11 +173,17 @@ class GmailClient:
         if time.time() < tok.get("expires_at", 0):
             self._token = tok
             return tok["access_token"]
-        try:
-            return self._token_request({"grant_type": "refresh_token",
-                                        "refresh_token": tok["refresh_token"]})["access_token"]
-        except (GraphError, KeyError) as e:
-            raise AuthError(f"Your Google sign-in has expired ({e}). Please sign in again.") from None
+        with TOKEN_LOCK:
+            fresh = self._load()  # another send running at the same time may have just renewed it
+            if fresh and time.time() < fresh.get("expires_at", 0):
+                self._token = fresh
+                return fresh["access_token"]
+            tok = fresh or tok
+            try:
+                return self._token_request({"grant_type": "refresh_token",
+                                            "refresh_token": tok["refresh_token"]})["access_token"]
+            except (GraphError, KeyError) as e:
+                raise AuthError(f"Your Google sign-in has expired ({e}). Please sign in again.") from None
 
     # ------------------------------------------------------------ API calls
     def _call(self, url, data=None, content_type="application/json"):
