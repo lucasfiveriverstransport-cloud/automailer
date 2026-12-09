@@ -30,3 +30,7 @@ templates/*_files/
 __pycache__/
 *.pyc
 *.tmp
+
+# React front end: installed packages and the build folder (the built page is ui/index.html)
+frontend/node_modules/
+frontend/dist/

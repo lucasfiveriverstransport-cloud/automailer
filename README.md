@@ -3,7 +3,8 @@
 Send emails to the carriers at a chosen port (and service type) from your own
 Microsoft 365 (Outlook) or Google Workspace (Gmail) mailbox. Each carrier gets
 their own email, and a copy lands in your **Sent** folder. Only Python's standard library is used, so there is
-nothing to install with pip.
+nothing to install with pip. (The screen is built with React, but the built page is
+included, so running it needs nothing else.)
 
 ## Start here: the Carrier Mailer screen
 
@@ -40,7 +41,8 @@ version for people who prefer typing.
 |---|---|
 | `HOW TO START.txt` | Short, plain guide: how to start it and send emails |
 | `Start Carrier Mailer.bat` | Double-click to open the screen |
-| `web_app.py`, `ui\index.html` | The screen (a small local web server and its page) |
+| `web_app.py`, `ui\index.html` | The screen (a small local web server and its page). `ui\index.html` is built from `frontend\`: do not edit it by hand |
+| `frontend\` | The screen's source code (React). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
@@ -62,6 +64,21 @@ version for people who prefer typing.
 | `bounce_check.json` | When the inbox was last checked for bounces |
 | `sent_log.csv` | Created on first send: every email sent or failed |
 | `previews\` | Created on each run: the full recipient list with a status per address |
+
+## Changing the screen
+
+The screen is written in React (in `frontend\src`) and built into the single file
+`ui\index.html`, which `web_app.py` serves. Using Carrier Mailer needs only Python;
+Node.js is needed only to change the screen:
+
+1. Install Node.js (LTS) from <https://nodejs.org> (one time).
+2. In PowerShell: `cd D:\test\frontend`, then `npm install` (one time).
+3. Change the files in `frontend\src`.
+4. Run `npm run build`. This rewrites `ui\index.html`.
+5. Press F5 on the Carrier Mailer page. No restart is needed, unless `web_app.py` changed too.
+
+Commit `frontend\` (without `node_modules\` and `dist\`, which are ignored) together
+with the rebuilt `ui\index.html`.
 
 ## Not on GitHub (kept on your computer only)
 

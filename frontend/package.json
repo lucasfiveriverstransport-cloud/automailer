@@ -1,0 +1,18 @@
+{
+  "name": "carrier-mailer-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "The Carrier Mailer screen (React). 'npm run build' writes ../ui/index.html, which web_app.py serves.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/inline.mjs"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.2"
+  }
+}
