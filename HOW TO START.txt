@@ -54,14 +54,20 @@ SENDING EMAILS (every time)
 5. Press "Preview". Check how many carriers will get it and read the sample email.
 6. Press "Send a test to this address" to send one to yourself, and check it in Outlook.
 7. Press "Send to ... carriers now" and confirm.
-   A progress bar shows each email. "Stop sending" stops it at any time.
-   Keep the black window open until it says Finished.
+   A progress bar shows each email. While it sends:
+     - "Pause" stops after the current email and waits.
+     - "Continue sending" carries on from where it paused.
+     - "Stop sending" ends the send for good. To carry on later, Preview and
+       Send again: anyone already emailed is skipped.
+   Keep the black window open until it says Finished (closing it ends a
+   paused send too).
 
 TWO SENDS AT THE SAME TIME (carriers + customers)
 -------------------------------------------------
 While carriers are being emailed (Task 1), you can also email customers
 (Task 2): choose "Customers" at the top, then Preview and Send as usual.
-  - Each task has its own progress bar and its own Stop button.
+  - Each task has its own progress bar and its own Pause, Continue and Stop
+    buttons (pausing one task does not pause the other).
   - A follow-up joins the task of the people it goes to (customers or carriers).
   - Only one send to carriers and one to customers can run at a time.
   - Today's limit is shared by both tasks.

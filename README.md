@@ -246,6 +246,11 @@ email, and sends only after you say yes.
   (Task 2) can run side by side, each with its own progress and Stop button; a
   follow-up runs as the task of the people it goes to. They share the daily cap
   and one mailbox: emails still go out one at a time, at least 2 seconds apart.
+- **Pause, Continue, Stop:** *Pause* holds a send after the current email and
+  *Continue sending* carries on from the same place. A paused send keeps its
+  task busy and its remaining emails set aside from the daily cap. *Stop* ends
+  the send; preview and send again later to carry on (anyone already emailed
+  is skipped). Closing the black window ends a paused send too.
 - **Daily cap:** `daily_cap` in `settings.ini` (default 300). Microsoft's hard
   limit is 10,000 recipients a day and 30 messages a minute, but a mailbox that
   suddenly emails hundreds of outside addresses can be blocked from sending.

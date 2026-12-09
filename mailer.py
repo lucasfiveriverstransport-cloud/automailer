@@ -1327,9 +1327,10 @@ def send_test(client, plan, to):
     send_one(client, plan, sample, to=to, subject_prefix="[TEST] ")
 
 
-def send_batch(plan, client, on_event=None, should_stop=lambda: False):
+def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused=lambda: False):
     """Send plan['batch'] one email at a time, logging each attempt.
     on_event(kind, message) is called with kind 'sent' or 'failed'.
+    While is_paused() is true nothing more is sent; it carries on when that turns false (or ends on a stop).
     Returns {'sent', 'failed', 'stopped', 'left'}."""
     on_event = on_event or (lambda kind, msg: print(msg))
     batch = plan["batch"]
@@ -1338,6 +1339,8 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False):
     stopped = ""
     try:
         for i, rec in enumerate(batch, 1):
+            while is_paused() and not should_stop():
+                time.sleep(0.2)
             if should_stop():
                 stopped = "Stopped by you."
                 break

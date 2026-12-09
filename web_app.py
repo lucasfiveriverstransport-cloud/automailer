@@ -31,7 +31,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "5"
+APP_VERSION = "6"
 UI_FILE = HERE / "ui" / "index.html"
 API_TOKEN = secrets.token_urlsafe(24)  # put into the page; required on every API call
 ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}  # blocks DNS-rebinding tricks
@@ -42,7 +42,7 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline
        "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 CHECK_MINUTES = 20  # how often failed sends and bounces are checked while the program is open
 # Two sends can run at the same time: one to carriers and one to customers (a follow-up goes with
-# the people it is for). Each has its own progress and Stop button; today's limit is shared.
+# the people it is for). Each has its own progress and Pause/Continue/Stop buttons; today's limit is shared.
 LANES = {"carriers": "carriers", "customers": "customers"}
 
 
@@ -159,12 +159,14 @@ def run_job(job, plan, client):
             del job["lines"][:-200]
 
     try:
-        res = mailer.send_batch(plan, client, on_event=on_event, should_stop=job["stop"].is_set)
+        res = mailer.send_batch(plan, client, on_event=on_event, should_stop=job["stop"].is_set,
+                                is_paused=lambda: job["paused"])
         job["message"] = res["stopped"] or "Finished."
     except Exception as e:  # e.g. the sign-in expired in the middle
         job["error"] = str(e)
     finally:
         job["left"] = max(len(plan["todo"]) - job["sent"], 0)  # not emailed yet in this campaign
+        job["paused"] = False
         job["running"] = False
         job["finished"] = datetime.now().strftime("%H:%M:%S")
         App.check_wake.set()  # record any failed addresses right away
@@ -358,6 +360,10 @@ def api_test(h, q, b):
 
 
 def _busy_message(lane):
+    j = App.jobs.get(lane)
+    if j and j.get("paused"):
+        return (f"A send to {LANES[lane]} is paused. Press Continue sending or Stop on it first. "
+                f"(You can send to {LANES['customers' if lane == 'carriers' else 'carriers']} at the same time.)")
     return (f"A send to {LANES[lane]} is already running. Wait for it to finish or stop it. "
             f"(You can send to {LANES['customers' if lane == 'carriers' else 'carriers']} at the same time.)")
 
@@ -382,7 +388,7 @@ def api_send(h, q, b):
            "audience": plan["audience"], "lane": lane,
            "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
-           "finished": "", "stop": threading.Event()}
+           "finished": "", "paused": False, "paused_at": "", "stop": threading.Event()}
     with App.lock:  # check again: the other task may have started since the preview
         if (old := App.jobs.get(lane)) and old["running"]:
             raise mailer.UserError(_busy_message(lane))
@@ -404,6 +410,30 @@ def api_stop(h, q, b):
             if j["running"] and lane in (None, name):  # no lane given: stop every send
                 j["stop"].set()
     return {"jobs": jobs_public()}
+
+
+def _set_paused(b, paused):
+    """Pause or continue one send. A paused send keeps its place: the lane stays busy and the
+    emails it still has to send stay set aside from today's limit."""
+    lane = b.get("lane") if isinstance(b, dict) else None
+    if lane not in LANES:
+        raise mailer.UserError("Say which send to pause or continue.")
+    with App.lock:
+        j = App.jobs.get(lane)
+        if not j or not j["running"]:
+            raise mailer.UserError(f"The send to {LANES[lane]} has already ended.")
+        if not j["stop"].is_set():
+            j["paused"] = paused
+            j["paused_at"] = datetime.now().strftime("%H:%M:%S") if paused else ""
+    return {"jobs": jobs_public()}
+
+
+def api_pause(h, q, b):
+    return _set_paused(b, True)
+
+
+def api_continue(h, q, b):
+    return _set_paused(b, False)
 
 
 def api_login(h, q, b):
@@ -739,6 +769,8 @@ ROUTES = {
     ("POST", "/api/send"): api_send,
     ("GET", "/api/job"): api_job,
     ("POST", "/api/stop"): api_stop,
+    ("POST", "/api/pause"): api_pause,
+    ("POST", "/api/continue"): api_continue,
     ("POST", "/api/login"): api_login,
     ("POST", "/api/logout"): api_logout,
     ("POST", "/api/settings"): api_settings,

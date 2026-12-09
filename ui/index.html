@@ -674,7 +674,7 @@ td input[type=text] { padding:5px 8px; }
 <script>
 "use strict";
 const TOKEN = "__API_TOKEN__";
-const APP_VERSION = "5";  // must match APP_VERSION in web_app.py
+const APP_VERSION = "6";  // must match APP_VERSION in web_app.py
 const SIG = "__signature__";
 const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group", "signature"];
 const $ = (id) => document.getElementById(id);
@@ -1077,7 +1077,9 @@ $("previewBtn").addEventListener("click", guard(async () => {
 function sendBlocker(p) {
   const st = S.state;
   if (runningLanes(st.jobs).includes(p.lane))
-    return `A send to ${p.lane} is already running (${LANES[p.lane]}). Wait for it to finish or press Stop there.`;
+    return st.jobs[p.lane].paused
+      ? `A send to ${p.lane} is paused (${LANES[p.lane]}). Press Continue sending or Stop there first.`
+      : `A send to ${p.lane} is already running (${LANES[p.lane]}). Wait for it to finish or press Stop there.`;
   if (!st.user) return `Sign in to ${st.provider_name} first (Settings tab).`;
   if (p.problems.length) return "Fix the problems listed above first.";
   if (!p.to_send && p.already && !p.resend && !p.later_cap)
@@ -1154,7 +1156,7 @@ function renderPreview() {
   sendBtn.addEventListener("click", guard(async () => {
     const from = S.state.user ? S.state.user.email : "your mailbox";
     if (!confirm(`Send ${p.to_send} emails to ${who(2)} (${p.port}) from ${from}?\n\nEach one gets their own email. ` +
-                 `This runs as ${LANES[p.lane]}. It cannot be undone, but you can press Stop at any time.`)) return;
+                 `This runs as ${LANES[p.lane]}. It cannot be undone, but you can press Pause or Stop at any time.`)) return;
     const res = await busy(sendBtn, "Starting…", () =>
       api("/api/send", { method: "POST", body: { ...S.previewReq, confirm_count: p.to_send } }));
     rememberValues(S.previewReq.values);
@@ -1191,7 +1193,8 @@ function renderJob(lane, job) {
   const done = job.sent + job.failed;
   const pct = job.total ? Math.round(100 * done / job.total) : 0;
   let title;
-  if (job.running) title = `Sending… ${fmt(done)} of ${fmt(job.total)}`;
+  if (job.running && job.paused) title = `Paused: ${fmt(done)} of ${fmt(job.total)} done`;
+  else if (job.running) title = `Sending… ${fmt(done)} of ${fmt(job.total)}`;
   else if (job.error) title = "Sending stopped because of a problem";
   else title = `${job.message && job.message !== "Finished." ? "Stopped" : "Finished"}: ${fmt(job.sent)} sent` +
     `${job.failed ? `, ${fmt(job.failed)} failed` : ""}`;
@@ -1202,17 +1205,31 @@ function renderJob(lane, job) {
       `${job.port} · campaign "${job.campaign}" · from ${job.from} · started ${job.started}${job.finished ? ", ended " + job.finished : ""}` })];
   if (job.running) {
     const other = otherLane(lane);
-    kids.push(h("div", { class: "notice info", text:
+    if (job.paused) kids.push(h("div", { class: "notice warn", text:
+      `Paused at ${job.paused_at}. Nothing more goes out until you press Continue. Keep the black Carrier Mailer ` +
+      "window open: closing it ends this send (you can preview and send again later; anyone already emailed is skipped)." }));
+    else kids.push(h("div", { class: "notice info", text:
       "You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open." +
       (runningLanes(S.state && S.state.jobs).includes(other) ? "" :
         ` You can send to ${other} at the same time: choose ${other === "carriers" ? "Carriers" : "Customers"} ` +
         `under "1. Who should get the email?" above, then Preview.`) }));
+    const pauseOrGo = job.paused
+      ? h("button", { class: "btn primary", type: "button", text: "Continue sending" })
+      : h("button", { class: "btn", type: "button", text: "Pause" });
+    pauseOrGo.addEventListener("click", guard(async () => {
+      const res = await api(job.paused ? "/api/continue" : "/api/pause", { method: "POST", body: { lane } });
+      if (S.state) S.state.jobs = res.jobs;
+      renderJobs(res.jobs);
+      toast(job.paused ? `Sending to ${lane} again…` : `Pausing the send to ${lane} after the current email…`);
+    }));
     const stop = h("button", { class: "btn", type: "button", text: `Stop sending to ${lane}` });
     stop.addEventListener("click", guard(async () => {
+      if (!confirm(`Stop the send to ${lane}? It ends for good. To carry on later, preview and send again ` +
+                   "(anyone already emailed is skipped).\n\nTo take a break instead, press Pause.")) return;
       await api("/api/stop", { method: "POST", body: { lane } });
       toast(`Stopping the send to ${lane} after the current email…`);
     }));
-    kids.push(h("div", { class: "actions" }, stop));
+    kids.push(h("div", { class: "actions" }, pauseOrGo, stop));
   } else {
     if (job.error) kids.push(h("div", { class: "notice err", text: job.error }));
     else if (job.message && job.message !== "Finished.") kids.push(h("div", { class: "notice warn", text: job.message }));
