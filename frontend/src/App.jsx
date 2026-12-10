@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppContext } from "./context.js";
-import { APP_VERSION, api, runningLanes } from "./lib.js";
+import { APP_VERSION, api, fmt, runningLanes } from "./lib.js";
 import Sidebar from "./components/Sidebar.jsx";
 import Toast from "./components/Toast.jsx";
 import SetupChecklist from "./components/SetupChecklist.jsx";
@@ -95,13 +95,30 @@ export default function App() {
         const { jobs: now } = await api("/api/job");
         setJobs(now);
         if (runningLanes(now).join() !== runningKey) {  // a send finished (or one was started from another window)
+          for (const lane of runningKey.split(",")) {
+            const j = now[lane];
+            if (j && !j.running) {
+              toast(j.error ? `The send to ${lane} stopped: ${j.error}`
+                : `Send to ${lane}: ${j.message === "Finished." ? "finished" : j.message.replace(/\.$/, "").toLowerCase()}, ` +
+                  `${fmt(j.sent)} sent${j.failed ? `, ${fmt(j.failed)} failed` : ""}.`, !!j.error);
+            }
+          }
           bump("campaigns");  // the send just made is now one to follow up
           await refresh();
         }
       } catch { /* server busy or closed; keep trying */ }
     }, 1500);
     return () => clearInterval(t);
-  }, [runningKey, refresh, bump]);
+  }, [runningKey, refresh, bump, toast]);
+
+  // the browser tab shows how sending is going, so it can be seen from another tab
+  useEffect(() => {
+    const run = Object.values(jobs || {}).filter((j) => j.running);
+    if (!run.length) { document.title = "Carrier Mailer"; return; }
+    const total = run.reduce((n, j) => n + j.total, 0), done = run.reduce((n, j) => n + j.sent + j.failed, 0);
+    const word = run.every((j) => j.paused) ? "Paused" : "Sending";
+    document.title = `${word} ${total ? Math.round((100 * done) / total) : 0}% · Carrier Mailer`;
+  }, [jobs]);
 
   // a file dropped outside a drop area would make the browser open it and leave this page
   useEffect(() => {

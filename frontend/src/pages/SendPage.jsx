@@ -20,6 +20,16 @@ const FIELD_HELP = {
   notes: { ph: "Anything else the carrier should know" },
 };
 
+// Outlook's importance flag. Automatic: High for customers, Normal for carriers.
+const IMPORTANCE = [
+  ["auto", "Automatic", "High for customers, Normal for carriers"],
+  ["high", "! High", "Shows a red ! in Outlook"],
+  ["normal", "Normal", ""],
+  ["low", "↓ Low", "Shows a blue arrow in Outlook"],
+];
+export const importanceLabel = (v) => ({ high: "High", low: "Low", normal: "Normal" }[v] || "Automatic");
+const MAX_BCC = 50;
+
 const AUDIENCES = [
   ["carriers", "Carriers", "At a port, by service", TruckIcon],
   ["customers", "Customers", "From your customer list, by group", UsersIcon],
@@ -46,6 +56,9 @@ export default function SendPage() {
   const [campaign, setCampaign] = useState("");
   const [limit, setLimit] = useState("");
   const [resend, setResend] = useState(false);
+  const [importance, setImportance] = useState("auto");
+  const [bccOn, setBccOn] = useState(false);            // carriers: groups in BCC instead of one email each
+  const [bccSize, setBccSize] = useState("20");
   const [preview, setPreview] = useState(null);         // { data, req } once Preview was pressed
   const [hiddenJobs, setHiddenJobs] = useState({});
   const attachInput = useRef(null);
@@ -136,7 +149,7 @@ export default function SendPage() {
 
   // any change to the form makes the last preview out of date
   const formKey = JSON.stringify([audience, port, [...svcOn], [...groupsOn], fuCampaign, fuDays, fuSkip, template, values,
-    sigOn, attachments.map((a) => a.id), campaign, limit, resend, signals.preview, signals.list, signals.customers, signals.templates]);
+    sigOn, attachments.map((a) => a.id), campaign, limit, resend, importance, bccOn, bccSize, signals.preview, signals.list, signals.customers, signals.templates]);
   useEffect(() => { setPreview(null); }, [formKey]);
 
   function currentRequest() {
@@ -156,11 +169,16 @@ export default function SendPage() {
       who = { follow_up: { campaign: fuCampaign, days: Number(fuDays || 0), skip_replied: fuSkip } };
     }
     if (!template) throw new Error("Choose an email template.");
+    let bcc = 0;
+    if (audience === "carriers" && bccOn) {
+      bcc = Number(bccSize);
+      if (!Number.isInteger(bcc) || bcc < 2 || bcc > MAX_BCC) throw new Error(`A BCC group must have between 2 and ${MAX_BCC} carriers.`);
+    }
     const vals = {};
     for (const f of fields) vals[f.name] = (values[f.name] || "").trim();
     const lim = limit.trim();
     return { audience, ...who, template, values: vals, signature: sigOn, campaign: campaign.trim(), resend,
-      limit: lim === "" ? null : Number(lim), attachments: attachments.map((a) => a.id) };
+      limit: lim === "" ? null : Number(lim), attachments: attachments.map((a) => a.id), importance, bcc };
   }
 
   const doPreview = async () => {
@@ -372,6 +390,44 @@ export default function SendPage() {
               <input type="file" multiple className="hidden" ref={attachInput}
                 onChange={(e) => { const files = [...e.target.files]; e.target.value = ""; addAttachments(files); }} />
             </div>
+            <div className="field">
+              <span className="field-label">Importance</span>
+              <div className="chips" id="importanceChips">
+                {IMPORTANCE.map(([value, text, hint]) => (
+                  <label className="chip" key={value} title={hint}>
+                    <input type="radio" name="importance" value={value} checked={importance === value} onChange={() => setImportance(value)} />
+                    {text}
+                  </label>
+                ))}
+              </div>
+              <p className="hint">{importance === "auto"
+                ? `Automatic: ${audience === "customers" ? "this send goes out as High importance" : audience === "carriers"
+                  ? "this send goes out as Normal importance" : "High if this follow-up is to customers, Normal if to carriers"}.`
+                : importance === "high" ? "Outlook shows a red ! next to the email. Use it for emails that matter; on every email it loses its effect."
+                  : importance === "low" ? "Outlook shows a blue arrow next to the email." : "No flag, like most emails."}</p>
+            </div>
+            {audience === "carriers" && (
+              <div className="field" id="bccChoice">
+                <span className="field-label">How to send</span>
+                <div className="chips">
+                  <label className="chip">
+                    <input type="radio" name="bccMode" checked={!bccOn} onChange={() => setBccOn(false)} />
+                    One email per carrier
+                  </label>
+                  <label className="chip">
+                    <input type="radio" name="bccMode" checked={bccOn} onChange={() => setBccOn(true)} />
+                    {"Groups in BCC of "}
+                    <input type="number" className="mini" min="2" max={MAX_BCC} value={bccSize} aria-label="Carriers per BCC email"
+                      onChange={(e) => { setBccSize(e.target.value); setBccOn(true); }} />
+                  </label>
+                </div>
+                <p className="hint">{bccOn
+                  ? `Each email goes to you, with up to ${bccSize || "?"} carriers hidden in BCC: they cannot see each other. ` +
+                    "Everyone in a group gets the same email, so it cannot greet a carrier by name. Fewer emails go out, " +
+                    "but they look less personal and are a little more likely to land in spam."
+                  : "Each carrier gets their own email, greeted by name. Best for replies."}</p>
+              </div>
+            )}
             <details>
               <summary>More options</summary>
               <div className="row" style={{ marginTop: 12 }}>
@@ -398,7 +454,8 @@ export default function SendPage() {
           <h2>Your send</h2>
           <Summary st={st} audience={audience} port={port} services={services} svcOn={svcOn} groups={groups} groupsOn={groupsOn}
             fuCampaign={fuCampaign} fuDays={fuDays} fuSkip={fuSkip} template={template} fields={fields} values={values}
-            sigOn={sigOn} files={attachments.length + (tplInfo ? tplInfo.files.length : 0)} campaign={campaign} limit={limit} resend={resend} />
+            sigOn={sigOn} files={attachments.length + (tplInfo ? tplInfo.files.length : 0)} campaign={campaign} limit={limit} resend={resend}
+            importance={importance} bcc={audience === "carriers" && bccOn ? bccSize : ""} />
           <BusyButton className="btn primary big block" id="previewBtn" onClick={doPreview}>Preview</BusyButton>
           <p className="hint">Nothing is sent yet. You check the numbers and a sample email first.</p>
         </aside>
@@ -434,7 +491,7 @@ function followHint(st, skip) {
 
 // "Your send": what the form adds up to, beside it
 function Summary({ st, audience, port, services, svcOn, groups, groupsOn, fuCampaign, fuDays, fuSkip, template, fields,
-  values, sigOn, files, campaign, limit, resend }) {
+  values, sigOn, files, campaign, limit, resend, importance, bcc }) {
   const rows = [];
   const row = (state, name, text) => rows.push(
     <div className={"sum-row " + state} key={name}>
@@ -467,6 +524,9 @@ function Summary({ st, audience, port, services, svcOn, groups, groupsOn, fuCamp
   const noSig = st && !st.has_signature;
   row(sigOn || !noSig ? "ok" : "todo", "Signature", sigOn ? "Added" : noSig ? "Not set up yet" : "Left off");
   row("ok", "Attachments", files ? `${files} file${files === 1 ? "" : "s"}` : "None");
+  if (audience === "carriers") row("ok", "How", bcc ? `BCC groups of ${bcc}` : "One email per carrier");
+  const imp = importance === "auto" ? (audience === "customers" ? "high" : audience === "carriers" ? "normal" : "auto") : importance;
+  row("ok", "Importance", imp === "auto" ? "Automatic" : importanceLabel(imp));
   const extra = [];
   if (campaign.trim()) extra.push(`campaign "${campaign.trim()}"`);
   if (limit.trim()) extra.push(`at most ${limit.trim()} emails`);

@@ -9,6 +9,7 @@ import io
 import json
 import math
 import secrets
+import shutil
 import sys
 import threading
 import time
@@ -31,8 +32,10 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "6"
+APP_VERSION = "8"
 UI_FILE = HERE / "ui" / "index.html"
+UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
+ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
 API_TOKEN = secrets.token_urlsafe(24)  # put into the page; required on every API call
 ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}  # blocks DNS-rebinding tricks
 MAX_UPLOAD = 30 * 1024 * 1024
@@ -79,6 +82,72 @@ def current_user():
     return App.who
 
 
+def log_error(where):
+    """Write the problem being handled now, with its details, to errors.log (kept under about 1 MB)."""
+    try:
+        if ERROR_LOG.exists() and ERROR_LOG.stat().st_size > 1_000_000:
+            ERROR_LOG.replace(ERROR_LOG.with_name("errors.old.log"))
+        with ERROR_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"--- {datetime.now().isoformat(timespec='seconds')} {where} (version {APP_VERSION})\n"
+                    + traceback.format_exc() + "\n")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ sends that carry on after a restart
+# While a send runs, unfinished_sends/<lane>/send.json holds what was asked for (and files/ the files attached
+# to that send). It is removed when the send finishes or you stop it. If Carrier Mailer is closed first, the
+# send shows up again on the next start, and "Continue sending" carries on with whoever was not emailed yet.
+def _save_unfinished(lane, b, plan, files, started):
+    folder = UNFINISHED / lane
+    shutil.rmtree(folder, ignore_errors=True)
+    (folder / "files").mkdir(parents=True)
+    names = []
+    for i, (name, data) in enumerate(files):
+        names.append(f"{i:02d}_{name}")
+        (folder / "files" / names[-1]).write_bytes(data)
+    req = {k: v for k, v in b.items() if k not in ("attachments", "confirm_count")}
+    state = {"request": req, "files": names, "campaign": plan["campaign"], "lane": lane,
+             "audience": plan["audience"], "port": " + ".join(plan["ports"])[:200], "total": len(plan["batch"]),
+             "started": started}
+    (folder / "send.json").write_text(json.dumps(state, indent=1), encoding="utf-8")
+
+
+def _load_unfinished(lane):
+    try:
+        state = json.loads((UNFINISHED / lane / "send.json").read_text(encoding="utf-8"))
+        return state if isinstance(state, dict) and state.get("lane") == lane else None
+    except (OSError, ValueError):
+        return None
+
+
+def _drop_unfinished(lane):
+    shutil.rmtree(UNFINISHED / lane, ignore_errors=True)
+
+
+def _tried_since(state):
+    """{email: status} for the addresses this send already sent to or tried (from sent_log.csv)."""
+    return {r["email"]: r["status"] for r in mailer.read_log()
+            if r["campaign"] == state["campaign"] and r["timestamp"] >= state["started"]}
+
+
+def load_unfinished():
+    """At start-up: show sends that were cut off when Carrier Mailer was closed, ready to continue."""
+    for lane in LANES:
+        state = _load_unfinished(lane)
+        if not state or lane in App.jobs:
+            continue
+        tried = _tried_since(state)
+        sent = sum(1 for s in tried.values() if s == "sent")
+        App.jobs[lane] = {
+            "id": "resume-" + uuid.uuid4().hex[:6], "campaign": state["campaign"], "port": state.get("port", ""),
+            "audience": state.get("audience", lane), "lane": lane, "total": state["total"], "sent": sent,
+            "failed": len(tried) - sent, "lines": [], "running": False, "interrupted": True,
+            "message": "Carrier Mailer was closed before this send finished.", "error": "",
+            "left": max(state["total"] - len(tried), 0), "from": "", "started": state["started"][11:19],
+            "finished": "", "paused": False, "paused_at": "", "stop": threading.Event()}
+
+
 def _public(j):
     return {k: (list(v) if isinstance(v, list) else v) for k, v in j.items() if k != "stop"}
 
@@ -86,7 +155,10 @@ def _public(j):
 def jobs_public():
     """{lane: send} for both send tasks (a lane is missing until it is first used)."""
     with App.lock:
-        return {lane: _public(j) for lane, j in App.jobs.items()}
+        out = {lane: _public(j) for lane, j in App.jobs.items()}
+    for lane, j in out.items():
+        j["resumable"] = not j["running"] and (UNFINISHED / lane / "send.json").exists()
+    return out
 
 
 def running_lanes():
@@ -100,7 +172,9 @@ def _still_to_send():
     return sum(max(j["total"] - j["sent"] - j["failed"], 0) for j in App.jobs.values() if j["running"])
 
 
-def plan_from(b):
+def plan_from(b, files=None, exclude=()):
+    """The send asked for on the page. files: [(name, bytes)] instead of the page's attachments (when
+    carrying on after a restart). exclude: addresses this same send already did."""
     limit = b.get("limit")
     if limit not in (None, ""):
         try:
@@ -138,7 +212,9 @@ def plan_from(b):
                                 campaign=b.get("campaign"), limit=limit, strict_template=True,
                                 values={str(k): str(v) for k, v in values.items()},
                                 include_signature=b.get("signature", True) is not False,
-                                extra_files=attachments_from(b), resend=b.get("resend") is True)
+                                extra_files=attachments_from(b) if files is None else files,
+                                resend=b.get("resend") is True, importance=str(b.get("importance") or "auto"),
+                                bcc_size=b.get("bcc") or 0, exclude=set(exclude))
 
 
 def attachments_from(b):
@@ -152,9 +228,9 @@ def attachments_from(b):
 
 
 def run_job(job, plan, client):
-    def on_event(kind, msg):
+    def on_event(kind, msg, n=1):
         with App.lock:
-            job[kind] += 1
+            job[kind] += n
             job["lines"].append(msg)
             del job["lines"][:-200]
 
@@ -162,7 +238,11 @@ def run_job(job, plan, client):
         res = mailer.send_batch(plan, client, on_event=on_event, should_stop=job["stop"].is_set,
                                 is_paused=lambda: job["paused"])
         job["message"] = res["stopped"] or "Finished."
+        if job["message"] in ("Finished.", "Stopped by you."):
+            _drop_unfinished(job["lane"])  # otherwise it can be carried on with "Continue sending"
     except Exception as e:  # e.g. the sign-in expired in the middle
+        if not isinstance(e, (GraphError, AuthError, mailer.UserError)):
+            log_error(f"send to {job['lane']}")
         job["error"] = str(e)
     finally:
         job["left"] = max(len(plan["todo"]) - job["sent"], 0)  # not emailed yet in this campaign
@@ -230,8 +310,10 @@ def auto_check_loop():
         App.check_wake.clear()
         try:
             run_check()
-        except Exception:
+        except (mailer.UserError, GraphError, AuthError):
             pass  # shown on the screen through App.check
+        except Exception:
+            log_error("automatic bounce check")
         App.check_wake.wait(CHECK_MINUTES * 60)
 
 
@@ -328,13 +410,15 @@ def api_preview(h, q, b):
         "campaign": plan["campaign"], "port": " + ".join(plan["ports"]), "services": plan["services"],
         "audience": plan["audience"], "replied": plan["n_replied"], "recent": plan["n_recent"],
         "lane": plan["lane"], "reserved": plan["reserved"], "running": running_lanes(),
+        "importance": plan["importance"], "bcc_size": plan["bcc_size"], "bcc_groups": plan["bcc_groups"],
+        "bcc_note": plan["bcc_note"], "sample_bcc": plan["sample_bcc"],
         "can_check_replies": mail_reader_ok(mailer.load_settings()), "replies_checked": App.check["time"],
         "template": plan["template"]["name"], "html": e["html"],
         "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"], "bad": plan["n_bad"],
         "resend": plan["resend"],
         "to_send": n, "later_cap": counts["later: daily limit reached"], "later_limit": counts["later: beyond limit"],
         "sent_today": plan["sent_today"], "cap": plan["cap"], "delay": plan["delay"],
-        "minutes": math.ceil(n * (plan["delay"] + 0.5) / 60),
+        "minutes": math.ceil((plan["bcc_groups"] or n) * (plan["delay"] + 0.5) / 60),
         "sample": {"to": plan["sample_to"], "subject": e["subject"], "preview": e["preview"]},
         "attachments": plan["attachment_names"], "signature": bool(plan["signature"]),
         "problems": plan["problems"],
@@ -368,19 +452,22 @@ def _busy_message(lane):
             f"(You can send to {LANES['customers' if lane == 'carriers' else 'carriers']} at the same time.)")
 
 
-def api_send(h, q, b):
-    plan = plan_from(b)
+def _check_sendable(plan):
     lane = plan["lane"]
     if lane in running_lanes():
         raise mailer.UserError(_busy_message(lane))
     if plan["problems"]:
         raise mailer.UserError("Fix the template first: " + " ".join(plan["problems"]))
-    n = len(plan["batch"])
-    if not n:
+    if not plan["batch"]:
         raise mailer.UserError("Nothing to send now (everyone is done, on the do-not-email list, "
                                "or today's limit is used up).")
-    if b.get("confirm_count") != n:
-        raise mailer.UserError(f"The numbers changed since your preview (now {n}). Please preview again.")
+
+
+def _start_job(plan, b, files, started=None):
+    """Start sending plan in its lane. b and files are saved so the send can carry on after a restart;
+    started: when carrying on, the original send's start (its saved state is kept as it is)."""
+    _check_sendable(plan)
+    lane, n = plan["lane"], len(plan["batch"])
     mailer.SendLog().close()  # fail now (in plain words) if sent_log.csv is locked by Excel
     client = mailer.make_client()
     who, _ = client.me()  # fail now, not after starting, if the sign-in is missing
@@ -388,15 +475,70 @@ def api_send(h, q, b):
            "audience": plan["audience"], "lane": lane,
            "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
-           "finished": "", "paused": False, "paused_at": "", "stop": threading.Event()}
+           "finished": "", "paused": False, "paused_at": "", "stop": threading.Event(),
+           "bcc_size": plan["bcc_size"], "importance": plan["importance"]}
     with App.lock:  # check again: the other task may have started since the preview
         if (old := App.jobs.get(lane)) and old["running"]:
             raise mailer.UserError(_busy_message(lane))
         if n > max(plan["cap"] - mailer.sent_today() - _still_to_send(), 0):
             raise mailer.UserError("The other send that is running uses part of today's limit. Please preview again.")
         App.jobs[lane] = job
+    if started is None:
+        try:
+            _save_unfinished(lane, b, plan, files, datetime.now().isoformat(timespec="seconds"))
+        except OSError:
+            log_error("saving the send so it can carry on after a restart")
     threading.Thread(target=run_job, args=(job, plan, client), daemon=True).start()
     return {"jobs": jobs_public(), "lane": lane}
+
+
+def api_send(h, q, b):
+    files = attachments_from(b)
+    plan = plan_from(b, files=files)
+    _check_sendable(plan)
+    n = len(plan["batch"])
+    if b.get("confirm_count") != n:
+        raise mailer.UserError(f"The numbers changed since your preview (now {n}). Please preview again.")
+    return _start_job(plan, b, files)
+
+
+def api_resume(h, q, b):
+    """Carry on with a send that was cut off (Carrier Mailer closed, or a problem stopped it)."""
+    lane = b.get("lane") if isinstance(b, dict) else None
+    if lane not in LANES:
+        raise mailer.UserError("Say which send to continue.")
+    state = _load_unfinished(lane)
+    if not state:
+        raise mailer.UserError("There is no unfinished send to continue.")
+    if lane in running_lanes():
+        raise mailer.UserError(_busy_message(lane))
+    tried = _tried_since(state)
+    left = state["total"] - len(tried)
+    if left <= 0:
+        _drop_unfinished(lane)
+        raise mailer.UserError("Everyone in that send has already been emailed.")
+    files = []
+    try:
+        for name in state.get("files", []):
+            files.append((name.split("_", 1)[1], (UNFINISHED / lane / "files" / name).read_bytes()))
+    except OSError:
+        raise mailer.UserError("A file attached to that send is missing. Preview and send it again instead.") from None
+    req = dict(state["request"], campaign=state["campaign"], limit=left)
+    plan = plan_from(req, files=files, exclude=tried)
+    return _start_job(plan, req, files, started=state["started"])
+
+
+def api_resume_forget(h, q, b):
+    """Do not carry on with a cut-off send (the people it reached stay in the send log)."""
+    lane = b.get("lane") if isinstance(b, dict) else None
+    if lane not in LANES:
+        raise mailer.UserError("Say which send to forget.")
+    _drop_unfinished(lane)
+    with App.lock:
+        j = App.jobs.get(lane)
+        if j and not j["running"] and j.get("interrupted"):
+            del App.jobs[lane]
+    return {"jobs": jobs_public()}
 
 
 def api_job(h, q, b):
@@ -771,6 +913,8 @@ ROUTES = {
     ("POST", "/api/stop"): api_stop,
     ("POST", "/api/pause"): api_pause,
     ("POST", "/api/continue"): api_continue,
+    ("POST", "/api/resume"): api_resume,
+    ("POST", "/api/resume/forget"): api_resume_forget,
     ("POST", "/api/login"): api_login,
     ("POST", "/api/logout"): api_logout,
     ("POST", "/api/settings"): api_settings,
@@ -868,7 +1012,8 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(502, {"error": f"The mail service said: {e}"})
         except Exception as e:
             traceback.print_exc()
-            self._reply(500, {"error": f"Something went wrong: {e}"})
+            log_error(f"{method} {path}")
+            self._reply(500, {"error": f"Something went wrong: {e}. The details were saved in errors.log."})
 
 
 class Server(ThreadingHTTPServer):
@@ -888,6 +1033,7 @@ def main():
     print("Keep this window open while you use it. Close it to stop the program.")
     if "--no-browser" not in sys.argv:
         webbrowser.open(url)
+    load_unfinished()
     threading.Thread(target=auto_check_loop, daemon=True).start()
     try:
         server.serve_forever()

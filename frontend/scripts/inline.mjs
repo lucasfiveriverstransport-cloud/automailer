@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, "..", "dist");
-const out = join(here, "..", "..", "ui", "index.html");
+// CM_UI_OUT: write somewhere else instead (for a throw-away test copy)
+const out = process.env.CM_UI_OUT || join(here, "..", "..", "ui", "index.html");
 
 let html = readFileSync(join(dist, "index.html"), "utf8");
 const assets = readdirSync(join(dist, "assets"));

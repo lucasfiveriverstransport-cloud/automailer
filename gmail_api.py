@@ -45,14 +45,27 @@ def html_to_plain(html):
     return re.sub(r"\n{3,}", "\n\n", t).strip() + "\n"
 
 
-def build_message(to, subject, body, html=False, to_name="", attachments=(), inline=(), sender=""):
+# How Outlook, Gmail and others mark an email as high or low importance
+IMPORTANCE_HEADERS = {
+    "high": {"Importance": "High", "X-Priority": "1 (Highest)", "X-MSMail-Priority": "High"},
+    "low": {"Importance": "Low", "X-Priority": "5 (Lowest)", "X-MSMail-Priority": "Low"},
+}
+
+
+def build_message(to, subject, body, html=False, to_name="", attachments=(), inline=(), sender="", bcc=(),
+                  importance="normal"):
     """Build the email as a standard MIME message (bytes).
-    attachments: [(filename, base64_text)]; inline: [{"name", "content_type", "content_id", "b64"}]."""
+    attachments: [(filename, base64_text)]; inline: [{"name", "content_type", "content_id", "b64"}].
+    bcc: hidden addresses (Gmail sends to them and removes the Bcc line). importance: high, normal or low."""
     msg = EmailMessage()
     msg["To"] = formataddr((to_name, to)) if to_name else to
+    if bcc:
+        msg["Bcc"] = ", ".join(bcc)
     if sender:
         msg["From"] = sender
     msg["Subject"] = subject
+    for name, value in IMPORTANCE_HEADERS.get(importance, {}).items():
+        msg[name] = value
     if html:
         msg.set_content(html_to_plain(body))
         msg.add_alternative(body, subtype="html")
@@ -217,9 +230,11 @@ class GmailClient:
             self._me = (d.get("email") or "", d.get("name") or "")
         return self._me
 
-    def send_mail(self, to, subject, body, html=False, to_name="", attachments=(), inline=()):
+    def send_mail(self, to, subject, body, html=False, to_name="", attachments=(), inline=(), bcc=(),
+                  importance="normal"):
         """Send one message. Retries only when Google says it did not accept it (rate limits)."""
-        raw = build_message(to, subject, body, html=html, to_name=to_name, attachments=attachments, inline=inline)
+        raw = build_message(to, subject, body, html=html, to_name=to_name, attachments=attachments, inline=inline,
+                            bcc=bcc, importance=importance)
         for attempt in range(4):
             try:
                 self._call(SEND_URL, data=raw, content_type="message/rfc822")

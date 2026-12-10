@@ -51,6 +51,9 @@ DOMAIN_RE = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 DATA_IMG_RE = re.compile(r'src="data:(image/(?:png|jpe?g|gif|webp));base64,([A-Za-z0-9+/=\s]+)"', re.I)
 MAX_ATTACH_BYTES = 3 * 1024 * 1024  # files + pictures per email (Microsoft's limit for this kind of send)
 MIN_DELAY = 2.0  # Microsoft 365 allows at most 30 messages a minute
+MAX_BCC = 50  # most carriers in one BCC email (Microsoft allows 500; fewer looks less like bulk mail)
+IMPORTANCE = ("auto", "high", "normal", "low")  # auto: high for customers, normal for carriers
+PERSONAL_FIELDS = ("name", "first_name", "company", "email", "city")  # differ per person: blank in a BCC email
 
 # Outlook's default look: Calibri 11pt. Every email is wrapped in this.
 EMAIL_WRAPPER = ('<html><head><meta charset="utf-8"></head><body>'
@@ -1195,14 +1198,19 @@ def task_lane(audience, recips):
 
 def plan_campaign(port_names, service_names, template_name, campaign=None, limit=None,
                   strict_template=False, settings=None, values=None, include_signature=True, extra_files=(),
-                  resend=False, audience="carriers", follow_up=None, reserved=0):
+                  resend=False, audience="carriers", follow_up=None, reserved=0, importance="auto",
+                  bcc_size=0, exclude=()):
     """Work out exactly who would get which email, without sending anything.
     values: shipment details for the template's own {fields}. extra_files: [(name, bytes)] for this send.
     resend: also email carriers already emailed in this campaign (the do-not-email list still applies).
     audience: "carriers" (port_names = ports), "customers" (port_names = customer groups) or "follow_up"
     (follow_up = {"campaign": earlier campaign, "days": wait at least this long, "skip_replied": bool}).
     reserved: emails another send running at the same time is still going to send today; they count
-    against today's limit too."""
+    against today's limit too.
+    importance: "high", "normal", "low", or "auto" (high for customers, normal for carriers).
+    bcc_size: carriers only. Send one email to yourself with up to this many carriers in BCC, instead of
+    one email per carrier. Everyone in a group gets the same email.
+    exclude: addresses already sent or tried in this same send (when carrying on after a restart)."""
     settings = settings or load_settings()
     if audience not in AUDIENCES:
         raise UserError("Choose who the email is for.")
@@ -1253,6 +1261,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
             status[rec["email"]] = "skip: on do-not-email list"
         elif rec["email"] in bad:
             status[rec["email"]] = "skip: failed or bounced before"
+        elif rec["email"] in exclude:
+            status[rec["email"]] = "skip: already done in this send"
         elif rec["email"] in already and not resend:
             status[rec["email"]] = "skip: already sent in this campaign"
         elif rec["email"] in hold:
@@ -1265,12 +1275,40 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
                                 "later: daily limit reached" if i >= room else "later: beyond limit")
     batch = todo[:limit]
     sample = batch[0] if batch else recips[0]
-    first = render_email(tpl, sample, values, signature)
+    lane = task_lane(audience, recips)
+    importance = (importance or "auto").lower()
+    if importance not in IMPORTANCE:
+        raise UserError("Choose High, Normal or Low importance.")
+    if importance == "auto":
+        importance = "high" if lane == "customers" else "normal"
+    try:
+        bcc_size = int(bcc_size or 0)
+    except (TypeError, ValueError):
+        raise UserError("The BCC group size must be a whole number.") from None
+    bcc_note = ""
+    if bcc_size:
+        if audience != "carriers":
+            raise UserError("BCC groups are for sends to carriers only.")
+        if not 2 <= bcc_size <= MAX_BCC:
+            raise UserError(f"A BCC group must have between 2 and {MAX_BCC} carriers.")
+        blank = personal_fields_without_fallback(tpl["subject"], tpl["body"])
+        if blank:
+            ex = next((f for f in ("name", "first_name") if f in blank), blank[0])
+            word = {"name": "there", "first_name": "there", "company": "your company"}.get(ex, "...")
+            names = [f"{{{f}}}" for f in blank]
+            bcc_note = (f"In a BCC email everyone gets the same text, so "
+                        f"{', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0]} "
+                        f"will be left blank. To show a word instead, write it like {{{ex}|{word}}} in the template.")
+    groups = [batch[i:i + bcc_size] for i in range(0, len(batch), bcc_size)] if bcc_size else []
+    first = render_email(tpl, group_recipient(groups[0] if groups else [sample]) if bcc_size else sample,
+                         values, signature)
     picture_bytes = sum(len(i["b64"]) * 3 // 4 for i in first["inline"])
     if sum(len(d) for _, d in files) + picture_bytes > MAX_ATTACH_BYTES:
         raise UserError("Attachments and pictures must add up to 3 MB or less per email.")
     return {
-        "audience": audience, "lane": task_lane(audience, recips), "reserved": reserved,
+        "audience": audience, "lane": lane, "reserved": reserved, "importance": importance,
+        "bcc_size": bcc_size, "bcc_groups": len(groups), "bcc_note": bcc_note,
+        "sample_bcc": [r["email"] for r in groups[0]] if groups else [],
         "n_replied": sum(1 for v in hold.values() if v.startswith("skip")),
         "n_recent": sum(1 for v in hold.values() if v.startswith("later")),
         "campaign": campaign, "resend": bool(resend), "ports": ports, "services": services, "template": tpl,
@@ -1309,7 +1347,28 @@ _send_gate = threading.Lock()
 _last_send = [0.0]
 
 
-def send_one(client, plan, rec, to=None, subject_prefix=""):
+def group_recipient(recs):
+    """What a BCC email is filled in with: the ports and services the group shares. Names, companies and
+    addresses differ per carrier, so they are left empty (a {name|there} field shows its word instead)."""
+    ports, services = [], []
+    for r in recs:
+        ports += [p for p in r["ports"] if p not in ports]
+        services += [s for s in r["services"] if s not in services]
+    return {"email": "", "name": "", "first_name": "", "company": "", "city": "", "ports": ports, "services": services}
+
+
+def personal_fields_without_fallback(*texts):
+    """Fields like {name} (without |word) that would come out blank in a BCC email."""
+    out = []
+    for text in texts:
+        for m in FIELD_RE.finditer(text):
+            if m.group(1) in PERSONAL_FIELDS and m.group(2) is None and m.group(1) not in out:
+                out.append(m.group(1))
+    return out
+
+
+def send_one(client, plan, rec, to=None, subject_prefix="", bcc=()):
+    """bcc: carriers hidden in BCC (rec is then the group_recipient of them)."""
     e = render_email(plan["template"], rec, plan["values"], plan["signature"])
     with _send_gate:
         wait = _last_send[0] + MIN_DELAY - time.monotonic()
@@ -1317,53 +1376,70 @@ def send_one(client, plan, rec, to=None, subject_prefix=""):
             time.sleep(wait)
         try:
             client.send_mail(to or rec["email"], subject_prefix + e["subject"], e["body"], html=e["html"],
-                             to_name="" if to else rec["name"], attachments=plan["attachments"], inline=e["inline"])
+                             to_name="" if to else rec["name"], attachments=plan["attachments"], inline=e["inline"],
+                             bcc=bcc, importance=plan.get("importance", "normal"))
         finally:
             _last_send[0] = time.monotonic()
 
 
 def send_test(client, plan, to):
+    """One sample to `to` only: the first carrier's email, or for BCC groups the group email (no BCC)."""
+    if plan.get("bcc_size"):
+        group = [r for r in plan["recips"] if r["email"] in set(plan["sample_bcc"])] or plan["recips"][:plan["bcc_size"]]
+        send_one(client, plan, group_recipient(group), to=to, subject_prefix="[TEST] ")
+        return
     sample = next(r for r in plan["recips"] if r["email"] == plan["sample_to"])
     send_one(client, plan, sample, to=to, subject_prefix="[TEST] ")
 
 
 def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused=lambda: False):
-    """Send plan['batch'] one email at a time, logging each attempt.
-    on_event(kind, message) is called with kind 'sent' or 'failed'.
+    """Send plan['batch'], logging each address. One email per person, or with plan['bcc_size'] one email
+    to yourself per group of carriers in BCC.
+    on_event(kind, message, n) is called with kind 'sent' or 'failed' and how many addresses it was.
     While is_paused() is true nothing more is sent; it carries on when that turns false (or ends on a stop).
-    Returns {'sent', 'failed', 'stopped', 'left'}."""
-    on_event = on_event or (lambda kind, msg: print(msg))
+    Returns {'sent', 'failed', 'stopped', 'left'} (counted in addresses)."""
+    on_event = on_event or (lambda kind, msg, n=1: print(msg))
     batch = plan["batch"]
+    size = plan.get("bcc_size") or 0
+    units = [batch[i:i + size] for i in range(0, len(batch), size)] if size else [[r] for r in batch]
+    me = client.me()[0] if size else ""  # a BCC email goes "to" you, so you get a copy too
     log = SendLog()
     sent = failed = streak = 0
     stopped = ""
     try:
-        for i, rec in enumerate(batch, 1):
+        for i, unit in enumerate(units, 1):
             while is_paused() and not should_stop():
                 time.sleep(0.2)
             if should_stop():
                 stopped = "Stopped by you."
                 break
-            row = {"campaign": plan["campaign"], "port": " / ".join(rec["ports"]),
-                   "services": ", ".join(rec["services"]), "email": rec["email"]}
+            rows = [{"campaign": plan["campaign"], "port": " / ".join(r["ports"]),
+                     "services": ", ".join(r["services"]), "email": r["email"]} for r in unit]
+            who = (f"BCC group of {len(unit)}: {unit[0]['email']}" + (f" and {len(unit) - 1} more" if len(unit) > 1 else "")
+                   if size else unit[0]["email"])
             try:
-                send_one(client, plan, rec)
+                if size:
+                    send_one(client, plan, group_recipient(unit), to=me, bcc=[r["email"] for r in unit])
+                else:
+                    send_one(client, plan, unit[0])
             except (GraphError, OSError) as e:
-                failed += 1
+                failed += len(unit)
                 streak += 1
                 detail = str(e) if isinstance(e, GraphError) else f"network error, may or may not have gone out: {e}"
-                log.write(**row, status="failed", detail=detail[:300])
-                on_event("failed", f"[{i}/{len(batch)}] FAILED {rec['email']}: {detail}")
+                for row in rows:
+                    log.write(**row, status="failed", detail=detail[:300])
+                on_event("failed", f"[{i}/{len(units)}] FAILED {who}: {detail}", len(unit))
                 if streak >= 3:
                     stopped = ("Stopped: 3 failures in a row. This usually means a sign-in, "
                                "permission or sending-limit problem.")
                     break
             else:
-                sent += 1
+                sent += len(unit)
                 streak = 0
-                log.write(**row, status="sent", detail="")
-                on_event("sent", f"[{i}/{len(batch)}] sent   {rec['email']}")
-            if i < len(batch):
+                for row in rows:
+                    log.write(**row, status="sent", detail=f"bcc group {i} of {len(units)}" if size else "")
+                on_event("sent", f"[{i}/{len(units)}] sent   {who}", len(unit))
+            if i < len(units):
                 end = time.time() + plan["delay"]
                 while time.time() < end and not should_stop():
                     time.sleep(0.2)

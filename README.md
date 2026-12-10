@@ -86,7 +86,8 @@ The GitHub copy has only the program. These stay private, listed in
 `.gitignore`: the carrier lists (`carrier_emails.csv`, `emails_by_port.csv`,
 `*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `bad_emails.csv`,
 `bounce_check.json`, `customer_emails.csv`, `replies.json`, `settings.ini`
-(Microsoft and Google app codes), `signature.html`, `backup\` and files attached to templates.
+(Microsoft and Google app codes), `signature.html`, `backup\`, files attached to templates,
+`unfinished_sends\` and `errors.log`.
 
 To set it up on another computer after downloading the code:
 
@@ -267,7 +268,23 @@ email, and sends only after you say yes.
   *Continue sending* carries on from the same place. A paused send keeps its
   task busy and its remaining emails set aside from the daily cap. *Stop* ends
   the send; preview and send again later to carry on (anyone already emailed
-  is skipped). Closing the black window ends a paused send too.
+  is skipped).
+- **If the black window closes in the middle of a send** (or a problem stops
+  it), the send is kept in `unfinished_sends\`. Start Carrier Mailer again: the
+  send shows as *Not finished* with **Continue sending** (the same email, files
+  and settings, skipping everyone it already reached) and **Don't continue**.
+- **Importance:** customer emails go out as **High importance** (Outlook shows a
+  red !), carrier emails as Normal. Change it per send under *Attachments and
+  options* > *Importance* (Automatic, High, Normal, Low).
+- **BCC groups (carriers only):** under *How to send*, choose **Groups in BCC of
+  20** (2 to 50). Each email goes to you with up to that many carriers hidden in
+  BCC, so far fewer emails go out. Everyone in a group gets the same email, so
+  fields like `{name}` come out blank: write `{name|there}` to show a word
+  instead (the preview warns you). One email per carrier, greeted by name, gets
+  more replies and is less likely to land in spam. The send log still has one
+  line per carrier, and the test email goes only to you, with nobody in BCC.
+- **Problems:** unexpected errors are written with their details to
+  `errors.log` in the program folder; send it along when asking for help.
 - **Daily cap:** `daily_cap` in `settings.ini` (default 300). Microsoft's hard
   limit is 10,000 recipients a day and 30 messages a minute, but a mailbox that
   suddenly emails hundreds of outside addresses can be blocked from sending.

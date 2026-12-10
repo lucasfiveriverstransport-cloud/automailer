@@ -47,9 +47,13 @@ export default function PreviewCard({ preview, skipReplied, onSent }) {
     rememberValues(req.values);
     toast(res.message);
   };
+  const bcc = p.bcc_size > 0;
   const send = async () => {
     const from = st.user ? st.user.email : "your mailbox";
-    if (!window.confirm(`Send ${p.to_send} emails to ${who(2)} (${p.port}) from ${from}?\n\nEach one gets their own email. ` +
+    const how = bcc ? `They go out as ${fmt(p.bcc_groups)} emails to you, each with up to ${p.bcc_size} carriers in BCC.`
+      : "Each one gets their own email.";
+    const imp = p.importance === "high" ? " Marked High importance." : p.importance === "low" ? " Marked Low importance." : "";
+    if (!window.confirm(`Send to ${fmt(p.to_send)} ${who(p.to_send)} (${p.port}) from ${from}?\n\n${how}${imp} ` +
       `This runs as ${LANES[p.lane]}. It cannot be undone, but you can press Pause or Stop at any time.`)) return;
     const res = await api("/api/send", { method: "POST", body: { ...req, confirm_count: p.to_send } });
     rememberValues(req.values);
@@ -74,8 +78,11 @@ export default function PreviewCard({ preview, skipReplied, onSent }) {
           email. Look through the addresses below before sending.</Notice>
       )}
       {p.to_send > 0 && (
-        <p className="hint">{`Sending takes about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} (one email every ${p.delay} seconds).`}</p>
+        <p className="hint">{(bcc ? `${fmt(p.to_send)} carriers in ${fmt(p.bcc_groups)} BCC email${p.bcc_groups === 1 ? "" : "s"} ` +
+          `of up to ${p.bcc_size}. ` : "") +
+          `Sending takes about ${p.minutes} minute${p.minutes === 1 ? "" : "s"} (one email every ${p.delay} seconds).`}</p>
       )}
+      {p.to_send > 0 && bcc && p.bcc_note && <Notice kind="warn">{p.bcc_note}</Notice>}
       {others.length > 0 && !runningLanes(jobs).includes(p.lane) && (
         <Notice kind="info">
           {`${LANES[others[0]]} is sending right now. This send runs at the same time, as ${LANES[p.lane]}.` +
@@ -101,8 +108,16 @@ export default function PreviewCard({ preview, skipReplied, onSent }) {
 
       <div className="email">
         <div className="head">
-          <div>To: <b>{p.sample.to}</b>{` (one of the ${who(2)}, as an example)`}</div>
+          {bcc ? (
+            <>
+              <div>To: <b>{st.user ? st.user.email : "you"}</b> (you get a copy of each)</div>
+              <div>{"Bcc: "}<b>{p.sample_bcc.slice(0, 3).join(", ")}</b>
+                {p.sample_bcc.length > 3 ? ` and ${p.sample_bcc.length - 3} more (the first group, as an example)` : " (the first group)"}</div>
+            </>
+          ) : <div>To: <b>{p.sample.to}</b>{` (one of the ${who(2)}, as an example)`}</div>}
           <div>Subject: <b>{p.sample.subject}</b></div>
+          {p.importance === "high" && <div className="imp high">! High importance</div>}
+          {p.importance === "low" && <div className="imp low">↓ Low importance</div>}
           {p.attachments.length > 0 && <div>{"Attachments: " + p.attachments.join(", ")}</div>}
           {!p.signature && <div className="hint">Without signature.</div>}
         </div>
@@ -121,11 +136,13 @@ export default function PreviewCard({ preview, skipReplied, onSent }) {
             </BusyButton>
           </div>
         </div>
-        <p className="hint">{`Only this one address gets it, with [TEST] in the subject. The ${who(2)} get nothing.`}</p>
+        <p className="hint">{`Only this one address gets it, with [TEST] in the subject${bcc ? " and nobody in BCC" : ""}. ` +
+          `The ${who(2)} get nothing.`}</p>
         <hr className="divider" style={{ margin: "16px 0" }} />
         <div className="actions" style={{ margin: 0 }}>
           <BusyButton className="btn danger big" busyText="Starting…" disabled={!!blocker} onClick={send}>
-            {`Send to ${fmt(p.to_send)} ${who(p.to_send)} now`}
+            {bcc ? `Send to ${fmt(p.to_send)} ${who(p.to_send)} in ${fmt(p.bcc_groups)} BCC email${p.bcc_groups === 1 ? "" : "s"} now`
+              : `Send to ${fmt(p.to_send)} ${who(p.to_send)} now`}
           </BusyButton>
           {blocker && <span className="hint" style={{ margin: 0 }}>{blocker}</span>}
         </div>

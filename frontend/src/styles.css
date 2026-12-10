@@ -307,3 +307,9 @@ td input[type=text] { padding:5px 8px; }
   .side { position:static; }
   .page-head h1 { font-size:22px; }
 }
+
+/* send options: the BCC group size inside its chip, and the importance line on the sample email */
+.chip input.mini { width:62px; height:auto; padding:3px 6px; font-size:13px; }
+.email .head .imp { font-weight:600; font-size:13px; }
+.email .head .imp.high { color:#c0262d; }
+.email .head .imp.low { color:#2563eb; }

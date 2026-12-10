@@ -254,11 +254,13 @@ class OutlookClient:
         self._graph("POST", f"/me/messages/{urllib.parse.quote(message_id, safe='')}/move",
                     {"destinationId": "deleteditems"})
 
-    def send_mail(self, to, subject, body, html=False, to_name="", attachments=(), inline=()):
+    def send_mail(self, to, subject, body, html=False, to_name="", attachments=(), inline=(), bcc=(),
+                  importance="normal"):
         """Send one message. Retries on throttling.
         attachments: [(filename, base64_text)]
         inline: pictures shown inside an HTML body via <img src="cid:...">:
-                [{"name", "content_type", "content_id", "b64"}]"""
+                [{"name", "content_type", "content_id", "b64"}]
+        bcc: more addresses, hidden from each other. importance: "high", "normal" or "low"."""
         address = {"address": to}
         if to_name:
             address["name"] = to_name
@@ -266,7 +268,10 @@ class OutlookClient:
             "subject": subject,
             "body": {"contentType": "HTML" if html else "Text", "content": body},
             "toRecipients": [{"emailAddress": address}],
+            "importance": importance if importance in ("high", "low") else "normal",
         }
+        if bcc:
+            msg["bccRecipients"] = [{"emailAddress": {"address": a}} for a in bcc]
         files = [{"@odata.type": "#microsoft.graph.fileAttachment", "name": name, "contentBytes": b64}
                  for name, b64 in attachments]
         files += [{"@odata.type": "#microsoft.graph.fileAttachment", "name": i["name"],

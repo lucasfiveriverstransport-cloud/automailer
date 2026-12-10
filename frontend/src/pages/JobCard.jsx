@@ -5,6 +5,7 @@ import { Notice } from "../components/ui.jsx";
 
 function jobState(job) {
   if (job.running) return job.paused ? "paused" : "running";
+  if (job.interrupted) return "interrupted";
   if (job.error) return "error";
   return job.message && job.message !== "Finished." ? "stopped" : "done";
 }
@@ -23,18 +24,33 @@ export default function JobCard({ lane, job, onHide }) {
   const state = jobState(job);
   const title = {
     paused: `Paused: ${fmt(done)} of ${fmt(job.total)} done`,
+    interrupted: `Not finished: ${fmt(done)} of ${fmt(job.total)} done`,
     running: `Sending… ${fmt(done)} of ${fmt(job.total)}`,
     error: "Sending stopped because of a problem",
     stopped: `Stopped: ${fmt(job.sent)} sent${job.failed ? `, ${fmt(job.failed)} failed` : ""}`,
     done: `Finished: ${fmt(job.sent)} sent${job.failed ? `, ${fmt(job.failed)} failed` : ""}`,
   }[state];
-  const badge = { paused: "Paused", running: "Sending", error: "Problem", stopped: "Stopped", done: "Finished" }[state];
+  const badge = { paused: "Paused", running: "Sending", error: "Problem", stopped: "Stopped", done: "Finished",
+    interrupted: "Not finished" }[state];
   const other = otherLane(lane);
 
   const pauseOrGo = guard(async () => {
     const res = await api(job.paused ? "/api/continue" : "/api/pause", { method: "POST", body: { lane } });
     setJobs(res.jobs);
     toast(job.paused ? `Sending to ${lane} again…` : `Pausing the send to ${lane} after the current email…`);
+  });
+  // carry on with a send that was cut off (Carrier Mailer closed, or a problem stopped it)
+  const resume = guard(async () => {
+    const res = await api("/api/resume", { method: "POST", body: { lane } });
+    setJobs(res.jobs);
+    toast(`Carrying on with the send to ${lane}. Anyone it already reached is skipped.`);
+  });
+  const forget = guard(async () => {
+    if (!window.confirm(`Leave the rest of this send to ${lane} unsent? The people it reached stay in History. ` +
+      "You can still preview and send the same campaign again later (anyone already emailed is skipped).")) return;
+    const res = await api("/api/resume/forget", { method: "POST", body: { lane } });
+    setJobs(res.jobs);
+    toast("OK, the rest of that send will not go out.");
   });
   const stop = guard(async () => {
     if (!window.confirm(`Stop the send to ${lane}? It ends for good. To carry on later, preview and send again ` +
@@ -58,6 +74,11 @@ export default function JobCard({ lane, job, onHide }) {
                 : <button className="btn" type="button" onClick={pauseOrGo}>Pause</button>}
               <button className="btn" type="button" onClick={stop}>{`Stop sending to ${lane}`}</button>
             </>
+          ) : job.resumable ? (
+            <>
+              <button className="btn primary" type="button" onClick={resume}>Continue sending</button>
+              <button className="btn" type="button" onClick={forget}>{"Don't continue"}</button>
+            </>
           ) : (
             <button className="btn small" type="button" title="Hide this card (History keeps every send)" onClick={onHide}>Hide</button>
           )}
@@ -72,17 +93,20 @@ export default function JobCard({ lane, job, onHide }) {
           : <div><b>{fmt(job.left || 0)}</b><span>not emailed yet in this campaign</span></div>}
       </div>
       <p className="hint">
-        {`${job.port} · campaign "${job.campaign}" · from ${job.from} · started ${job.started}${job.finished ? ", ended " + job.finished : ""}`}
+        {`${job.port} · campaign "${job.campaign}"${job.from ? ` · from ${job.from}` : ""} · started ${job.started}` +
+          `${job.finished ? ", ended " + job.finished : ""}` + (job.bcc_size ? ` · BCC groups of ${job.bcc_size}` : "") +
+          (job.importance === "high" ? " · High importance" : job.importance === "low" ? " · Low importance" : "")}
       </p>
       {job.running && job.paused && (
         <Notice kind="warn">
-          {`Paused at ${job.paused_at}. Nothing more goes out until you press Continue. Keep the black Carrier Mailer ` +
-            "window open: closing it ends this send (you can preview and send again later; anyone already emailed is skipped)."}
+          {`Paused at ${job.paused_at}. Nothing more goes out until you press Continue. If you close the black Carrier Mailer ` +
+            "window, this send waits for you: start Carrier Mailer again and press Continue sending."}
         </Notice>
       )}
       {job.running && !job.paused && (
         <Notice kind="info">
-          {"You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open." +
+          {"You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open " +
+            "(if it closes, start it again and press Continue sending)." +
             (runningLanes(jobs).includes(other) ? "" :
               ` You can send to ${other} at the same time: choose ${other === "carriers" ? "Carriers" : "Customers"} ` +
               `under "Who should get the email?" below, then Preview.`)}
@@ -90,7 +114,13 @@ export default function JobCard({ lane, job, onHide }) {
       )}
       {!job.running && job.error && <Notice kind="err">{job.error}</Notice>}
       {!job.running && !job.error && job.message && job.message !== "Finished." && <Notice kind="warn">{job.message}</Notice>}
-      {!job.running && job.left > 0 && (
+      {job.resumable && (
+        <Notice kind="info">
+          {`${fmt(job.left || 0)} ${nounFor(job.audience || "carriers", job.left || 0)} in this send have not been emailed yet. ` +
+            "Continue sending carries on with them, with the same email, files and settings. Anyone already emailed is skipped."}
+        </Notice>
+      )}
+      {!job.running && !job.resumable && job.left > 0 && (
         <Notice kind="info">
           {`${fmt(job.left)} ${nounFor(job.audience || "carriers", job.left)} in this campaign have not been emailed yet. ` +
             "Preview and send again (on another day if today's limit is used up). Anyone already emailed is skipped automatically."}

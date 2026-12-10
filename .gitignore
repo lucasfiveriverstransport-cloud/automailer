@@ -21,6 +21,10 @@ replies.json
 settings.ini
 signature.html
 backup/
+# a send cut off when the program closed (what it was sending, and its files), and the problem log
+unfinished_sends/
+errors.log
+errors.old.log
 templates/*_files/
 
 # ------------------------------------------------------------------
