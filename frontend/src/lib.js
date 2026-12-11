@@ -1,6 +1,6 @@
 // Small helpers shared by every screen.
 
-export const APP_VERSION = "8"; // must match APP_VERSION in web_app.py
+export const APP_VERSION = "9"; // must match APP_VERSION in web_app.py
 export const SIG = "__signature__"; // the editor's name for "My signature"
 export const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group", "signature"];
 // Two sends can run at the same time: one to carriers and one to customers.
@@ -36,7 +36,12 @@ export async function api(path, { method = "GET", body, raw, headers = {} } = {}
   }
   let data = {};
   try { data = await res.json(); } catch { /* not JSON */ }
-  if (!res.ok) throw new Error(data.error || `Something went wrong (${res.status}).`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Something went wrong (${res.status}).`);
+    err.status = res.status;
+    err.data = data;  // e.g. { exists: true } when a template with that name is already there
+    throw err;
+  }
   return data;
 }
 

@@ -32,7 +32,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "8"
+APP_VERSION = "9"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -379,7 +379,8 @@ def api_template_get(h, q, b):
 
 
 def api_template_save(h, q, b):
-    t = mailer.save_template(b.get("name"), b.get("subject"), b.get("body"), old_name=b.get("old_name"))
+    t = mailer.save_template(b.get("name"), b.get("subject"), b.get("body"), old_name=b.get("old_name"),
+                             replace=b.get("replace") is True)
     return {"name": t["name"], "templates": mailer.list_templates(), **mailer.template_for_editing(t["name"])}
 
 
@@ -996,6 +997,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(raw or b"{}")
             except ValueError:
                 return self._reply(400, {"error": "Bad request"})
+            if not isinstance(body, dict):
+                return self._reply(400, {"error": "Bad request"})
         self._api("POST", url.path, dict(urllib.parse.parse_qsl(url.query)), body)
 
     def _api(self, method, path, query, body):
@@ -1006,6 +1009,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(404, {"error": "Not found"})
         try:
             self._reply(200, route(self, query, body) or {"ok": True})
+        except mailer.TemplateExists as e:  # the page asks whether to replace it
+            self._reply(409, {"error": str(e), "exists": True})
         except (mailer.UserError, AuthError) as e:
             self._reply(400, {"error": str(e)})
         except GraphError as e:

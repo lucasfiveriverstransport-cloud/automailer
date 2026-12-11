@@ -20,14 +20,16 @@ const FIELD_HELP = {
   notes: { ph: "Anything else the carrier should know" },
 };
 
-// Outlook's importance flag. Automatic: High for customers, Normal for carriers.
-const IMPORTANCE = [
-  ["auto", "Automatic", "High for customers, Normal for carriers"],
-  ["high", "! High", "Shows a red ! in Outlook"],
-  ["normal", "Normal", ""],
-  ["low", "↓ Low", "Shows a blue arrow in Outlook"],
-];
-export const importanceLabel = (v) => ({ high: "High", low: "Low", normal: "Normal" }[v] || "Automatic");
+// High importance (Outlook's red !). On for customers to start with, off for carriers; your last choice for
+// carriers, customers and follow-ups of each is remembered on this computer.
+const IMP_KEY = "cm_high_importance";
+const IMP_START = { carriers: false, customers: true, fu_carriers: false, fu_customers: true };
+function loadImpChoice() {
+  try {
+    const v = JSON.parse(localStorage.getItem(IMP_KEY) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch { return {}; }
+}
 const MAX_BCC = 50;
 
 const AUDIENCES = [
@@ -56,7 +58,7 @@ export default function SendPage() {
   const [campaign, setCampaign] = useState("");
   const [limit, setLimit] = useState("");
   const [resend, setResend] = useState(false);
-  const [importance, setImportance] = useState("auto");
+  const [impChoice, setImpChoice] = useState(loadImpChoice);  // { carriers: true/false, ... } once you change it
   const [bccOn, setBccOn] = useState(false);            // carriers: groups in BCC instead of one email each
   const [bccSize, setBccSize] = useState("20");
   const [preview, setPreview] = useState(null);         // { data, req } once Preview was pressed
@@ -71,6 +73,18 @@ export default function SendPage() {
   const q = portSearch.trim().toLowerCase();
   const shownPorts = ports.filter((p) => p.name.toLowerCase().includes(q));
   const fields = tplInfo ? [...tplInfo.fields].sort((a, b) => a.optional - b.optional) : [];
+  const fuInfo = (campaigns || []).find((c) => c.campaign === fuCampaign);
+  const fuToCustomers = fuInfo ? (fuInfo.to_customers ?? /^customer/i.test(fuInfo.campaign)) : false;
+  const impKey = audience === "follow_up" ? (fuToCustomers ? "fu_customers" : "fu_carriers") : audience;
+  const high = impChoice[impKey] ?? IMP_START[impKey];
+  const importance = high ? "high" : "normal";
+  const setHigh = (on) => setImpChoice((prev) => {
+    const next = { ...prev, [impKey]: on };
+    try { localStorage.setItem(IMP_KEY, JSON.stringify(next)); } catch { /* private window: just not remembered */ }
+    return next;
+  });
+  const impWho = audience === "customers" ? "customer emails" : audience === "carriers" ? "carrier emails"
+    : `follow-ups to ${fuToCustomers ? "customers" : "carriers"}`;
 
   // the template list: keep the choice if it still exists, else rate_request, else the first one
   useEffect(() => {
@@ -359,12 +373,22 @@ export default function SendPage() {
               </div>
             )}
             <div className="field" style={{ marginBottom: 0 }}>
-              <label className="chip">
-                <input type="checkbox" id="sigCheck" checked={sigOn} disabled={!st || !st.has_signature}
-                  onChange={(e) => setSig({ touched: true, on: e.target.checked })} />
-                {" Add my signature"}
-              </label>
+              <div className="chips">
+                <label className="chip">
+                  <input type="checkbox" id="sigCheck" checked={sigOn} disabled={!st || !st.has_signature}
+                    onChange={(e) => setSig({ touched: true, on: e.target.checked })} />
+                  {" Add my signature"}
+                </label>
+                <label className={"chip imp-chip" + (high ? " on" : "")} title="Outlook shows a red ! next to emails marked High importance">
+                  <input type="checkbox" id="impCheck" checked={high} onChange={(e) => setHigh(e.target.checked)} />
+                  <span className="imp-bang" aria-hidden="true">!</span>
+                  High importance
+                </label>
+              </div>
               {st && !st.has_signature && <p className="hint">No signature yet. Set one up under Templates &amp; signature, then My signature.</p>}
+              <p className="hint" id="impHint">{high
+                ? `Outlook shows a red ! next to it. This choice is remembered for ${impWho}.`
+                : `Sent as a normal email. Tick High importance to show a red ! in Outlook. This choice is remembered for ${impWho}.`}</p>
             </div>
           </div>
 
@@ -389,22 +413,6 @@ export default function SendPage() {
               </div>
               <input type="file" multiple className="hidden" ref={attachInput}
                 onChange={(e) => { const files = [...e.target.files]; e.target.value = ""; addAttachments(files); }} />
-            </div>
-            <div className="field">
-              <span className="field-label">Importance</span>
-              <div className="chips" id="importanceChips">
-                {IMPORTANCE.map(([value, text, hint]) => (
-                  <label className="chip" key={value} title={hint}>
-                    <input type="radio" name="importance" value={value} checked={importance === value} onChange={() => setImportance(value)} />
-                    {text}
-                  </label>
-                ))}
-              </div>
-              <p className="hint">{importance === "auto"
-                ? `Automatic: ${audience === "customers" ? "this send goes out as High importance" : audience === "carriers"
-                  ? "this send goes out as Normal importance" : "High if this follow-up is to customers, Normal if to carriers"}.`
-                : importance === "high" ? "Outlook shows a red ! next to the email. Use it for emails that matter; on every email it loses its effect."
-                  : importance === "low" ? "Outlook shows a blue arrow next to the email." : "No flag, like most emails."}</p>
             </div>
             {audience === "carriers" && (
               <div className="field" id="bccChoice">
@@ -525,8 +533,7 @@ function Summary({ st, audience, port, services, svcOn, groups, groupsOn, fuCamp
   row(sigOn || !noSig ? "ok" : "todo", "Signature", sigOn ? "Added" : noSig ? "Not set up yet" : "Left off");
   row("ok", "Attachments", files ? `${files} file${files === 1 ? "" : "s"}` : "None");
   if (audience === "carriers") row("ok", "How", bcc ? `BCC groups of ${bcc}` : "One email per carrier");
-  const imp = importance === "auto" ? (audience === "customers" ? "high" : audience === "carriers" ? "normal" : "auto") : importance;
-  row("ok", "Importance", imp === "auto" ? "Automatic" : importanceLabel(imp));
+  row("ok", "Importance", importance === "high" ? "! High importance" : "Normal");
   const extra = [];
   if (campaign.trim()) extra.push(`campaign "${campaign.trim()}"`);
   if (limit.trim()) extra.push(`at most ${limit.trim()} emails`);

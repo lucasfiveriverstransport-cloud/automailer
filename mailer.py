@@ -45,6 +45,8 @@ BUILTIN_FIELDS = ("port", "service", "name", "email", "company", "first_name", "
 SIGNATURE_TOKEN = "{signature}"  # where the signature goes in a template; without it, it goes at the very end
 AUDIENCES = ("carriers", "customers", "follow_up")
 TEMPLATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$")
+# Names Windows keeps for devices: a file called con.html or nul.html can break or vanish
+WINDOWS_RESERVED_RE = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])$", re.I)
 FILE_NAME_RE = re.compile(r'^[^\\/:*?"<>|\x00-\x1f]{1,120}$')
 GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 DOMAIN_RE = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
@@ -63,6 +65,10 @@ EMAIL_WRAPPER = ('<html><head><meta charset="utf-8"></head><body>'
 
 class UserError(Exception):
     """A problem the person using the tool can fix (unknown port, template problem, ...)."""
+
+
+class TemplateExists(UserError):
+    """Saving would replace another template with the same name: the page asks first."""
 
 
 def norm(s):
@@ -480,10 +486,17 @@ def template_for_editing(name):
             "files": list_template_files(t["name"])}
 
 
-def save_template(name, subject, body, old_name=None):
+def save_template(name, subject, body, old_name=None, replace=False):
+    """old_name: the template that was open (None for a new one). Saving under the name of a different template
+    that already exists raises TemplateExists, unless replace is True (you said yes to replacing it)."""
     name = (name or "").strip()
     if not TEMPLATE_NAME_RE.match(name):
         raise UserError("Template name: use letters, numbers, spaces, - or _ (up to 60 characters).")
+    if WINDOWS_RESERVED_RE.match(name.strip()):
+        raise UserError(f'"{name}" is a name Windows keeps for itself. Choose another template name.')
+    same = {t.casefold(): t for t in list_templates()}.get(name.casefold())  # Windows ignores upper/lower case
+    if same and same.casefold() != (old_name or "").strip().casefold() and not replace:
+        raise TemplateExists(f'There is already a template called "{same}". Replace it with this one?')
     subject = " ".join((subject or "").split())
     if not subject:
         raise UserError("The subject cannot be empty.")
@@ -1118,7 +1131,9 @@ def history():
     by = {}
     for r in read_log():
         h = by.setdefault(r["campaign"], {"campaign": r["campaign"], "sent": 0, "failed": 0,
-                                          "first": r["timestamp"], "last": r["timestamp"]})
+                                          "first": r["timestamp"], "last": r["timestamp"], "to_customers": True})
+        if r["status"] == "sent" and r["services"] != "Customer":
+            h["to_customers"] = False  # a follow-up of it goes to carriers (see task_lane)
         if r["status"] == "sent":
             h["sent"] += 1
         elif r["status"] == "failed":

@@ -273,9 +273,13 @@ email, and sends only after you say yes.
   it), the send is kept in `unfinished_sends\`. Start Carrier Mailer again: the
   send shows as *Not finished* with **Continue sending** (the same email, files
   and settings, skipping everyone it already reached) and **Don't continue**.
-- **Importance:** customer emails go out as **High importance** (Outlook shows a
-  red !), carrier emails as Normal. Change it per send under *Attachments and
-  options* > *Importance* (Automatic, High, Normal, Low).
+- **High importance:** tick **High importance** in step 2 of the Send page and
+  Outlook shows a red ! next to the email. It starts ticked for customers (and
+  follow-ups to customers) and unticked for carriers; whatever you choose is
+  remembered on this computer for next time, separately for carriers, customers
+  and follow-ups.
+- **Templates are never replaced by accident:** saving a template under the name
+  of another one asks first.
 - **BCC groups (carriers only):** under *How to send*, choose **Groups in BCC of
   20** (2 to 50). Each email goes to you with up to that many carriers hidden in
   BCC, so far fewer emails go out. Everyone in a group gets the same email, so

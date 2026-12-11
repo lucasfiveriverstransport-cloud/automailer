@@ -142,8 +142,21 @@ export default function TemplatesPage({ active }) {
       toast(res.body ? "Signature saved. It goes under every email." : "Signature removed.");
       return;
     }
-    const res = await api("/api/template", { method: "POST", body: {
-      name: name.trim(), subject, body: editor.current.innerHTML, old_name: loaded } });
+    const body = { name: name.trim(), subject, body: editor.current.innerHTML, old_name: loaded };
+    let res;
+    try {
+      res = await api("/api/template", { method: "POST", body });
+    } catch (e) {
+      // another template already has this name: replace it only if you say so
+      if (!(e.data && e.data.exists)) throw e;
+      if (!window.confirm(`${e.message}
+
+OK replaces it. Cancel keeps it, so you can choose another name.`)) {
+        nameInput.current?.focus();
+        return;
+      }
+      res = await api("/api/template", { method: "POST", body: { ...body, replace: true } });
+    }
     editor.current.innerHTML = res.body;
     dirty.current = false;
     setLoaded(res.name); setWasText(false); setName(res.name); setFiles(res.files || []);

@@ -115,6 +115,12 @@ select[size] option:checked { background:var(--primary-bg) linear-gradient(var(-
 .chip:has(input:checked) { background:var(--primary-bg); border-color:var(--primary-line); color:#16337f; }
 .chip:has(input:disabled) { opacity:.55; cursor:not-allowed; }
 .chip .n { color:var(--muted); font-size:12px; background:rgba(15,23,42,.06); border-radius:99px; padding:0 7px; }
+/* High importance switch on the Send page */
+.imp-bang { display:inline-grid; place-items:center; width:18px; height:18px; border-radius:50%; background:#94a3b8; color:#fff;
+  font-weight:800; font-size:12px; line-height:1; }
+.chip.imp-chip.on, .chip.imp-chip:has(input:checked) { background:#fef2f2; border-color:#f3b4b4; color:#9f1c22; }
+.chip.imp-chip input { accent-color:#c0262d; }
+.chip.imp-chip.on .imp-bang { background:#c0262d; }
 .file-chip { display:inline-flex; align-items:center; gap:8px; padding:5px 6px 5px 12px; border-radius:999px; background:#eef1f6; font-size:14px; }
 .file-chip button { border:none; background:none; cursor:pointer; font-size:16px; line-height:1; color:var(--muted); padding:0 4px; }
 .file-chip button:hover { color:var(--danger); }
