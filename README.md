@@ -97,6 +97,14 @@ To set it up on another computer after downloading the code:
    and sign in.
 3. **Templates & signature** tab: set up **My signature** again.
 
+**Moving everything to another PC** (for example a Windows 365 Cloud PC, which keeps running when your laptop
+is off): double-click `Pack for a new PC.bat`. It makes `Carrier Mailer for new PC.zip` next to this folder
+with the program, lists, templates, signature, settings, send history and any unfinished send. It waits if a
+send is going out: press Pause first. On the new PC, unzip it, install Python, double-click
+`Start Carrier Mailer.bat`, sign in under **Settings** and link your customer Excel file again under
+**Customer list**. From then on use only the new PC, so no email goes out twice. The zip holds your private
+lists: delete it after the move. On a Cloud PC, close its window to leave it; signing out closes Carrier Mailer.
+
 ## Carrier list files
 
 The **Carrier list** tab accepts:
