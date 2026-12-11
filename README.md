@@ -87,7 +87,8 @@ The GitHub copy has only the program. These stay private, listed in
 `*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `bad_emails.csv`,
 `bounce_check.json`, `customer_emails.csv`, `replies.json`, `settings.ini`
 (Microsoft and Google app codes), `signature.html`, `backup\`, files attached to templates,
-`unfinished_sends\` and `errors.log`.
+`unfinished_sends\`, `errors.log` and `customer_link.json` (where your linked customer
+Excel file is saved).
 
 To set it up on another computer after downloading the code:
 
@@ -278,6 +279,13 @@ email, and sends only after you say yes.
   follow-ups to customers) and unticked for carriers; whatever you choose is
   remembered on this computer for next time, separately for carriers, customers
   and follow-ups.
+- **Linked customer Excel file:** on the *Customer list* page, under *Link your
+  customer Excel file*, choose the workbook on this PC (files in your OneDrive
+  folder too) and tick its customer sheets. From then on, every time you press
+  Save in Excel, those groups update by themselves within a few seconds, even
+  while the file is open in Excel. Other groups are left alone. If a save would
+  drop more than half of the linked customers at once, nothing changes until you
+  press *Read it now*. *Unlink* stops following the file and keeps the customers.
 - **Templates are never replaced by accident:** saving a template under the name
   of another one asks first.
 - **BCC groups (carriers only):** under *How to send*, choose **Groups in BCC of

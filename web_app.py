@@ -24,6 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import customer_link  # noqa: E402
 import customers  # noqa: E402
 import extract_emails  # noqa: E402
 import mailer  # noqa: E402
@@ -32,7 +33,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "9"
+APP_VERSION = "10"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -348,6 +349,7 @@ def api_state(h, q, b):
         "services_all": [],
         "customers": None, "customer_groups": [], "customers_error": "",
         "can_undo_customers": customers.latest_backup() is not None,
+        "customer_link": customer_link.status(),
         "replies_checked": App.check["time"] if mail_reader_ok(s) else "",
     }
     if out["user"]:
@@ -798,19 +800,72 @@ def api_customers_upload(h, q, raw):
         summary = customers.read_file(name, raw)
     except customers.ListError as e:
         raise mailer.UserError(str(e)) from None
-    current = {r["email"] for r in customers.load_current()}
+    return _customers_check(name, summary)
+
+
+def _customers_check(name, summary, path=None):
+    """What the Customer list page shows before adding a file: the sheets, with what is new in each."""
+    try:
+        current = {r["email"] for r in customers.load_current()}
+    except customers.ListError:
+        current = set()
     blocked, unsub = mailer.blocked_emails(), mailer.load_unsubscribes()
     for s in summary["sheets"]:
         emails = {r["email"] for r in s["records"]}
         s["new"] = len(emails - current)
         s["skipped_later"] = len(emails & (blocked | unsub))
         s["dnd"] = [e for e in s["dnd"] if e not in unsub]
-    App.pending_customers = {"id": customers.new_id(), "filename": name, "summary": summary}
+    App.pending_customers = {"id": customers.new_id(), "filename": name, "summary": summary, "path": path}
     return {"id": App.pending_customers["id"], "filename": name, "current": len(current),
             **customers.public(summary)}
 
 
+# ------------------------------------------------------------------ the linked customer Excel file
+def api_link_choose(h, q, b):
+    return {"path": customer_link.choose_file()}
+
+
+def api_link_read(h, q, b):
+    p = customer_link.check_path(b.get("path"))
+    out = _customers_check(p.name, customer_link.read_file(p), path=str(p))
+    link = customer_link.load()
+    if link and Path(link["path"]) == p:  # changing the sheets of the file already linked: start from them
+        out["link_choices"] = link["choices"]
+        out["link_add_dnd"] = bool(link.get("add_dnd"))
+    out["path"] = str(p)
+    return out
+
+
+def api_link_apply(h, q, b):
+    p = _customers_pending(b)
+    if not p.get("path"):
+        raise mailer.UserError("Choose the file again: the upload is no longer available.")
+    choices = b.get("sheets") or []
+    if not isinstance(choices, list):
+        raise mailer.UserError("Tick at least one sheet to link.")
+    result = customer_link.link_file(p["path"], choices, b.get("add_dnd") is True)
+    App.pending_customers = None
+    return {**result, "link": customer_link.status()}
+
+
+def api_link_sync(h, q, b):
+    result = customer_link.sync(force=True)
+    return {**result, "link": customer_link.status()}
+
+
+def api_link_remove(h, q, b):
+    customer_link.unlink()
+    return {"message": "The Excel file is no longer linked. Your customers stay on the list as they are."}
+
+
 def api_customers_apply(h, q, b):
+    with customer_link.LOCK:
+        out = _customers_apply(b)
+    customer_link.mark_dirty()  # the linked groups follow the file again at the next check
+    return out
+
+
+def _customers_apply(b):
     p = _customers_pending(b)
     mode = b.get("mode")
     if mode not in ("add", "replace"):
@@ -832,6 +887,11 @@ def api_customers_apply(h, q, b):
 
 
 def api_customers_undo(h, q, b):
+    with customer_link.LOCK:
+        return _customers_undo()
+
+
+def _customers_undo():
     src = customers.latest_backup()
     if not src:
         raise mailer.UserError("There is no earlier version of the customer list to go back to.")
@@ -861,6 +921,15 @@ def api_customers_add_one(h, q, b):
         group = customers.clean_group(b.get("group") or "")
     except customers.ListError:
         raise mailer.UserError("Type or choose the group this customer belongs in.") from None
+    if customer_link.is_linked_group(group):
+        name = customer_link.status()["name"]
+        raise mailer.UserError(f'"{group}" comes from your linked Excel file ({name}). Add the customer there and '
+                               "press Save in Excel: they show up here by themselves.")
+    with customer_link.LOCK:
+        return _customers_add_one(b, email, group)
+
+
+def _customers_add_one(b, email, group):
     try:
         current = customers.load_current()
         groups = {r["group"].casefold(): r["group"] for r in current}
@@ -938,6 +1007,11 @@ ROUTES = {
     ("POST", "/api/customers/undo"): api_customers_undo,
     ("GET", "/api/customers/download"): api_customers_download,
     ("POST", "/api/customers/add-one"): api_customers_add_one,
+    ("POST", "/api/customers/link/choose"): api_link_choose,
+    ("POST", "/api/customers/link/read"): api_link_read,
+    ("POST", "/api/customers/link/apply"): api_link_apply,
+    ("POST", "/api/customers/link/sync"): api_link_sync,
+    ("POST", "/api/customers/link/remove"): api_link_remove,
     ("GET", "/api/campaigns"): api_campaigns,
     ("POST", "/api/attachment"): api_attachment,
     ("POST", "/api/attachment/remove"): api_attachment_remove,
@@ -1040,6 +1114,7 @@ def main():
         webbrowser.open(url)
     load_unfinished()
     threading.Thread(target=auto_check_loop, daemon=True).start()
+    threading.Thread(target=customer_link.watch_loop, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

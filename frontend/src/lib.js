@@ -1,6 +1,6 @@
 // Small helpers shared by every screen.
 
-export const APP_VERSION = "9"; // must match APP_VERSION in web_app.py
+export const APP_VERSION = "10"; // must match APP_VERSION in web_app.py
 export const SIG = "__signature__"; // the editor's name for "My signature"
 export const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group", "signature"];
 // Two sends can run at the same time: one to carriers and one to customers.
