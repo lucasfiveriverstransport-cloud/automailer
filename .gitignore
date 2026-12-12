@@ -21,6 +21,10 @@ replies.json
 settings.ini
 signature.html
 backup/
+# the send log (every email sent): SQLite database and its working files
+send_log.db
+send_log.db-wal
+send_log.db-shm
 # a send cut off when the program closed (what it was sending, and its files), and the problem log
 unfinished_sends/
 errors.log

@@ -113,7 +113,7 @@ HOW IT WORKS
       send again after a stop and it carries on where it left off
     * the Do-not-email list is always respected
     * addresses that failed or bounced are taken off the list (see above)
-    * every email sent is recorded in sent_log.csv (opens in Excel)
+    * every email sent is recorded (History > Download every email opens it in Excel)
 - Only this computer can open the screen.
 
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context.js";
 import { LANES, api, fmt, nounFor, otherLane, runningLanes } from "../lib.js";
-import { Notice } from "../components/ui.jsx";
+import { CountUp, Notice } from "../components/ui.jsx";
 
 function jobState(job) {
   if (job.running) return job.paused ? "paused" : "running";
@@ -86,8 +86,8 @@ export default function JobCard({ lane, job, onHide }) {
       </div>
       <div className="progress"><div style={{ width: pct + "%" }} /></div>
       <div className="job-stats">
-        <div><b>{fmt(job.sent)}</b><span>sent</span></div>
-        <div className={job.failed ? "bad" : ""}><b>{fmt(job.failed)}</b><span>failed</span></div>
+        <div><b><CountUp n={job.sent} /></b><span>sent</span></div>
+        <div className={job.failed ? "bad" : ""}><b><CountUp n={job.failed} /></b><span>failed</span></div>
         {job.running
           ? <div><b>{fmt(Math.max(job.total - done, 0))}</b><span>still to send</span></div>
           : <div><b>{fmt(job.left || 0)}</b><span>not emailed yet in this campaign</span></div>}
@@ -103,7 +103,14 @@ export default function JobCard({ lane, job, onHide }) {
             "window, this send waits for you: start Carrier Mailer again and press Continue sending."}
         </Notice>
       )}
-      {job.running && !job.paused && (
+      {job.running && !job.paused && job.waiting && (
+        <Notice kind="warn">
+          {`📶 No internet connection since ${job.waiting}. Sending waits and carries on by itself when it is back: ` +
+            "nothing is lost and no email goes out twice. Check the Wi-Fi (a laptop that has just woken up needs a " +
+            "moment to reconnect)."}
+        </Notice>
+      )}
+      {job.running && !job.paused && !job.waiting && (
         <Notice kind="info">
           {"You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open " +
             "(if it closes, start it again and press Continue sending)." +

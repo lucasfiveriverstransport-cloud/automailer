@@ -6,13 +6,19 @@ import base64
 import configparser
 import csv
 import difflib
+import errno
 import html
+import io
 import json
 import re
 import shutil
+import socket
+import sqlite3
 import threading
 import time
+import urllib.error
 from collections import Counter
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -25,7 +31,9 @@ from outlook_graph import GraphError, OutlookClient
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "carrier_emails.csv"
 SETTINGS = HERE / "settings.ini"
-LOG = HERE / "sent_log.csv"
+LOG_DB = HERE / "send_log.db"                               # every email sent or failed (SQLite)
+LOG = HERE / "sent_log.csv"                                 # the old send log: moved into LOG_DB on first start
+LOG_ARCHIVE = HERE / "backup" / "sent_log_before_database.csv"  # where the old file is kept after that
 UNSUB = HERE / "unsubscribes.txt"
 BAD = HERE / "bad_emails.csv"                               # every address that failed or bounced
 REMOVED_BACKUP = HERE / "backup" / "removed_carriers.csv"  # carrier rows taken out, for "Put back"
@@ -738,7 +746,7 @@ def find_bounces(client, after=None):
     at, to note who replied (for follow-ups) and who asked to be taken off the list ("STOP").
     "matched" in the result lists each notice that matched a carrier ({"id", "emails"}), so it can be
     cleared once recorded."""
-    sent_rows = [r for r in read_log() if r["status"] == "sent"]
+    sent_rows = read_log("WHERE status = 'sent'")
     sent, last_campaign = {}, {}
     for r in sent_rows:
         e = r["email"].lower()
@@ -912,8 +920,8 @@ def _merge(rows, entry):
 
 def _failure_entries():
     """Sends that Microsoft refused because of the address itself (not sign-in or limit problems)."""
-    for r in read_log():
-        if r["status"] == "failed" and BAD_ADDRESS_RE.search(r["detail"] or ""):
+    for r in read_log("WHERE status = 'failed'"):
+        if BAD_ADDRESS_RE.search(r["detail"] or ""):
             yield {"date": r["timestamp"][:16].replace("T", " "), "email": r["email"].lower(),
                    "what": "Failed to send", "reason": _cell(r["detail"]), "ports": r["port"],
                    "campaign": r["campaign"]}
@@ -1080,66 +1088,126 @@ def put_back(email):
         return sorted({a["port"] for a in added})
 
 
-def read_log():
-    if not LOG.exists():
-        return []
+# ------------------------------------------------------------------ the send log
+# Every email sent or failed is one row in send_log.db, a SQLite database (built into Python, free).
+# Unlike the old sent_log.csv, Excel cannot lock it, a crash cannot leave half a line, and looking things
+# up stays fast however many emails are sent. "Download every email" on the History page gives it as a
+# file that opens in Excel. Two sends can run at the same time; SQLite keeps their rows apart.
+_log_lock = threading.RLock()
+_log_ready = False
+_INSERT = f"INSERT INTO sends ({', '.join(LOG_FIELDS)}) VALUES ({', '.join('?' * len(LOG_FIELDS))})"
+
+
+def _read_csv_log(path):
     try:
-        with LOG.open(encoding="utf-8-sig", newline="") as f:
+        with path.open(encoding="utf-8-sig", newline="") as f:
             rows = list(csv.DictReader(f))
     except PermissionError:
-        raise UserError("sent_log.csv is open in another program. Close it and try again.") from None
+        raise UserError(f"{path.name} is open in Excel. Close it there and try again: Carrier Mailer "
+                        "is moving your send history into its database (once only).") from None
     # rows edited by hand may miss columns; fill them so nothing below trips over them
     return [{k: (r.get(k) or "") for k in LOG_FIELDS} for r in rows]
 
 
-# Two sends can run at the same time (one to carriers, one to customers). They share sent_log.csv,
-# so each line is written whole under this lock and lines never get mixed together.
-_log_lock = threading.Lock()
+def _setup_log(con):
+    """Make the table the first time, and bring in the rows of the old sent_log.csv once."""
+    con.execute("PRAGMA journal_mode=WAL")  # reading the history never waits for a send that is writing
+    con.executescript(f"""
+        CREATE TABLE IF NOT EXISTS sends (id INTEGER PRIMARY KEY,
+            {', '.join(f"{k} TEXT NOT NULL DEFAULT ''" for k in LOG_FIELDS)});
+        CREATE INDEX IF NOT EXISTS sends_by_campaign ON sends (campaign, status);
+        CREATE INDEX IF NOT EXISTS sends_by_time ON sends (timestamp);
+        CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT NOT NULL);""")
+    if not LOG.exists():
+        return
+    if not con.execute("SELECT 1 FROM info WHERE key = 'imported sent_log.csv'").fetchone():
+        rows = _read_csv_log(LOG)
+        with con:  # all of it or nothing
+            con.executemany(_INSERT, [tuple(r[k] for k in LOG_FIELDS) for r in rows])
+            con.execute("INSERT INTO info VALUES ('imported sent_log.csv', ?)",
+                        (f"{len(rows)} rows, {datetime.now().isoformat(timespec='seconds')}",))
+    try:  # keep the old file, out of the way, so nobody keeps reading a list that no longer grows
+        LOG_ARCHIVE.parent.mkdir(exist_ok=True)
+        target = LOG_ARCHIVE if not LOG_ARCHIVE.exists() else \
+            LOG_ARCHIVE.with_name(f"{LOG_ARCHIVE.stem} {datetime.now():%Y-%m-%d %H%M%S}.csv")
+        LOG.replace(target)
+    except OSError:
+        pass  # open in Excel: moved next time
+
+
+def _log_db():
+    """An open connection to send_log.db (made, and filled from sent_log.csv, the first time)."""
+    global _log_ready
+    con = None
+    try:
+        # one connection may be made in one thread and used in another; writes are kept apart by _log_lock
+        con = sqlite3.connect(LOG_DB, timeout=30, check_same_thread=False)
+        con.row_factory = sqlite3.Row
+        if not _log_ready or LOG.exists():
+            with _log_lock:
+                _setup_log(con)
+                _log_ready = True
+        return con
+    except BaseException as e:
+        if con is not None:
+            con.close()
+        if isinstance(e, sqlite3.Error):
+            raise UserError(f"The send log (send_log.db) could not be opened: {e}") from None
+        raise
+
+
+def read_log(where="", params=()):
+    """The send log rows (oldest first), as dicts with LOG_FIELDS; `where` narrows it, e.g.
+    read_log("WHERE campaign = ? AND status = 'sent'", (name,))."""
+    with closing(_log_db()) as con:
+        return [dict(r) for r in con.execute(f"SELECT {', '.join(LOG_FIELDS)} FROM sends {where} ORDER BY id", params)]
 
 
 class SendLog:
+    """Records each email the moment it is sent (or fails)."""
     def __init__(self):
-        with _log_lock:
-            new = not LOG.exists() or LOG.stat().st_size == 0
-            try:
-                self.f = LOG.open("a", encoding="utf-8-sig" if new else "utf-8", newline="")
-            except PermissionError:
-                raise UserError("sent_log.csv is open in Excel, so sends cannot be recorded. "
-                                "Close it in Excel and try again.") from None
-            self.w = csv.DictWriter(self.f, fieldnames=LOG_FIELDS)
-            if new:
-                self.w.writeheader()
-                self.f.flush()
+        self.con = _log_db()
 
     def write(self, **row):
         row["timestamp"] = datetime.now().isoformat(timespec="seconds")
-        with _log_lock:
-            self.w.writerow(row)
-            self.f.flush()
+        with _log_lock, self.con:  # saved for good before the next email goes out
+            self.con.execute(_INSERT, tuple(str(row.get(k) or "") for k in LOG_FIELDS))
 
     def close(self):
-        self.f.close()
+        self.con.close()
 
 
 def sent_today(log_rows=None):
     today = date.today().isoformat()
-    return sum(1 for r in (read_log() if log_rows is None else log_rows)
-               if r["status"] == "sent" and r["timestamp"].startswith(today))
+    if log_rows is not None:
+        return sum(1 for r in log_rows if r["status"] == "sent" and r["timestamp"].startswith(today))
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    with closing(_log_db()) as con:
+        return con.execute("SELECT COUNT(*) FROM sends WHERE status = 'sent' AND timestamp >= ? AND timestamp < ?",
+                           (today, tomorrow)).fetchone()[0]
 
 
 def history():
-    by = {}
+    """One line per campaign: emails sent and failed, first and last time, and whether it went to customers
+    only (a follow-up of a campaign that reached carriers goes to carriers, see task_lane)."""
+    with closing(_log_db()) as con:
+        rows = con.execute("""
+            SELECT campaign, SUM(status = 'sent') AS sent, SUM(status = 'failed') AS failed,
+                   MIN(timestamp) AS "first", MAX(timestamp) AS "last",
+                   SUM(status = 'sent' AND services != 'Customer') = 0 AS to_customers
+            FROM sends GROUP BY campaign ORDER BY MIN(id)""").fetchall()
+    out = [{**dict(r), "to_customers": bool(r["to_customers"])} for r in rows]
+    return sorted(out, key=lambda h: h["last"], reverse=True)
+
+
+def log_csv():
+    """The whole send log as CSV text for Excel (cells starting with = + - @ cannot run as formulas)."""
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(LOG_FIELDS)
     for r in read_log():
-        h = by.setdefault(r["campaign"], {"campaign": r["campaign"], "sent": 0, "failed": 0,
-                                          "first": r["timestamp"], "last": r["timestamp"], "to_customers": True})
-        if r["status"] == "sent" and r["services"] != "Customer":
-            h["to_customers"] = False  # a follow-up of it goes to carriers (see task_lane)
-        if r["status"] == "sent":
-            h["sent"] += 1
-        elif r["status"] == "failed":
-            h["failed"] += 1
-        h["first"], h["last"] = min(h["first"], r["timestamp"]), max(h["last"], r["timestamp"])
-    return sorted(by.values(), key=lambda h: h["last"], reverse=True)
+        w.writerow(["'" + v if v[:1] in ("=", "+", "-", "@") else v for v in (r[k] for k in LOG_FIELDS)])
+    return out.getvalue()
 
 
 # ------------------------------------------------------------------ attachments
@@ -1182,7 +1250,7 @@ def campaign_list():
 def follow_up_recipients(source, days, skip_replied=True):
     """Everyone emailed in campaign `source`. Returns (recipients, {email: status} for people to leave out:
     emailed less than `days` days ago, or (skip_replied) people who wrote back since)."""
-    sent = [r for r in read_log() if r["campaign"] == source and r["status"] == "sent"]
+    sent = read_log("WHERE campaign = ? AND status = 'sent'", (source,))
     if not sent:
         raise UserError(f'Nobody was emailed in the campaign "{source}". Pick another one.')
     first, last, recips = {}, {}, {}
@@ -1262,9 +1330,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
 
     unsub = load_unsubscribes()
     bad = blocked_emails()
-    log_rows = read_log()
-    already = {r["email"] for r in log_rows if r["campaign"] == campaign and r["status"] == "sent"}
-    today_count = sent_today(log_rows)
+    already = {r["email"] for r in read_log("WHERE campaign = ? AND status = 'sent'", (campaign,))}
+    today_count = sent_today()
     cap = settings["daily_cap"]
     reserved = max(int(reserved or 0), 0)
     room = max(cap - today_count - reserved, 0)
@@ -1407,11 +1474,29 @@ def send_test(client, plan, to):
     send_one(client, plan, sample, to=to, subject_prefix="[TEST] ")
 
 
+OFFLINE = ("No internet connection: this PC can't reach the mail service right now (the Wi-Fi may be off, "
+           "or the laptop has just woken up and is still reconnecting). Check the Wi-Fi, then try again.")
+RETRY_OFFLINE_EVERY = 15  # seconds between tries while there is no internet
+
+
+def is_offline(e):
+    """True when the PC could not reach the mail service at all (no internet, Wi-Fi off, just woke from sleep).
+    The email then certainly did not go out, so trying it again cannot send it twice."""
+    r = e.reason if isinstance(e, urllib.error.URLError) else e
+    if isinstance(r, socket.gaierror):  # the name lookup failed: nothing was sent
+        return True
+    return isinstance(r, OSError) and (getattr(r, "winerror", None) in (10050, 10051, 10065)
+                                       or r.errno in (errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH))
+
+
 def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused=lambda: False):
     """Send plan['batch'], logging each address. One email per person, or with plan['bcc_size'] one email
     to yourself per group of carriers in BCC.
-    on_event(kind, message, n) is called with kind 'sent' or 'failed' and how many addresses it was.
+    on_event(kind, message, n) is called with kind 'sent' or 'failed' and how many addresses it was, and with
+    'waiting' (n=0) when the internet is gone, then 'online' when it is back.
     While is_paused() is true nothing more is sent; it carries on when that turns false (or ends on a stop).
+    With no internet it waits and tries the same email again, so a Wi-Fi drop or the laptop sleeping does not
+    fail or stop the send.
     Returns {'sent', 'failed', 'stopped', 'left'} (counted in addresses)."""
     on_event = on_event or (lambda kind, msg, n=1: print(msg))
     batch = plan["batch"]
@@ -1432,12 +1517,37 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
                      "services": ", ".join(r["services"]), "email": r["email"]} for r in unit]
             who = (f"BCC group of {len(unit)}: {unit[0]['email']}" + (f" and {len(unit) - 1} more" if len(unit) > 1 else "")
                    if size else unit[0]["email"])
-            try:
-                if size:
-                    send_one(client, plan, group_recipient(unit), to=me, bcc=[r["email"] for r in unit])
-                else:
-                    send_one(client, plan, unit[0])
-            except (GraphError, OSError) as e:
+            outcome, waited = None, False
+            while outcome is None:
+                try:
+                    if size:
+                        send_one(client, plan, group_recipient(unit), to=me, bcc=[r["email"] for r in unit])
+                    else:
+                        send_one(client, plan, unit[0])
+                    outcome = "sent"
+                except (GraphError, OSError) as e:
+                    if not (isinstance(e, OSError) and is_offline(e)):
+                        outcome = e
+                        continue
+                    if should_stop():  # it did not go out: leave it for later, not "failed"
+                        outcome = "stopped"
+                        continue
+                    if not waited:
+                        waited = True
+                        on_event("waiting", f"[{i}/{len(units)}] No internet connection: waiting for it to come back, "
+                                            f"then carrying on (nothing went to {who} yet).", 0)
+                    end = time.time() + RETRY_OFFLINE_EVERY
+                    while (time.time() < end or is_paused()) and not should_stop():
+                        time.sleep(0.2)
+                    if should_stop():
+                        outcome = "stopped"
+            if waited and outcome != "stopped":
+                on_event("online", "Internet is back: carrying on.", 0)
+            if outcome == "stopped":
+                stopped = "Stopped by you."
+                break
+            if outcome != "sent":
+                e = outcome
                 failed += len(unit)
                 streak += 1
                 detail = str(e) if isinstance(e, GraphError) else f"network error, may or may not have gone out: {e}"

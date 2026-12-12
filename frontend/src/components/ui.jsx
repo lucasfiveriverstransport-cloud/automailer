@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context.js";
 import { fmt } from "../lib.js";
 
@@ -19,8 +19,35 @@ export function BusyButton({ onClick, busyText = "Working…", children, disable
 
 export const Notice = ({ kind = "info", children, ...rest }) => <div className={`notice ${kind}`} {...rest}>{children}</div>;
 
+// true when Windows is set to show fewer animations (Settings > Accessibility > Visual effects)
+export const calmMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+// a number that rolls smoothly to its new value instead of jumping
+export function useCountUp(value, ms = 650) {
+  const isNum = typeof value === "number" && Number.isFinite(value);
+  const [shown, setShown] = useState(isNum && !calmMotion() ? 0 : value);
+  const at = useRef(isNum && !calmMotion() ? 0 : value);
+  useEffect(() => {
+    if (!isNum || calmMotion() || typeof at.current !== "number") { at.current = value; setShown(value); return undefined; }
+    const from = at.current, start = performance.now();
+    if (from === value) return undefined;
+    let raf = 0;
+    const step = (t) => {
+      const k = Math.min((t - start) / ms, 1);
+      at.current = Math.round(from + (value - from) * (1 - (1 - k) ** 3));
+      setShown(at.current);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value, isNum, ms]);
+  return shown;
+}
+
+export const CountUp = ({ n }) => fmt(useCountUp(n));
+
 export const Stat = ({ n, text, main }) => (
-  <div className={main ? "stat main" : "stat"}><b>{fmt(n)}</b><span>{text}</span></div>
+  <div className={main ? "stat main" : "stat"}><b><CountUp n={n} /></b><span>{text}</span></div>
 );
 
 export function PageHead({ title, sub }) {

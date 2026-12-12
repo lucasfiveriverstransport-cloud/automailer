@@ -62,7 +62,7 @@ version for people who prefer typing.
 | `bad_emails.csv` | Every address that failed to send or bounced: date, email, what happened, reason, port, campaign, status |
 | `backup\removed_carriers.csv` | The carrier-list rows taken out, so **Put back** can restore them |
 | `bounce_check.json` | When the inbox was last checked for bounces |
-| `sent_log.csv` | Created on first send: every email sent or failed |
+| `send_log.db` | Every email sent or failed (a SQLite database; **History > Download every email** gives it as a file for Excel). An older `sent_log.csv` is moved in automatically and kept as `backup\sent_log_before_database.csv` |
 | `previews\` | Created on each run: the full recipient list with a status per address |
 
 ## Changing the screen
@@ -84,7 +84,7 @@ with the rebuilt `ui\index.html`.
 
 The GitHub copy has only the program. These stay private, listed in
 `.gitignore`: the carrier lists (`carrier_emails.csv`, `emails_by_port.csv`,
-`*.xlsx`), `sent_log.csv`, `previews\`, `unsubscribes.txt`, `bad_emails.csv`,
+`*.xlsx`), `send_log.db` (and the older `sent_log.csv`), `previews\`, `unsubscribes.txt`, `bad_emails.csv`,
 `bounce_check.json`, `customer_emails.csv`, `replies.json`, `settings.ini`
 (Microsoft and Google app codes), `signature.html`, `backup\`, files attached to templates,
 `unfinished_sends\`, `errors.log` and `customer_link.json` (where your linked customer

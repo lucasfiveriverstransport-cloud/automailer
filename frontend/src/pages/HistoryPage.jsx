@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "../context.js";
-import { api, fmt } from "../lib.js";
-import { PageHead } from "../components/ui.jsx";
+import { api, fmt, saveText } from "../lib.js";
+import { BusyButton, PageHead } from "../components/ui.jsx";
 
 const day = (ts) => ts.replace("T", " ").slice(0, 16);
 
@@ -43,7 +43,12 @@ export default function HistoryPage({ active }) {
             </div>
           )}
         </div>
-        <p className="hint">Every single email is recorded in <code>sent_log.csv</code> in the program folder, which opens in Excel.</p>
+        <div className="actions">
+          <BusyButton busyText="Preparing…" onClick={async () => { const r = await api("/api/history/download"); saveText(r.filename, r.csv); }}>
+            ⬇ Download every email (opens in Excel)
+          </BusyButton>
+        </div>
+        <p className="hint">Every single email sent or failed is recorded, with its time, campaign and result.</p>
       </div>
     </>
   );

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { useApp } from "../context.js";
 import { LANES, fmt } from "../lib.js";
 import { BanIcon, ClockIcon, FileIcon, MailIcon, SendIcon, SlidersIcon, TruckIcon, UsersIcon } from "./Icons.jsx";
@@ -10,6 +11,20 @@ const TABS = [
 
 export default function Sidebar() {
   const { st, tab, showTab, jobs, todaySent } = useApp();
+  const navRef = useRef(null);
+  const [pill, setPill] = useState(null);
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return undefined;
+    const place = () => {
+      const b = nav.querySelector("button.active");
+      setPill(b ? { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight } : null);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [tab]);
   return (
     <aside className="side">
       <div className="brand">
@@ -18,7 +33,9 @@ export default function Sidebar() {
       </div>
       <div className="side-nav">
         <div className="side-label">Menu</div>
-        <nav id="tabs">
+        <nav id="tabs" ref={navRef} className={pill ? "has-pill" : ""}>
+          {pill && <span className="nav-pill" aria-hidden="true"
+            style={{ transform: `translate(${pill.x}px, ${pill.y}px)`, width: pill.w, height: pill.h }} />}
           {TABS.map(([name, text, Icon]) => (
             <button key={name} type="button" className={tab === name ? "active" : ""} onClick={() => showTab(name)}>
               <Icon />{text}
@@ -51,7 +68,7 @@ function SideJobs({ jobs }) {
             <div className="top"><span className="dot" /><span>{lane === "carriers" ? "Carriers" : "Customers"}</span>
               <b>{`${fmt(done)} / ${fmt(j.total)}`}</b></div>
             <div className="mini-bar"><div style={{ width: (j.total ? Math.round(100 * done / j.total) : 0) + "%" }} /></div>
-            <small>{j.paused ? `Paused at ${j.paused_at}` : "Sending…"}</small>
+            <small>{j.paused ? `Paused at ${j.paused_at}` : j.waiting ? "Waiting for the internet…" : "Sending…"}</small>
           </button>
         );
       })}

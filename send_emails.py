@@ -19,7 +19,7 @@ Run these from this folder:
 
 Built-in safety: dry run by default, one email per address (never a big CC list),
 a pause between emails, a daily cap, unsubscribes.txt is always respected, and
-sent_log.csv records every send, so re-running never emails the same person twice
+send_log.db records every send, so re-running never emails the same person twice
 for the same campaign (an interrupted run simply continues where it stopped).
 """
 import argparse

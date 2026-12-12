@@ -33,7 +33,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "10"
+APP_VERSION = "12"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -127,9 +127,9 @@ def _drop_unfinished(lane):
 
 
 def _tried_since(state):
-    """{email: status} for the addresses this send already sent to or tried (from sent_log.csv)."""
-    return {r["email"]: r["status"] for r in mailer.read_log()
-            if r["campaign"] == state["campaign"] and r["timestamp"] >= state["started"]}
+    """{email: status} for the addresses this send already sent to or tried (from the send log)."""
+    return {r["email"]: r["status"] for r in mailer.read_log("WHERE campaign = ? AND timestamp >= ?",
+                                                             (state["campaign"], state["started"]))}
 
 
 def load_unfinished():
@@ -146,7 +146,7 @@ def load_unfinished():
             "failed": len(tried) - sent, "lines": [], "running": False, "interrupted": True,
             "message": "Carrier Mailer was closed before this send finished.", "error": "",
             "left": max(state["total"] - len(tried), 0), "from": "", "started": state["started"][11:19],
-            "finished": "", "paused": False, "paused_at": "", "stop": threading.Event()}
+            "finished": "", "paused": False, "paused_at": "", "waiting": "", "stop": threading.Event()}
 
 
 def _public(j):
@@ -231,7 +231,12 @@ def attachments_from(b):
 def run_job(job, plan, client):
     def on_event(kind, msg, n=1):
         with App.lock:
-            job[kind] += n
+            if kind in ("sent", "failed"):
+                job[kind] += n
+            elif kind == "waiting":  # no internet: the send waits and carries on by itself
+                job["waiting"] = datetime.now().strftime("%H:%M:%S")
+            elif kind == "online":
+                job["waiting"] = ""
             job["lines"].append(msg)
             del job["lines"][:-200]
 
@@ -242,12 +247,16 @@ def run_job(job, plan, client):
         if job["message"] in ("Finished.", "Stopped by you."):
             _drop_unfinished(job["lane"])  # otherwise it can be carried on with "Continue sending"
     except Exception as e:  # e.g. the sign-in expired in the middle
-        if not isinstance(e, (GraphError, AuthError, mailer.UserError)):
-            log_error(f"send to {job['lane']}")
-        job["error"] = str(e)
+        if isinstance(e, OSError) and mailer.is_offline(e):
+            job["error"] = mailer.OFFLINE + " Then press Continue sending."
+        else:
+            if not isinstance(e, (GraphError, AuthError, mailer.UserError)):
+                log_error(f"send to {job['lane']}")
+            job["error"] = str(e)
     finally:
         job["left"] = max(len(plan["todo"]) - job["sent"], 0)  # not emailed yet in this campaign
         job["paused"] = False
+        job["waiting"] = ""
         job["running"] = False
         job["finished"] = datetime.now().strftime("%H:%M:%S")
         App.check_wake.set()  # record any failed addresses right away
@@ -471,14 +480,14 @@ def _start_job(plan, b, files, started=None):
     started: when carrying on, the original send's start (its saved state is kept as it is)."""
     _check_sendable(plan)
     lane, n = plan["lane"], len(plan["batch"])
-    mailer.SendLog().close()  # fail now (in plain words) if sent_log.csv is locked by Excel
+    mailer.SendLog().close()  # fail now (in plain words) if the send log cannot be opened
     client = mailer.make_client()
     who, _ = client.me()  # fail now, not after starting, if the sign-in is missing
     job = {"id": uuid.uuid4().hex[:8], "campaign": plan["campaign"], "port": " + ".join(plan["ports"])[:200],
            "audience": plan["audience"], "lane": lane,
            "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
-           "finished": "", "paused": False, "paused_at": "", "stop": threading.Event(),
+           "finished": "", "paused": False, "paused_at": "", "waiting": "", "stop": threading.Event(),
            "bcc_size": plan["bcc_size"], "importance": plan["importance"]}
     with App.lock:  # check again: the other task may have started since the preview
         if (old := App.jobs.get(lane)) and old["running"]:
@@ -625,6 +634,10 @@ def api_settings(h, q, b):
 
 def api_history(h, q, b):
     return {"campaigns": mailer.history()}
+
+
+def api_history_download(h, q, b):
+    return {"filename": f"sent_emails {datetime.now():%Y-%m-%d}.csv", "csv": mailer.log_csv()}
 
 
 def api_unsub_get(h, q, b):
@@ -989,6 +1002,7 @@ ROUTES = {
     ("POST", "/api/logout"): api_logout,
     ("POST", "/api/settings"): api_settings,
     ("GET", "/api/history"): api_history,
+    ("GET", "/api/history/download"): api_history_download,
     ("GET", "/api/unsubscribes"): api_unsub_get,
     ("POST", "/api/unsubscribes"): api_unsub_add,
     ("GET", "/api/bad-emails"): api_bad_get,
@@ -1090,6 +1104,8 @@ class Handler(BaseHTTPRequestHandler):
         except GraphError as e:
             self._reply(502, {"error": f"The mail service said: {e}"})
         except Exception as e:
+            if isinstance(e, OSError) and mailer.is_offline(e):  # Wi-Fi off, or just woke up: not a bug
+                return self._reply(503, {"error": mailer.OFFLINE})
             traceback.print_exc()
             log_error(f"{method} {path}")
             self._reply(500, {"error": f"Something went wrong: {e}. The details were saved in errors.log."})
