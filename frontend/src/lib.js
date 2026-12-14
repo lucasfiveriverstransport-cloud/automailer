@@ -1,6 +1,6 @@
 // Small helpers shared by every screen.
 
-export const APP_VERSION = "12"; // must match APP_VERSION in web_app.py
+export const APP_VERSION = "13"; // must match APP_VERSION in web_app.py
 export const SIG = "__signature__"; // the editor's name for "My signature"
 export const BUILTIN = ["port", "service", "name", "email", "company", "first_name", "city", "group", "signature"];
 // Two sends can run at the same time: one to carriers and one to customers.
@@ -21,6 +21,11 @@ export const label = (f) => {
 };
 export const plural = (n, one, many) => (n === 1 ? one : many);
 
+// App.jsx listens here: "closed" (the program does not answer), "restarted" (it was started again, so this page's
+// key is no longer valid) or "" (fine)
+let onLine = () => {};
+export const onConnection = (fn) => { onLine = fn; };
+
 export async function api(path, { method = "GET", body, raw, headers = {} } = {}) {
   const opts = { method, headers: { "X-Api-Token": TOKEN, ...headers } };
   if (raw !== undefined) opts.body = raw;
@@ -32,8 +37,10 @@ export async function api(path, { method = "GET", body, raw, headers = {} } = {}
   try {
     res = await fetch(path, opts);
   } catch {
+    onLine("closed");
     throw new Error("Cannot reach Carrier Mailer. Is its black window still open?");
   }
+  onLine(res.status === 403 ? "restarted" : "");
   let data = {};
   try { data = await res.json(); } catch { /* not JSON */ }
   if (!res.ok) {

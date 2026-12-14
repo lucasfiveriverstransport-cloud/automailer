@@ -20,7 +20,8 @@ from email.utils import formataddr
 from html import unescape
 from pathlib import Path
 
-from outlook_graph import TOKEN_FILE, TOKEN_LOCK, AuthError, GraphError, loopback_signin, pkce_pair
+from outlook_graph import (TOKEN_FILE, TOKEN_LOCK, AuthError, GraphError, loopback_signin, open_signin, pkce_pair,
+                           read_reply, signin_refused)
 
 SCOPES = "openid email profile https://www.googleapis.com/auth/gmail.send"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -114,8 +115,7 @@ class GmailClient:
         req = urllib.request.Request(TOKEN_URL, data=body,
                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                tok = json.load(r)
+            tok = open_signin(req)
         except urllib.error.HTTPError as e:
             try:
                 err = json.loads(e.read() or b"{}")
@@ -196,7 +196,7 @@ class GmailClient:
                 return self._token_request({"grant_type": "refresh_token",
                                             "refresh_token": tok["refresh_token"]})["access_token"]
             except (GraphError, KeyError) as e:
-                raise AuthError(f"Your Google sign-in has expired ({e}). Please sign in again.") from None
+                raise signin_refused(e, "Google") from None
 
     # ------------------------------------------------------------ API calls
     def _call(self, url, data=None, content_type="application/json"):
@@ -206,8 +206,7 @@ class GmailClient:
         req = urllib.request.Request(url, data=data, method="POST" if data is not None else "GET", headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
-                body = r.read()
-                return json.loads(body) if body else None
+                return read_reply(r)
         except urllib.error.HTTPError as e:
             raw = e.read()
             reason = ""

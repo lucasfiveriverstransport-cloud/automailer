@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppContext } from "./context.js";
-import { APP_VERSION, api, fmt, runningLanes } from "./lib.js";
+import { APP_VERSION, api, fmt, onConnection, runningLanes } from "./lib.js";
 import Sidebar from "./components/Sidebar.jsx";
 import Toast from "./components/Toast.jsx";
 import SetupChecklist from "./components/SetupChecklist.jsx";
@@ -27,8 +27,12 @@ export default function App() {
   const [signals, setSignals] = useState({ preview: 0, list: 0, customers: 0, templates: 0, campaigns: 0 });
   const [sendRequest, setSendRequest] = useState(null);     // e.g. "follow up on this campaign" from History
   const [editorRequest, setEditorRequest] = useState(null); // "open this template" from the Send page
+  const [conn, setConn] = useState("");         // "closed" or "restarted" when the program does not answer this page
+  const [loadErr, setLoadErr] = useState("");   // why the first load did not work (it is tried again by itself)
   const todayBase = useRef({});
   const loginTimer = useRef(null);
+  const misses = useRef(0);
+  const load = useRef({ at: 0, ok: false, busy: false, offline: false });  // how the last /api/state went
 
   const toast = useCallback((text, err = false) => setToastMsg({ text, err, id: Date.now() + Math.random() }), []);
   const guard = useCallback((fn) => async (...args) => {
@@ -37,7 +41,17 @@ export default function App() {
   const bump = useCallback((name) => setSignals((s) => ({ ...s, [name]: s[name] + 1 })), []);
 
   const refresh = useCallback(async () => {
-    const s = await api("/api/state");
+    load.current = { ...load.current, at: Date.now(), busy: true };
+    let s;
+    try {
+      s = await api("/api/state");
+      load.current = { at: Date.now(), ok: true, busy: false, offline: !!s.user_offline };
+      setLoadErr("");
+    } catch (e) {
+      load.current = { ...load.current, at: Date.now(), ok: false, busy: false };
+      setLoadErr(e.message);
+      throw e;
+    }
     s.provider = s.provider || "microsoft";
     s.provider_name = s.provider_name || "Microsoft";
     s.services_all = s.services_all || [];
@@ -82,8 +96,30 @@ export default function App() {
     }, 2000);
   }, [refresh, toast, bump]);
 
+  // one missed answer can be a hiccup; two in a row mean the program is closed
+  useEffect(() => {
+    onConnection((state) => {
+      misses.current = state === "closed" ? misses.current + 1 : 0;
+      if (state !== "closed" || misses.current >= 2) setConn(state);
+    });
+    return () => onConnection(() => {});
+  }, []);
+
   // first load
-  useEffect(() => { refresh().catch((e) => toast(e.message, true)); }, [refresh, toast]);
+  useEffect(() => { refresh().catch(() => {}); }, [refresh]);
+  // keep the page up to date by itself: every few seconds while something is wrong, else once a minute (so "sent
+  // today" starts again after midnight), and straight away when you come back to a page that was left open
+  useEffect(() => {
+    const look = () => {
+      const l = load.current;
+      if (document.hidden || l.busy) return;
+      if (Date.now() - l.at >= (!l.ok ? 3000 : l.offline ? 6000 : 60000)) refresh().catch(() => {});
+    };
+    const t = setInterval(look, 1500);
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("focus", look);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", look); window.removeEventListener("focus", look); };
+  }, [refresh]);
   useEffect(() => () => loginTimer.current && clearInterval(loginTimer.current), []);
 
   // while a send runs, ask for its progress every 1.5 seconds
@@ -111,14 +147,19 @@ export default function App() {
     return () => clearInterval(t);
   }, [runningKey, refresh, bump, toast]);
 
+  // when the program is closed, its sends are not running any more, whatever the last answer said
+  const shownJobs = useMemo(() => (!conn ? jobs : Object.fromEntries(Object.entries(jobs || {}).map(([lane, j]) => [lane,
+    j.running ? { ...j, running: false, resumable: false, interrupted: true, closed: true,
+      left: Math.max(j.total - j.sent - j.failed, 0) } : j]))), [jobs, conn]);
+
   // the browser tab shows how sending is going, so it can be seen from another tab
   useEffect(() => {
-    const run = Object.values(jobs || {}).filter((j) => j.running);
+    const run = Object.values(shownJobs || {}).filter((j) => j.running);
     if (!run.length) { document.title = "Carrier Mailer"; return; }
     const total = run.reduce((n, j) => n + j.total, 0), done = run.reduce((n, j) => n + j.sent + j.failed, 0);
     const word = run.every((j) => j.paused) ? "Paused" : "Sending";
     document.title = `${word} ${total ? Math.round((100 * done) / total) : 0}% · Carrier Mailer`;
-  }, [jobs]);
+  }, [shownJobs]);
 
   // a file dropped outside a drop area would make the browser open it and leave this page
   useEffect(() => {
@@ -139,7 +180,7 @@ export default function App() {
   }, [st, jobs]);
 
   const ctx = {
-    st, refresh, jobs, setJobs, todaySent, tab, showTab, scrollToId, toast, guard, signals, bump,
+    st, refresh, jobs: shownJobs, setJobs, todaySent, tab, showTab, scrollToId, toast, guard, signals, bump,
     sendRequest, editorRequest, followUp, openTemplate, bad, setBad, loadBad, startLogin,
   };
 
@@ -147,6 +188,30 @@ export default function App() {
     <AppContext.Provider value={ctx}>
       <Sidebar />
       <main>
+        {conn === "closed" && (
+          <div id="closedNotice" className="notice err" style={{ fontSize: 16 }}>
+            <b>Carrier Mailer is not running. </b>
+            Its black window was closed. Double-click "Start Carrier Mailer.bat" to start it again. A send that was running is not
+            lost: press Continue sending after that.
+          </div>
+        )}
+        {conn === "restarted" && (
+          <div id="reloadNotice" className="notice warn" style={{ fontSize: 16 }}>
+            <b>Carrier Mailer was started again, so this page is out of date. </b>
+            Anything you typed here and did not save has to be typed again.{" "}
+            <button className="btn small primary" type="button" onClick={() => window.location.reload()}>Reload this page</button>
+          </div>
+        )}
+        {!st && !conn && loadErr && (
+          <div id="loadNotice" className="notice err"><b>The page could not be loaded yet (it keeps trying). </b>{loadErr}</div>
+        )}
+        {st && !conn && st.user_offline && (
+          <div id="offlineNotice" className="notice warn">
+            <b>{`📶 Can't reach ${st.provider_name} right now. `}</b>
+            The Wi-Fi may be off, or the laptop has just woken up. It tries again by itself every few seconds; you do not need to
+            sign in again.
+          </div>
+        )}
         {st && st.version !== APP_VERSION && (
           <div id="restartNotice" className="notice err" style={{ fontSize: 16 }}>
             <b>Carrier Mailer was updated, but the old version is still running. </b>

@@ -4,7 +4,7 @@ import { api, fmt, saveText, uploadHeaders } from "../lib.js";
 import { BusyButton, DropZone, Notice, PageHead, Stat, Steps } from "../components/ui.jsx";
 import { CountTable } from "./CarrierListPage.jsx";
 
-export default function CustomerListPage() {
+export default function CustomerListPage({ active }) {
   const { st, refresh, toast, bump } = useApp();
   const [check, setCheck] = useState(null);
   const [reading, setReading] = useState(null);
@@ -14,10 +14,10 @@ export default function CustomerListPage() {
   const link = st ? st.customer_link : null;
   const linkPath = link ? link.path : "";
   useEffect(() => {
-    if (!linkPath) return undefined;
-    const t = setInterval(() => { refresh().catch(() => {}); }, 6000);
+    if (!linkPath || !active) return undefined;
+    const t = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 6000);
     return () => clearInterval(t);
-  }, [linkPath, refresh]);
+  }, [linkPath, active, refresh]);
   const linkRead = link ? link.read_at + link.customers : "";
   useEffect(() => { if (linkRead) bump("customers"); }, [linkRead, bump]);
   if (!st) return head;

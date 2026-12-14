@@ -21,6 +21,7 @@ function sendBlocker(p, st, jobs) {
     return jobs[p.lane].paused
       ? `A send to ${p.lane} is paused (${LANES[p.lane]}). Press Continue sending or Stop there first.`
       : `A send to ${p.lane} is already running (${LANES[p.lane]}). Wait for it to finish or press Stop there.`;
+  if (!st.user && st.user_offline) return `${st.provider_name} cannot be reached right now. Check the Wi-Fi; this page tries again by itself.`;
   if (!st.user) return `Sign in to ${st.provider_name} first (Settings tab).`;
   if (p.problems.length) return "Fix the problems listed above first.";
   if (!p.to_send && p.already && !p.resend && !p.later_cap)

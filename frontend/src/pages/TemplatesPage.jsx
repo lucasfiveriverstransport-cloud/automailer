@@ -169,6 +169,7 @@ OK replaces it. Cancel keeps it, so you can choose another name.`)) {
   const addFiles = guard(async (list) => {
     let latest = null;
     for (const file of list) {
+      if (file.size > 3 * 1024 * 1024) throw new Error(`${file.name} is too big: attachments must add up to 3 MB or less.`);
       const r = await api(`/api/template-file?name=${encodeURIComponent(loaded)}`, { method: "POST", raw: file, headers: uploadHeaders(file) });
       latest = r.files;
     }

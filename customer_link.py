@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import customers
+import extract_emails
 import mailer
 
 HERE = Path(__file__).resolve().parent
@@ -42,7 +43,7 @@ def load():
 def _save(link):
     tmp = LINK_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(link, indent=2), encoding="utf-8")
-    tmp.replace(LINK_FILE)
+    extract_emails.swap_in(tmp, LINK_FILE)
 
 
 def check_path(text):
@@ -146,8 +147,8 @@ def _apply(link, summary, force, also_replace=()):
     owned = {g.casefold() for g in link["groups"]} | {g.casefold() for g in also_replace}
     try:
         current = customers.load_current()
-    except customers.ListError:
-        current = []
+    except customers.ListError as e:  # not read: going on would lose the groups that are not linked
+        raise _Busy(str(e)) from None
     before = len({r["email"] for r in current if r["group"].casefold() in owned})
     after = len({r["email"] for r in records})
     if not force and before >= 20 and after < before * BIG_DROP:
@@ -161,8 +162,8 @@ def _apply(link, summary, force, also_replace=()):
     else:
         try:
             result = customers.write_list(final)
-        except customers.ListError as e:
-            raise mailer.UserError(str(e)) from None
+        except customers.ListError as e:  # usually the list is open in Excel: tried again at the next check
+            raise _Busy(str(e)) from None
     added_dnd = []
     if link.get("add_dnd") and dnd:
         added_dnd, _ = mailer.add_unsubscribes(" ".join(sorted(dnd)), note=f"Marked DND in {Path(link['path']).name}")

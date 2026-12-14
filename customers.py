@@ -309,11 +309,15 @@ def clean_group(name):
 def load_current():
     if not DATA.exists():
         return []
+    return read_saved(DATA)
+
+
+def read_saved(path):
+    """The rows of customer_emails.csv, or of a backup of it. Raises ListError."""
     try:
-        with DATA.open(encoding="utf-8-sig", newline="") as f:
-            return [{k: _one_line(r.get(k)) for k in FIELDS} for r in csv.DictReader(f)]
-    except PermissionError:
-        raise ListError(f"{DATA.name} is open in another program. Close it and try again.") from None
+        return [{k: _one_line(r.get(k)) for k in FIELDS} for r in xe.read_table(path, need=("group", "email"))]
+    except xe.ListError as e:
+        raise ListError(str(e)) from None
 
 
 def merge(old, new):
@@ -367,7 +371,7 @@ def write_list(records, backup=True):
             w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
             w.writeheader()
             w.writerows({k: _cell(r.get(k) or "") if k != "email" else r["email"] for k in FIELDS} for r in records)
-        tmp.replace(DATA)
+        xe.swap_in(tmp, DATA)
     except PermissionError:
         tmp.unlink(missing_ok=True)
         raise ListError(f"Could not save the customer list because {DATA.name} is open in Excel. "

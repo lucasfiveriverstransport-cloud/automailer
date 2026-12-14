@@ -12,7 +12,7 @@ export default function SetupChecklist() {
           : "Add your carrier list (Carrier list tab) or customer list (Customer list tab): an Excel or CSV file.", "list"],
     [st.ids_ok, st.ids_ok ? `${st.provider_name} app connected.`
       : `Connect the ${st.provider_name} app: paste its two codes in Settings (one time).`, "settings"],
-    [!!st.user, st.user ? `Signed in as ${st.user.email}.` : `Sign in to ${st.provider_name} (Settings tab).`, "settings"],
+    [!!st.user || st.user_offline, st.user ? `Signed in as ${st.user.email}.` : st.user_offline ? "Sign-in: checked again when the internet is back." : `Sign in to ${st.provider_name} (Settings tab).`, "settings"],
     [st.templates_ready.length > 0, st.templates_ready.length ? "An email template is ready."
       : "Put your details into an email template (Templates & signature tab).", "templates"],
   ];

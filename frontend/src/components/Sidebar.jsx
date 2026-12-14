@@ -96,6 +96,8 @@ function Account({ st, onClick }) {
     title = `Signed in as ${st.user.email}. Click for Settings.`;
   } else if (st && st.login.running) {
     name = "Signing in…"; line = "Finish in the browser window";
+  } else if (st && st.user_offline) {
+    name = "No connection"; line = "Trying again by itself…"; title = `${st.provider_name} cannot be reached right now`;
   } else if (st) {
     initial = "!"; name = "Not signed in"; line = `Click to sign in to ${st.provider_name}`; title = "Open Settings to sign in";
   }

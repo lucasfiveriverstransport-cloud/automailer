@@ -127,13 +127,19 @@ export default function JobCard({ lane, job, onHide }) {
             "Continue sending carries on with them, with the same email, files and settings. Anyone already emailed is skipped."}
         </Notice>
       )}
-      {!job.running && !job.resumable && job.left > 0 && (
+      {job.closed && (
+        <Notice kind="warn">
+          {`Carrier Mailer was closed while this send was going. ${fmt(job.left)} ${nounFor(job.audience || "carriers", job.left)} ` +
+            "still to go: start Carrier Mailer again and press Continue sending. Anyone already emailed is skipped."}
+        </Notice>
+      )}
+      {!job.running && !job.closed && !job.resumable && job.left > 0 && (
         <Notice kind="info">
           {`${fmt(job.left)} ${nounFor(job.audience || "carriers", job.left)} in this campaign have not been emailed yet. ` +
             "Preview and send again (on another day if today's limit is used up). Anyone already emailed is skipped automatically."}
         </Notice>
       )}
-      {!job.running && !job.error && !(job.left > 0) && <Notice kind="ok">Everyone in this campaign has been emailed.</Notice>}
+      {!job.running && !job.closed && !job.resumable && !job.error && !(job.left > 0) && <Notice kind="ok">Everyone in this campaign has been emailed.</Notice>}
       {lines > 0 && (
         <details open={logOpen} onToggle={(e) => setLogOpen(e.currentTarget.open)}>
           <summary>{`Show each email (${fmt(lines)})`}</summary>

@@ -64,6 +64,7 @@ export default function SendPage() {
   const [preview, setPreview] = useState(null);         // { data, req } once Preview was pressed
   const [hiddenJobs, setHiddenJobs] = useState({});
   const attachInput = useRef(null);
+  const campaignsRef = useRef([]);                      // the same list, for the moment right after it was loaded
 
   const templates = st ? st.templates : [];
   const ports = st ? st.ports : [];
@@ -127,6 +128,7 @@ export default function SendPage() {
     if (!list || force) {
       list = (await api("/api/campaigns")).campaigns;
       setCampaigns(list);
+      campaignsRef.current = list;
     }
     let c = want ?? fuCampaign;
     if (!list.some((x) => x.campaign === c)) c = list.length ? list[0].campaign : "";
@@ -135,7 +137,8 @@ export default function SendPage() {
   }, [campaigns, fuCampaign]);
 
   const pickFollowTemplate = (c) => {
-    const want = /^customer/i.test(c) ? "customer_follow_up" : "follow_up";
+    const info = campaignsRef.current.find((x) => x.campaign === c);
+    const want = (info?.to_customers ?? /^customer/i.test(c)) ? "customer_follow_up" : "follow_up";
     if (templates.includes(want)) setTemplate(want);
   };
 

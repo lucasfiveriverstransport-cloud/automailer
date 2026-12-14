@@ -33,7 +33,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "12"
+APP_VERSION = "13"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -55,32 +55,66 @@ class App:
     jobs = {}                                # lane ("carriers"/"customers") -> its current/last send
     login = {"running": False, "error": ""}
     who = None                               # {"email", "name"} once known
-    who_checked = False
+    who_checked = False                      # True: asked, and the answer is final until you sign in again
+    who_offline = False                      # True: could not ask (no internet): asked again by itself
+    who_tried = 0.0                          # when that was (time.monotonic)
+    who_lock = threading.Lock()
+    unfinished_read = False                  # True once the cut-off sends were looked up after the start
     attachments = {}                         # id -> {"name", "data"}
     check = {"running": False, "time": "", "message": "", "error": ""}  # last failed/bounced check
+    checked_ok = ""                          # when a check last worked (check["time"] is also set when one fails)
     check_wake = threading.Event()           # set to run the automatic check now (e.g. after a send)
     pending_list = None                      # an uploaded carrier file waiting for "Use this list"
     pending_customers = None                 # an uploaded customer file waiting to be added
 
 
 # ------------------------------------------------------------------ helpers
+ASK_AGAIN_AFTER = 5  # seconds before asking again who is signed in, when there was no internet
+
+
+def _who_known():
+    return bool(App.who or App.who_checked or App.login["running"]
+                or (App.who_offline and time.monotonic() - App.who_tried < ASK_AGAIN_AFTER))
+
+
 def current_user():
-    """Who is signed in, or None. Asks Microsoft/Google once, then remembers."""
-    if App.who or App.who_checked or App.login["running"]:
+    """Who is signed in, or None. Asks Microsoft/Google once, then remembers. With no internet (the laptop has
+    just woken up) App.who_offline is set and it is asked again later, so nobody has to sign in again."""
+    if _who_known() or not App.who_lock.acquire(timeout=10):  # two pages opened at once: only one asks
         return App.who
-    App.who_checked = True
-    s = mailer.load_settings()
-    if not mailer.ids_ok(s):
-        return None
     try:
-        client = mailer.make_client(s)
-        if not client.has_token():
-            return None
-        email, name = client.me()
-        App.who = {"email": email, "name": name}
-    except (AuthError, GraphError, OSError):
-        App.who = None
-    return App.who
+        if _who_known():
+            return App.who
+        s = mailer.load_settings()
+        offline = False
+        if mailer.ids_ok(s):
+            try:
+                client = mailer.make_client(s)
+                if client.has_token():
+                    email, name = client.me()
+                    App.who = {"email": email, "name": name}
+            except AuthError:
+                pass
+            except Exception as e:
+                # busy (429, 5xx) and network problems pass by themselves; any other refusal is final
+                offline = bool(mailer.network_problem(e)) or (
+                    isinstance(e, GraphError) and (e.status == 429 or e.status >= 500))
+                if not offline and not isinstance(e, (GraphError, OSError)):
+                    raise
+        App.who_checked, App.who_offline, App.who_tried = not offline, offline, time.monotonic()
+        return App.who
+    finally:
+        App.who_lock.release()
+
+
+def forget_user(checked=False):
+    """Ask again who is signed in the next time the page wants to know (checked=True: nobody is)."""
+    App.who, App.who_checked, App.who_offline = None, checked, False
+
+
+def plain_error(e):
+    """What to show for a problem with the mail service or the network."""
+    return mailer.network_problem(e) or (f"The mail service said: {e}" if isinstance(e, GraphError) else str(e))
 
 
 def log_error(where):
@@ -111,34 +145,61 @@ def _save_unfinished(lane, b, plan, files, started):
     state = {"request": req, "files": names, "campaign": plan["campaign"], "lane": lane,
              "audience": plan["audience"], "port": " + ".join(plan["ports"])[:200], "total": len(plan["batch"]),
              "started": started}
-    (folder / "send.json").write_text(json.dumps(state, indent=1), encoding="utf-8")
+    tmp = folder / "send.tmp"
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    extract_emails.swap_in(tmp, folder / "send.json")
 
 
 def _load_unfinished(lane):
+    """What was saved about a cut-off send, or None (nothing saved, or the file is damaged)."""
     try:
         state = json.loads((UNFINISHED / lane / "send.json").read_text(encoding="utf-8"))
-        return state if isinstance(state, dict) and state.get("lane") == lane else None
     except (OSError, ValueError):
         return None
+    ok = (isinstance(state, dict) and state.get("lane") == lane and isinstance(state.get("request"), dict)
+          and isinstance(state.get("total"), int) and all(isinstance(state.get(k), str) for k in ("campaign", "started")))
+    return state if ok else None
 
 
 def _drop_unfinished(lane):
     shutil.rmtree(UNFINISHED / lane, ignore_errors=True)
 
 
+def _forget_unfinished(lane):
+    """There is nothing left to continue, or you chose not to: the "Not finished" card goes away too."""
+    _drop_unfinished(lane)
+    with App.lock:
+        j = App.jobs.get(lane)
+        if j and not j["running"] and j.get("interrupted"):
+            del App.jobs[lane]
+
+
 def _tried_since(state):
     """{email: status} for the addresses this send already sent to or tried (from the send log)."""
-    return {r["email"]: r["status"] for r in mailer.read_log("WHERE campaign = ? AND timestamp >= ?",
-                                                             (state["campaign"], state["started"]))}
+    return mailer.tried_in(state["campaign"], state["started"])
 
 
 def load_unfinished():
-    """At start-up: show sends that were cut off when Carrier Mailer was closed, ready to continue."""
+    """At start-up: show sends that were cut off when Carrier Mailer was closed, ready to continue. When the send
+    log cannot be read at that moment, it is tried again each time the page asks for its data."""
+    try:
+        _load_unfinished_jobs()
+        App.unfinished_read = True
+    except Exception as e:  # never a reason not to start
+        if not isinstance(e, mailer.UserError):
+            log_error("looking up unfinished sends")
+        print(f"Unfinished sends could not be looked up yet: {e}")
+
+
+def _load_unfinished_jobs():
     for lane in LANES:
         state = _load_unfinished(lane)
         if not state or lane in App.jobs:
             continue
         tried = _tried_since(state)
+        if len(tried) >= state["total"]:  # closed right after the last email: nothing is left to do
+            _drop_unfinished(lane)
+            continue
         sent = sum(1 for s in tried.values() if s == "sent")
         App.jobs[lane] = {
             "id": "resume-" + uuid.uuid4().hex[:6], "campaign": state["campaign"], "port": state.get("port", ""),
@@ -228,7 +289,8 @@ def attachments_from(b):
     return files
 
 
-def run_job(job, plan, client):
+def run_job(job, plan, client, rest=0):
+    """Send plan in the background. rest: people of a continued send who do not fit in today's limit any more."""
     def on_event(kind, msg, n=1):
         with App.lock:
             if kind in ("sent", "failed"):
@@ -243,18 +305,30 @@ def run_job(job, plan, client):
     try:
         res = mailer.send_batch(plan, client, on_event=on_event, should_stop=job["stop"].is_set,
                                 is_paused=lambda: job["paused"])
-        job["message"] = res["stopped"] or "Finished."
+        if not res["stopped"] and rest:
+            job["message"] = (f"Today's limit is reached: {rest:,} more to go in this send. Press Continue sending "
+                              "tomorrow (or raise the limit in Settings).")
+        else:
+            job["message"] = res["stopped"] or "Finished."
         if job["message"] in ("Finished.", "Stopped by you."):
             _drop_unfinished(job["lane"])  # otherwise it can be carried on with "Continue sending"
     except Exception as e:  # e.g. the sign-in expired in the middle
-        if isinstance(e, OSError) and mailer.is_offline(e):
-            job["error"] = mailer.OFFLINE + " Then press Continue sending."
+        if mailer.network_problem(e):
+            job["error"] = mailer.network_problem(e) + " Then press Continue sending."
         else:
-            if not isinstance(e, (GraphError, AuthError, mailer.UserError)):
+            if isinstance(e, AuthError):
+                forget_user()  # the page shows "Not signed in", with the button to sign in again
+            elif not isinstance(e, (GraphError, mailer.UserError)):
                 log_error(f"send to {job['lane']}")
             job["error"] = str(e)
     finally:
         job["left"] = max(len(plan["todo"]) - job["sent"], 0)  # not emailed yet in this campaign
+        try:
+            state = _load_unfinished(job["lane"])
+            if state:  # it can be continued: count the people of this send only, as Continue will
+                job["left"] = max(state["total"] - len(_tried_since(state)), 0)
+        except Exception:
+            log_error("counting who is left")
         job["paused"] = False
         job["waiting"] = ""
         job["running"] = False
@@ -303,11 +377,11 @@ def run_check(full=False):
                         "from your Inbox to Deleted Items.")
             if res["clear_failed"]:
                 msg += f" {res['clear_failed']} bounce email(s) could not be moved; they are still in your Inbox."
-        App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message=msg, error=res["problem"])
+        App.checked_ok = datetime.now().strftime("%b %d, %H:%M")
+        App.check.update(time=App.checked_ok, message=msg, error=res["problem"])
         return res
     except Exception as e:
-        err = f"Microsoft said: {e}" if isinstance(e, GraphError) else str(e)
-        App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message="", error=err)
+        App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message="", error=plain_error(e))
         raise
     finally:
         App.check["running"] = False
@@ -322,14 +396,17 @@ def auto_check_loop():
             run_check()
         except (mailer.UserError, GraphError, AuthError):
             pass  # shown on the screen through App.check
-        except Exception:
-            log_error("automatic bounce check")
+        except Exception as e:
+            if not mailer.network_problem(e):  # the Wi-Fi being off is not a bug: the next check tries again
+                log_error("automatic bounce check")
         App.check_wake.wait(CHECK_MINUTES * 60)
 
 
 # ------------------------------------------------------------------ API
 def api_state(h, q, b):
     s = mailer.load_settings()
+    if not App.unfinished_read:
+        load_unfinished()
     templates = mailer.list_templates()
     ready = []
     for name in templates:
@@ -346,6 +423,7 @@ def api_state(h, q, b):
         "provider": s["provider"], "provider_name": "Google" if s["provider"] == "google" else "Microsoft",
         "ids_ok": mailer.ids_ok(s),
         "user": current_user(),
+        "user_offline": not App.who and (App.who_offline or App.who_lock.locked()),  # locked: still asking
         "login": dict(App.login),
         "templates": templates,
         "templates_ready": ready,
@@ -359,7 +437,7 @@ def api_state(h, q, b):
         "customers": None, "customer_groups": [], "customers_error": "",
         "can_undo_customers": customers.latest_backup() is not None,
         "customer_link": customer_link.status(),
-        "replies_checked": App.check["time"] if mail_reader_ok(s) else "",
+        "replies_checked": App.checked_ok if mail_reader_ok(s) else "",
     }
     if out["user"]:
         out["can_read_mail"] = mailer.make_client(s).can_read_mail()
@@ -424,7 +502,7 @@ def api_preview(h, q, b):
         "lane": plan["lane"], "reserved": plan["reserved"], "running": running_lanes(),
         "importance": plan["importance"], "bcc_size": plan["bcc_size"], "bcc_groups": plan["bcc_groups"],
         "bcc_note": plan["bcc_note"], "sample_bcc": plan["sample_bcc"],
-        "can_check_replies": mail_reader_ok(mailer.load_settings()), "replies_checked": App.check["time"],
+        "can_check_replies": mail_reader_ok(mailer.load_settings()), "replies_checked": App.checked_ok,
         "template": plan["template"]["name"], "html": e["html"],
         "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"], "bad": plan["n_bad"],
         "resend": plan["resend"],
@@ -475,9 +553,10 @@ def _check_sendable(plan):
                                "or today's limit is used up).")
 
 
-def _start_job(plan, b, files, started=None):
+def _start_job(plan, b, files, started=None, rest=0):
     """Start sending plan in its lane. b and files are saved so the send can carry on after a restart;
-    started: when carrying on, the original send's start (its saved state is kept as it is)."""
+    started: when carrying on, the original send's start (its saved state is kept as it is).
+    rest: when carrying on, how many people of that send have to wait for another day's limit."""
     _check_sendable(plan)
     lane, n = plan["lane"], len(plan["batch"])
     mailer.SendLog().close()  # fail now (in plain words) if the send log cannot be opened
@@ -500,7 +579,7 @@ def _start_job(plan, b, files, started=None):
             _save_unfinished(lane, b, plan, files, datetime.now().isoformat(timespec="seconds"))
         except OSError:
             log_error("saving the send so it can carry on after a restart")
-    threading.Thread(target=run_job, args=(job, plan, client), daemon=True).start()
+    threading.Thread(target=run_job, args=(job, plan, client, rest), daemon=True).start()
     return {"jobs": jobs_public(), "lane": lane}
 
 
@@ -527,7 +606,7 @@ def api_resume(h, q, b):
     tried = _tried_since(state)
     left = state["total"] - len(tried)
     if left <= 0:
-        _drop_unfinished(lane)
+        _forget_unfinished(lane)
         raise mailer.UserError("Everyone in that send has already been emailed.")
     files = []
     try:
@@ -537,7 +616,14 @@ def api_resume(h, q, b):
         raise mailer.UserError("A file attached to that send is missing. Preview and send it again instead.") from None
     req = dict(state["request"], campaign=state["campaign"], limit=left)
     plan = plan_from(req, files=files, exclude=tried)
-    return _start_job(plan, req, files, started=state["started"])
+    if not plan["todo"]:  # whoever was left is now on the do-not-email or bounced list, or off your list
+        _forget_unfinished(lane)
+        raise mailer.UserError("Nobody is left to email in that send: the others are on the do-not-email or "
+                               "bounced list, or no longer on your list.")
+    if not plan["batch"]:
+        raise mailer.UserError("Today's limit is used up. Press Continue sending tomorrow, or raise the limit in Settings.")
+    rest = min(left, len(plan["todo"])) - len(plan["batch"])
+    return _start_job(plan, req, files, started=state["started"], rest=rest)
 
 
 def api_resume_forget(h, q, b):
@@ -545,11 +631,7 @@ def api_resume_forget(h, q, b):
     lane = b.get("lane") if isinstance(b, dict) else None
     if lane not in LANES:
         raise mailer.UserError("Say which send to forget.")
-    _drop_unfinished(lane)
-    with App.lock:
-        j = App.jobs.get(lane)
-        if j and not j["running"] and j.get("interrupted"):
-            del App.jobs[lane]
+    _forget_unfinished(lane)
     return {"jobs": jobs_public()}
 
 
@@ -601,10 +683,10 @@ def api_login(h, q, b):
     def run():
         try:
             email, name = client.login(read_mail=read_mail)
-            App.who, App.who_checked = {"email": email, "name": name}, True
+            App.who, App.who_checked, App.who_offline = {"email": email, "name": name}, True, False
             App.login = {"running": False, "error": ""}
         except Exception as e:
-            App.login = {"running": False, "error": str(e)}
+            App.login = {"running": False, "error": plain_error(e)}
 
     threading.Thread(target=run, daemon=True).start()
     return {"started": True}
@@ -615,7 +697,7 @@ def api_logout(h, q, b):
         mailer.make_client().logout()
     except AuthError:
         pass
-    App.who, App.who_checked = None, True
+    forget_user(checked=True)
     return {"ok": True}
 
 
@@ -628,7 +710,7 @@ def api_settings(h, q, b):
                                google_client_secret=b.get("google_client_secret"))
     keys = ("provider", "client_id", "tenant_id", "google_client_id", "google_client_secret")
     if any(old[k] != new[k] for k in keys):
-        App.who, App.who_checked = None, False
+        forget_user()
     return {"ok": True}
 
 
@@ -718,11 +800,8 @@ def api_list_apply(h, q, b):
     with mailer._bad_lock:  # leave out addresses that failed or bounced before
         records, left_out = extract_emails.drop_excluded(records, mailer.blocked_emails())
         final = extract_emails.merge(extract_emails.load_current(), records) if mode == "add" else records
-        try:
-            result = extract_emails.write_lists(final)
-        except extract_emails.ListError as e:
-            raise mailer.UserError(str(e)) from None
         mailer.backup_removed(left_out)  # so "Put back" can restore them
+        result = extract_emails.write_lists(final)
     p = App.pending_list
     if p["raw"].startswith(b"PK") and mode == "replace":
         try:
@@ -745,6 +824,11 @@ def api_list_add_one(h, q, b):
         raise mailer.UserError("Type or choose the port this carrier serves.")
     service = extract_emails.clean_label(b.get("service") or "") or extract_emails.DEFAULT_SERVICE
     name = extract_emails.clean_label(b.get("name") or "")
+    with mailer._bad_lock:  # not while the bounce check is taking addresses off the same list
+        return _list_add_one(email, port, service, name)
+
+
+def _list_add_one(email, port, service, name):
     current = extract_emails.load_current()
     # use the existing spelling of a port/service, so "savannah, ga" joins "Savannah, GA"
     ports = {r["port"].casefold(): r["port"] for r in current}
@@ -757,28 +841,23 @@ def api_list_add_one(h, q, b):
                                "Use Put back on the Bounced & do-not-email tab if that was a mistake.")
     if any((r["port"], r["service"], r["email"]) == (port, service, email) for r in current):
         raise mailer.UserError(f"{email} is already listed under {port} / {service}.")
-    try:
-        extract_emails.write_lists(extract_emails.merge(current, [{"port": port, "service": service,
-                                                                   "email": email, "name": name}]))
-    except extract_emails.ListError as e:
-        raise mailer.UserError(str(e)) from None
+    extract_emails.write_lists(extract_emails.merge(current, [{"port": port, "service": service,
+                                                               "email": email, "name": name}]))
     return {"message": f"Added {email} to {port} ({service})."}
 
 
 def api_list_undo(h, q, b):
-    src = extract_emails.latest_backup()
-    if not src:
-        raise mailer.UserError("There is no earlier version of the carrier list to go back to.")
-    try:
-        with src.open(encoding="utf-8-sig", newline="") as f:
-            records = [{k: (r.get(k) or "").strip() for k in extract_emails.FIELDS} for r in csv.DictReader(f)]
-        with mailer._bad_lock:  # addresses that failed or bounced since then stay off
-            records, left_out = extract_emails.drop_excluded(records, mailer.blocked_emails())
-            extract_emails.write_lists(records, backup=False)
-            mailer.backup_removed(left_out)
-    except extract_emails.ListError as e:
-        raise mailer.UserError(str(e)) from None
-    src.unlink(missing_ok=True)
+    with mailer._bad_lock:
+        src = extract_emails.latest_backup()
+        if not src:
+            raise mailer.UserError("There is no earlier version of the carrier list to go back to.")
+        records = [{k: (r.get(k) or "").strip() for k in extract_emails.FIELDS}
+                   for r in extract_emails.read_table(src, need=("port", "email"))]
+        # addresses that failed or bounced since then stay off
+        records, left_out = extract_emails.drop_excluded(records, mailer.blocked_emails())
+        mailer.backup_removed(left_out)
+        extract_emails.write_lists(records, backup=False)
+        src.unlink(missing_ok=True)
     return {"message": "Went back to the previous carrier list."}
 
 
@@ -908,12 +987,7 @@ def _customers_undo():
     src = customers.latest_backup()
     if not src:
         raise mailer.UserError("There is no earlier version of the customer list to go back to.")
-    with src.open(encoding="utf-8-sig", newline="") as f:
-        records = [{k: (r.get(k) or "").strip() for k in customers.FIELDS} for r in csv.DictReader(f)]
-    try:
-        customers.write_list(records, backup=False)
-    except customers.ListError as e:
-        raise mailer.UserError(str(e)) from None
+    customers.write_list(customers.read_saved(src), backup=False)
     src.unlink(missing_ok=True)
     return {"message": "Went back to the previous customer list."}
 
@@ -1051,6 +1125,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _too_large(self, length):
+        """Say so, then read what the browser is still sending: it only looks at the answer once it is done."""
+        self.close_connection = True
+        self._reply(413, {"error": "That file is too large (over 30 MB)."})
+        self.connection.settimeout(3)
+        try:
+            while length > 0 and (chunk := self.rfile.read(min(length, 1 << 20))):
+                length -= len(chunk)
+        except OSError:
+            pass
+
     def _guard(self):
         if self.headers.get("Host", "") not in ALLOWED_HOSTS:
             self._reply(403, {"error": "Forbidden"})
@@ -1076,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_UPLOAD:
-            return self._reply(413, {"error": "That file is too large."})
+            return self._too_large(length)
         raw = self.rfile.read(length) if length else b""
         if url.path in RAW_BODY_PATHS:
             body = raw
@@ -1096,24 +1181,32 @@ class Handler(BaseHTTPRequestHandler):
         if not route:
             return self._reply(404, {"error": "Not found"})
         try:
-            self._reply(200, route(self, query, body) or {"ok": True})
+            status, out = 200, route(self, query, body) or {"ok": True}
         except mailer.TemplateExists as e:  # the page asks whether to replace it
-            self._reply(409, {"error": str(e), "exists": True})
-        except (mailer.UserError, AuthError) as e:
-            self._reply(400, {"error": str(e)})
+            status, out = 409, {"error": str(e), "exists": True}
+        except (mailer.UserError, AuthError, extract_emails.ListError, customers.ListError) as e:
+            if isinstance(e, AuthError) and App.who:
+                forget_user()  # signed out meanwhile: the page shows it the next time it asks
+            status, out = 400, {"error": str(e)}
         except GraphError as e:
-            self._reply(502, {"error": f"The mail service said: {e}"})
+            status, out = 502, {"error": plain_error(e)}
         except Exception as e:
-            if isinstance(e, OSError) and mailer.is_offline(e):  # Wi-Fi off, or just woke up: not a bug
-                return self._reply(503, {"error": mailer.OFFLINE})
-            traceback.print_exc()
-            log_error(f"{method} {path}")
-            self._reply(500, {"error": f"Something went wrong: {e}. The details were saved in errors.log."})
+            if mailer.network_problem(e):  # Wi-Fi off, or the laptop just woke up: not a bug
+                status, out = 503, {"error": mailer.network_problem(e)}
+            else:
+                traceback.print_exc()
+                log_error(f"{method} {path}")
+                status, out = 500, {"error": f"Something went wrong: {e}. The details were saved in errors.log."}
+        self._reply(status, out)
 
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False  # on Windows, True would let a second copy share the port
     daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # the page was closed before the answer was ready
+            super().handle_error(request, client_address)
 
 
 def main():

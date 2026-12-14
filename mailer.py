@@ -8,12 +8,14 @@ import csv
 import difflib
 import errno
 import html
+import http.client
 import io
 import json
 import re
 import shutil
 import socket
 import sqlite3
+import ssl
 import threading
 import time
 import urllib.error
@@ -224,8 +226,12 @@ daily_cap = {daily_cap}
 
 
 def load_settings():
-    cfg = configparser.ConfigParser()
-    cfg.read(SETTINGS, encoding="utf-8")
+    cfg = configparser.ConfigParser(interpolation=None)  # a % in a value is just a %
+    try:
+        cfg.read(SETTINGS, encoding="utf-8-sig")
+    except (configparser.Error, UnicodeDecodeError) as e:
+        raise UserError("settings.ini is damaged and cannot be read. Fix it in Notepad, or delete it and fill in "
+                        f"the Settings page again. ({str(e).splitlines()[0]})") from None
     try:
         delay = cfg.getfloat("sending", "delay_seconds", fallback=3.0)
         cap = cfg.getint("sending", "daily_cap", fallback=300)
@@ -270,10 +276,15 @@ def save_settings(client_id, tenant_id, daily_cap, delay_seconds, provider=None,
         raise UserError("Daily limit must be between 1 and 10,000.")
     if not MIN_DELAY <= delay_seconds <= 120:
         raise UserError("Pause between emails must be between 2 and 120 seconds.")
-    SETTINGS.write_text(SETTINGS_TEXT.format(provider=provider, client_id=client_id, tenant_id=tenant_id,
-                                             google_client_id=g_id, google_client_secret=g_secret,
-                                             delay_seconds=delay_seconds, daily_cap=daily_cap),
-                        encoding="utf-8")
+    tmp = SETTINGS.with_suffix(".tmp")
+    tmp.write_text(SETTINGS_TEXT.format(provider=provider, client_id=client_id, tenant_id=tenant_id,
+                                        google_client_id=g_id, google_client_secret=g_secret,
+                                        delay_seconds=delay_seconds, daily_cap=daily_cap), encoding="utf-8")
+    try:
+        extract_emails.swap_in(tmp, SETTINGS)
+    except PermissionError:
+        tmp.unlink(missing_ok=True)
+        raise UserError("settings.ini is open in another program. Close it and try again.") from None
     return load_settings()
 
 
@@ -336,25 +347,16 @@ def load_rows(kind="carriers"):
                         'or run: python extract_emails.py "D:\\Carrier List (updated).xlsx"')
     mtime = DATA.stat().st_mtime
     if _rows_cache["mtime"] != mtime:
-        try:
-            with DATA.open(encoding="utf-8-sig", newline="") as f:
-                reader = csv.DictReader(f)
-                if not {"port", "email"} <= set(reader.fieldnames or []):
-                    raise UserError("carrier_emails.csv is not in the expected layout (it needs port and email "
-                                    "columns). Upload your carrier list again on the Carrier list tab.")
-                rows, seen = [], set()
-                for r in reader:
-                    # the file may have been edited by hand in Excel: tidy it up the same way every time
-                    email = (r.get("email") or "").strip().strip("<>").lower()
-                    port = " ".join((r.get("port") or "").split())
-                    service = " ".join((r.get("service") or "").split()) or "General"
-                    if not port or not EMAIL_RE.fullmatch(email) or (port, service, email) in seen:
-                        continue
-                    seen.add((port, service, email))
-                    rows.append({"port": port, "service": service, "email": email,
-                                 "name": " ".join((r.get("name") or "").split())})
-        except PermissionError:
-            raise UserError("carrier_emails.csv is open in another program. Close it and try again.") from None
+        rows, seen = [], set()
+        for r in _read_carriers():
+            # the file may have been edited by hand in Excel: tidy it up the same way every time
+            email = r["email"].strip("<>").lower()
+            port = " ".join(r["port"].split())
+            service = " ".join(r["service"].split()) or "General"
+            if not port or not EMAIL_RE.fullmatch(email) or (port, service, email) in seen:
+                continue
+            seen.add((port, service, email))
+            rows.append({"port": port, "service": service, "email": email, "name": " ".join(r["name"].split())})
         _rows_cache["rows"] = rows
         _rows_cache["mtime"] = mtime
     if not _rows_cache["rows"]:
@@ -657,7 +659,7 @@ def load_unsubscribes():
     if not UNSUB.exists():
         return set()
     found = set()
-    for line in UNSUB.read_text(encoding="utf-8-sig").splitlines():
+    for line in extract_emails.decode_text(UNSUB.read_bytes()).splitlines():
         found.update(e.lower() for e in EMAIL_RE.findall(line.split("#", 1)[0]))
     return found
 
@@ -667,7 +669,7 @@ def add_unsubscribes(text, note=""):
     existing = load_unsubscribes()
     new = sorted({e.lower() for e in EMAIL_RE.findall(text or "")} - existing)
     if new:
-        current = UNSUB.read_text(encoding="utf-8-sig") if UNSUB.exists() else ""
+        current = extract_emails.decode_text(UNSUB.read_bytes()) if UNSUB.exists() else ""
         prefix = "" if not current or current.endswith("\n") else "\n"
         if note:
             prefix += f"# {note}\n"
@@ -810,7 +812,7 @@ def save_replies(new):
         data[e] = max(data.get(e, ""), when)
     tmp = REPLIES.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=0, sort_keys=True), encoding="utf-8")
-    tmp.replace(REPLIES)
+    extract_emails.swap_in(tmp, REPLIES)
 
 
 def _utc(ts):
@@ -870,8 +872,7 @@ def _cell(text):
 def load_bad():
     if not BAD.exists():
         return []
-    with BAD.open(encoding="utf-8-sig", newline="") as f:
-        return [{k: (r.get(k) or "").strip() for k in BAD_FIELDS} for r in csv.DictReader(f)]
+    return [{k: (r.get(k) or "").strip() for k in BAD_FIELDS} for r in _read_table(BAD, need=("email", "status"))]
 
 
 def _save_bad(rows):
@@ -881,7 +882,7 @@ def _save_bad(rows):
         w.writeheader()
         w.writerows(rows)
     try:
-        tmp.replace(BAD)
+        extract_emails.swap_in(tmp, BAD)
     except PermissionError:
         tmp.unlink(missing_ok=True)
         raise UserError(f"Close {BAD.name} in Excel so Carrier Mailer can update it.") from None
@@ -937,9 +938,16 @@ def _bounce_entry(b):
             "soft": b["soft"]}
 
 
+def _read_table(path, need=()):
+    try:
+        return extract_emails.read_table(path, need)
+    except extract_emails.ListError as e:
+        raise UserError(str(e)) from None
+
+
 def _read_carriers():
-    with DATA.open(encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
+    """The rows of carrier_emails.csv as they are in the file."""
+    return [{k: (r.get(k) or "").strip() for k in extract_emails.FIELDS} for r in _read_table(DATA, need=("port", "email"))]
 
 
 def backup_removed(carrier_rows):
@@ -947,19 +955,22 @@ def backup_removed(carrier_rows):
     new = not REMOVED_BACKUP.exists()
     have = set()
     if not new:
-        with REMOVED_BACKUP.open(encoding="utf-8-sig", newline="") as f:
-            have = {(r["port"], r["service"], r["email"]) for r in csv.DictReader(f)}
+        have = {(r.get("port"), r.get("service"), r.get("email")) for r in _read_table(REMOVED_BACKUP)}
     todo = {(c["port"], c["service"], c["email"].lower()): c.get("name", "") for c in carrier_rows}
     todo = {k: v for k, v in todo.items() if k not in have}
     if not todo:
         return
     REMOVED_BACKUP.parent.mkdir(exist_ok=True)
-    with REMOVED_BACKUP.open("a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(["removed_on", "port", "service", "email", "name"])
-        for (port, service, email), name in todo.items():
-            w.writerow([_stamp(), port, service, email, name])
+    try:
+        with REMOVED_BACKUP.open("a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(["removed_on", "port", "service", "email", "name"])
+            for (port, service, email), name in todo.items():
+                w.writerow([_stamp(), port, service, email, name])
+    except PermissionError:
+        raise UserError(f"{REMOVED_BACKUP.name} (in the backup folder) is open in Excel. Close it there and "
+                        "try again.") from None
 
 
 def _apply_removals(rows):
@@ -977,9 +988,9 @@ def _apply_removals(rows):
                 backup_removed(gone)
                 extract_emails.write_lists([c for c in carriers if c["email"].lower() not in waiting],
                                            backup=False)  # "Undo last change" stays for your own edits
-            except extract_emails.ListError:
-                return 0, (f"Close {DATA.name} and emails_by_port.csv in Excel: {len(waiting)} bad address(es) "
-                           "will be taken off the list after that. They are not emailed in the meantime.")
+            except (extract_emails.ListError, UserError):
+                return 0, (f"Close {DATA.name}, emails_by_port.csv and {REMOVED_BACKUP.name} in Excel: {len(waiting)} "
+                           "bad address(es) will be taken off the list after that. They are not emailed in the meantime.")
     now = _stamp()
     for r in rows:
         if r["status"] == "waiting":
@@ -1000,14 +1011,15 @@ def check_bad_emails(client=None, full=False):
     failed sends only; with a client, the recorded bounce emails are moved from the Inbox to Deleted
     Items. full: look at all bounce notices since the first send of the last 30 days instead of
     only the ones that came in since the last check."""
+    bounce, started = None, datetime.now()
+    if client is not None:  # reading the Inbox can take minutes: done first, so the lists stay free meanwhile
+        last = _load_state().get("last")
+        after = None if full or not last else datetime.fromisoformat(last) - timedelta(hours=1)
+        bounce = find_bounces(client, after=after)
     with _bad_lock:
         rows = load_bad()
         new = [row for e in _failure_entries() if (row := _merge(rows, e))]
-        bounce, started = None, datetime.now()
-        if client is not None:
-            last = _load_state().get("last")
-            after = None if full or not last else datetime.fromisoformat(last) - timedelta(hours=1)
-            bounce = find_bounces(client, after=after)
+        if bounce is not None:
             new += [row for b in bounce["bounces"] if (row := _merge(rows, _bounce_entry(b)))]
             save_replies(bounce["replies"])
             if bounce["stops"]:
@@ -1065,8 +1077,8 @@ def put_back(email):
             raise UserError("That address is not removed.")
         saved = []
         if REMOVED_BACKUP.exists():
-            with REMOVED_BACKUP.open(encoding="utf-8-sig", newline="") as f:
-                saved = [r for r in csv.DictReader(f) if r["email"].lower() == email]
+            saved = [{k: r.get(k) or "" for k in extract_emails.FIELDS} for r in _read_table(REMOVED_BACKUP)
+                     if (r.get("email") or "").lower() == email]
         added = []
         if saved and DATA.exists():
             carriers = _read_carriers()
@@ -1100,9 +1112,8 @@ _INSERT = f"INSERT INTO sends ({', '.join(LOG_FIELDS)}) VALUES ({', '.join('?' *
 
 def _read_csv_log(path):
     try:
-        with path.open(encoding="utf-8-sig", newline="") as f:
-            rows = list(csv.DictReader(f))
-    except PermissionError:
+        rows = extract_emails.read_table(path)
+    except extract_emails.ListError:
         raise UserError(f"{path.name} is open in Excel. Close it there and try again: Carrier Mailer "
                         "is moving your send history into its database (once only).") from None
     # rows edited by hand may miss columns; fill them so nothing below trips over them
@@ -1140,10 +1151,11 @@ def _log_db():
     global _log_ready
     con = None
     try:
+        new_file = not LOG_DB.exists()
         # one connection may be made in one thread and used in another; writes are kept apart by _log_lock
         con = sqlite3.connect(LOG_DB, timeout=30, check_same_thread=False)
         con.row_factory = sqlite3.Row
-        if not _log_ready or LOG.exists():
+        if not _log_ready or new_file or LOG.exists():
             with _log_lock:
                 _setup_log(con)
                 _log_ready = True
@@ -1175,6 +1187,21 @@ class SendLog:
 
     def close(self):
         self.con.close()
+
+
+# Failures after which the email certainly did not go out: this PC could not reach the mail service at all, or the
+# mail service turned the whole request down (signed out, not allowed to send, too many emails, too busy).
+NEVER_LEFT_RE = re.compile(r"getaddrinfo failed|\[WinError 100(?:50|51|65)\]|^HTTP (?:401|403|429|503):")
+
+
+def tried_in(campaign, started):
+    """{email: "sent" or "failed"} for everyone a send reached or tried since `started`. Left out: failures where
+    the email certainly never left, so carrying on with the send tries those people again."""
+    out = {}
+    for r in read_log("WHERE campaign = ? AND timestamp >= ?", (campaign, started)):
+        if r["status"] == "sent" or (out.get(r["email"]) != "sent" and not NEVER_LEFT_RE.search(r["detail"])):
+            out[r["email"]] = r["status"]
+    return out
 
 
 def sent_today(log_rows=None):
@@ -1416,8 +1443,9 @@ def write_preview(plan):
             w = csv.writer(f)
             w.writerow(["email", "name", "company", "port or group", "services", "status"])
             for rec in plan["recips"]:
-                w.writerow([rec["email"], rec["name"], customers._cell(rec.get("company", "")),
-                            " / ".join(rec["ports"]), ", ".join(rec["services"]), plan["status"][rec["email"]]])
+                w.writerow([customers._cell(x) for x in (  # opened in Excel: nothing may run as a formula
+                    rec["email"], rec["name"], rec.get("company", ""), " / ".join(rec["ports"]),
+                    ", ".join(rec["services"]), plan["status"][rec["email"]])])
     except PermissionError:
         return None  # open in Excel
     return path
@@ -1476,17 +1504,29 @@ def send_test(client, plan, to):
 
 OFFLINE = ("No internet connection: this PC can't reach the mail service right now (the Wi-Fi may be off, "
            "or the laptop has just woken up and is still reconnecting). Check the Wi-Fi, then try again.")
+CUT_OFF = ("The connection to the mail service was cut off or took too long. Check the Wi-Fi, wait a minute and "
+           "try again.")
 RETRY_OFFLINE_EVERY = 15  # seconds between tries while there is no internet
 
 
 def is_offline(e):
     """True when the PC could not reach the mail service at all (no internet, Wi-Fi off, just woke from sleep).
     The email then certainly did not go out, so trying it again cannot send it twice."""
+    if getattr(e, "nothing_sent", False):  # the sign-in could not be renewed, which comes before the email
+        return True
     r = e.reason if isinstance(e, urllib.error.URLError) else e
     if isinstance(r, socket.gaierror):  # the name lookup failed: nothing was sent
         return True
     return isinstance(r, OSError) and (getattr(r, "winerror", None) in (10050, 10051, 10065)
                                        or r.errno in (errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH))
+
+
+def network_problem(e):
+    """Plain words for a network problem (no internet, connection cut off, too slow), or "" for anything else."""
+    if isinstance(e, OSError) and is_offline(e):
+        return OFFLINE
+    network = (urllib.error.URLError, ConnectionError, TimeoutError, ssl.SSLError, http.client.HTTPException)
+    return CUT_OFF if isinstance(e, network) else ""
 
 
 def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused=lambda: False):
@@ -1525,7 +1565,7 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
                     else:
                         send_one(client, plan, unit[0])
                     outcome = "sent"
-                except (GraphError, OSError) as e:
+                except (GraphError, OSError, http.client.HTTPException) as e:
                     if not (isinstance(e, OSError) and is_offline(e)):
                         outcome = e
                         continue

@@ -207,6 +207,10 @@ def main():
         sys.exit(str(e))
     except GraphError as e:
         sys.exit(f"The mail service said: {e}")
+    except Exception as e:
+        if mailer.network_problem(e):  # no internet, or the connection was cut off
+            sys.exit(mailer.network_problem(e))
+        raise
 
 
 if __name__ == "__main__":

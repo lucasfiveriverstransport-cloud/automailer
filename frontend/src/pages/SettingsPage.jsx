@@ -43,6 +43,7 @@ export default function SettingsPage() {
   if (st.user) status = <Notice kind="ok">{`Signed in as ${st.user.name ? st.user.name + " · " : ""}${st.user.email}. Emails are sent from this mailbox.`}</Notice>;
   else if (st.login.running) status = <Notice kind="info">{`A ${name} sign-in page has opened in your browser. Finish signing in there, then come back here.`}</Notice>;
   else if (!st.ids_ok) status = <Notice kind="warn">{`First do the one-time ${name} app setup below and save.`}</Notice>;
+  else if (st.user_offline) status = <Notice kind="warn">{`${name} cannot be reached right now, so the sign-in could not be checked. It is tried again by itself.`}</Notice>;
   else status = <><Notice kind="warn">Not signed in.</Notice>{st.login.error && <Notice kind="err">{st.login.error}</Notice>}</>;
 
   return (

@@ -25,6 +25,7 @@ import io
 import re
 import shutil
 import sys
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -140,6 +141,36 @@ def read_csv(raw):
     if dialect.delimiter not in ",;\t|":
         dialect = csv.excel
     return [[c.strip() for c in row] for row in csv.reader(io.StringIO(text), dialect)]
+
+
+def read_table(path, need=()):
+    """The rows of one of the program's own CSV files as dicts. Excel may have saved it in another encoding
+    (accents), so it is read like an upload. need: columns it must have. Raises ListError."""
+    try:
+        raw = path.read_bytes()
+    except PermissionError:
+        raise ListError(f"{path.name} is open in another program. Close it and try again.") from None
+    if not raw.strip():
+        return []
+    reader = csv.DictReader(io.StringIO(decode_text(raw), newline=""))
+    missing = [c for c in need if c not in (reader.fieldnames or [])]
+    if missing:
+        raise ListError(f"{path.name} is not in the expected layout: it has no column called {' or '.join(missing)} "
+                        "(it may have been changed in Excel). Undo that change, or upload your list again.")
+    return list(reader)
+
+
+def swap_in(tmp, dest):
+    """Put the finished file tmp in the place of dest. Windows refuses while another program (or another part of
+    this one) is reading dest, usually for a moment only, so it is tried for two seconds. Raises PermissionError."""
+    for attempt in range(20):
+        try:
+            tmp.replace(dest)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
 
 
 # ---------------------------------------------------------------- understanding the table
@@ -360,8 +391,7 @@ def summarize(records, report=None, kind="", needs_port=False):
 def load_current():
     if not LONG_CSV.exists():
         return []
-    with LONG_CSV.open(encoding="utf-8-sig", newline="") as f:
-        return [{k: (r.get(k) or "").strip() for k in FIELDS} for r in csv.DictReader(f)]
+    return [{k: (r.get(k) or "").strip() for k in FIELDS} for r in read_table(LONG_CSV, need=("port", "email"))]
 
 
 def merge(old, new):
@@ -412,8 +442,8 @@ def write_lists(records, backup=True):
             for port in sorted(by_port, key=str.casefold):
                 emails = list(by_port[port])
                 w.writerow([port, len(emails), "; ".join(emails)])
-        tmp_long.replace(LONG_CSV)  # swap in only after both files were written completely
-        tmp_port.replace(PORT_CSV)
+        swap_in(tmp_port, PORT_CSV)  # swap in only after both files were written completely; the list that
+        swap_in(tmp_long, LONG_CSV)  # is used for sending goes last, so "could not save" means it is unchanged
     except PermissionError:
         for t in (tmp_long, tmp_port):
             t.unlink(missing_ok=True)
@@ -456,8 +486,7 @@ def bad_addresses():
     path = OUT_DIR / "bad_emails.csv"
     if not path.exists():
         return set()
-    with path.open(encoding="utf-8-sig", newline="") as f:
-        return {r["email"].lower() for r in csv.DictReader(f) if r.get("status") in ("removed", "waiting")}
+    return {(r.get("email") or "").lower() for r in read_table(path) if r.get("status") in ("removed", "waiting")}
 
 
 def main():

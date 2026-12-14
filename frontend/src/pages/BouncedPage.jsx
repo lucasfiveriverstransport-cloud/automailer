@@ -70,6 +70,7 @@ function BounceBox({ st, d }) {
     <Notice kind="info">Finding bounced emails in the inbox works with Microsoft 365 only. Emails that fail to send are still
       taken off the carrier list automatically.</Notice>
   );
+  else if (!st.user && st.user_offline) intro = null;  // no internet: said at the top of the page
   else if (!st.user) intro = (
     <Notice kind="warn">{"Sign in to Microsoft so bounced emails can be found. "}
       <button className="btn link" type="button" onClick={() => showTab("settings")}>Go to Settings</button></Notice>

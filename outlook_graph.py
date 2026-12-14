@@ -7,6 +7,7 @@ your password. The resulting token is kept in
 """
 import base64
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -39,6 +40,37 @@ class GraphError(Exception):
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.retry_after = retry_after
+
+
+def open_signin(req):
+    """Ask the sign-in server for a token. When it cannot be reached, the error is marked `nothing_sent`:
+    signing in comes before the email, so the email certainly did not go out and can be tried again."""
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError:
+        raise  # the server answered: the caller reads why
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        # ValueError: not the sign-in server's answer, e.g. the log-in page of a hotel Wi-Fi
+        err = e if isinstance(e, OSError) else urllib.error.URLError(f"unexpected answer while signing in ({e})")
+        err.nothing_sent = True
+        raise err from None
+
+
+def read_reply(r):
+    """The JSON in a reply (None when it is empty). A cut-off or unreadable one is a network problem."""
+    try:
+        body = r.read()
+        return json.loads(body) if body else None
+    except (ValueError, http.client.HTTPException) as e:
+        raise ConnectionError(f"the reply from the mail service was cut off ({type(e).__name__})") from None
+
+
+def signin_refused(e, who):
+    """The error to raise when renewing the sign-in failed: "busy" (tried again by itself) or "sign in again"."""
+    if isinstance(e, GraphError) and (e.status == 429 or e.status >= 500):
+        return GraphError(503, f"{who}'s sign-in service is busy right now ({e}). Try again in a few minutes.", e.retry_after)
+    return AuthError(f"Your {who} sign-in has expired ({e}). Please sign in again.")
 
 
 def pkce_pair():
@@ -125,8 +157,7 @@ class OutlookClient:
         req = urllib.request.Request(f"{self.authority}/token", data=body,
                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                tok = json.load(r)
+            tok = open_signin(req)
         except urllib.error.HTTPError as e:
             try:
                 err = json.loads(e.read() or b"{}")
@@ -203,7 +234,7 @@ class OutlookClient:
                 return self._token_request({"grant_type": "refresh_token",
                                             "refresh_token": tok["refresh_token"]}, scopes)["access_token"]
             except (GraphError, KeyError) as e:
-                raise AuthError(f"Your Microsoft sign-in has expired ({e}). Please sign in again.") from None
+                raise signin_refused(e, "Microsoft") from None
 
     # ------------------------------------------------------------ Graph calls
     def _graph(self, method, path, payload=None, headers=None):
@@ -216,10 +247,11 @@ class OutlookClient:
         })
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
-                body = r.read()
-                return json.loads(body) if body else None
+                return read_reply(r)
         except urllib.error.HTTPError as e:
             raw = e.read()
+            if e.code == 401:  # signed out or password changed: stop, instead of failing one address after another
+                raise AuthError("Your Microsoft sign-in has expired. Please sign in again.") from None
             try:
                 msg = json.loads(raw)["error"]["message"]
             except (ValueError, KeyError, TypeError):
