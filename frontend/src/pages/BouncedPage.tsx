@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { ask } from "../components/confirm";
-import { BusyButton, Empty, Field, Hint, More, Notice, PageHeader, Panel, Prose, SearchBox } from "../components/shared";
+import { Address, BusyButton, Empty, Field, Hint, More, Notice, PageHeader, Panel, Prose, SearchBox } from "../components/shared";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
@@ -142,9 +142,9 @@ function BounceBox({ st, d }: { st: AppState; d: BadEmails | null }) {
                   return (
                     <TableRow key={i}>
                       <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">{when(r.date, r.date.length > 10)}</TableCell>
-                      <TableCell><span className="block max-w-72 truncate font-medium" title={r.email}>{r.email}</span>
+                      <TableCell className="w-[36%]"><Address email={r.email} />
                         {r.ports && <span className="block text-[13px] text-muted-foreground">{r.ports}</span>}</TableCell>
-                      <TableCell className="w-[36%]">{r.what}{r.reason && <span className="line-clamp-2 text-[13px] text-muted-foreground" title={r.reason}>{r.reason}</span>}</TableCell>
+                      <TableCell className="w-[36%]">{r.what}{r.reason && <span className="line-clamp-2 text-[13px] wrap-anywhere text-muted-foreground" title={r.reason}>{r.reason}</span>}</TableCell>
                       <TableCell><Badge variant="outline" className={look}>{text}</Badge></TableCell>
                       <TableCell className="text-right">{first && <BadAction r={r} changed={changed} />}</TableCell>
                     </TableRow>

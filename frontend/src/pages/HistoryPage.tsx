@@ -51,7 +51,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
                   return (
                     <TableRow key={c.campaign}>
                       <TableCell title={c.campaign}><span className="block font-medium">{s.title}</span>
-                        {s.detail && <span className="block text-[13px] text-muted-foreground">{s.detail}</span>}</TableCell>
+                        {s.detail && <span className="block text-[13px] wrap-anywhere text-muted-foreground">{s.detail}</span>}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(c.sent)}</TableCell>
                       <TableCell className={c.failed ? "text-right font-medium text-destructive tabular-nums" : "text-right text-muted-foreground tabular-nums"}>{fmt(c.failed)}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">{when(c.first)}</TableCell>

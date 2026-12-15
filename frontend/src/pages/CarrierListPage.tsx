@@ -66,7 +66,7 @@ export default function CarrierListPage() {
               <Prose>
                 <p>The easiest is one row per carrier, with a top row of column names:</p>
                 <div className="overflow-hidden rounded-md border text-foreground">
-                  <Table>
+                  <Table className="text-[13px] [&_td]:px-2.5 [&_th]:px-2.5">
                     <TableHeader><TableRow>{["Port", "Service", "Email", "Name"].map((t) => <TableHead key={t}>{t}</TableHead>)}</TableRow></TableHeader>
                     <TableBody>
                       <TableRow><TableCell>Savannah, GA</TableCell><TableCell>Hazmat</TableCell><TableCell>dispatch@carrier.com</TableCell><TableCell>ABC Trucking</TableCell></TableRow>

@@ -2,7 +2,7 @@ import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { cn } from "cn";
 import { ArrowLeft, CircleAlert, FlaskConical, Paperclip, Send } from "lucide-react";
 import { ask } from "../components/confirm";
-import { BusyButton, CountUp, Empty, Hint, Notice, Panel, SearchBox } from "../components/shared";
+import { Address, BusyButton, CountUp, Empty, Hint, Notice, Panel, SearchBox } from "../components/shared";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -211,8 +211,8 @@ function Addresses({ p }: { p: PreviewData }) {
               const kind = r.status.startsWith("will") ? "will" : r.status.startsWith("later") ? "late" : "skip";
               return (
                 <TableRow key={r.email + i}>
-                  <TableCell><span className="block max-w-80 truncate font-medium" title={r.email}>{r.email}</span>
-                    {(r.name || r.company) && <span className="block max-w-80 truncate text-[13px] text-muted-foreground">{[r.name, r.company].filter(Boolean).join(", ")}</span>}</TableCell>
+                  <TableCell className="w-[60%]"><Address email={r.email} />
+                    {(r.name || r.company) && <span className="block text-[13px] wrap-anywhere text-muted-foreground">{[r.name, r.company].filter(Boolean).join(", ")}</span>}</TableCell>
                   <TableCell className="text-muted-foreground">{r.services}</TableCell>
                   <TableCell><Badge variant="outline" className={STATUS[kind]}>{more.length ? label(more.join(": ")) : label(first)}</Badge></TableCell>
                 </TableRow>

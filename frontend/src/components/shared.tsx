@@ -289,3 +289,9 @@ export function Combobox({ id, value, onChange, options, placeholder, searchHint
     </Popover>
   );
 }
+
+/** An email address shown in full: too long for its column, it goes on after the "@" on the next line */
+export function Address({ email }: { email: string }) {
+  const at = email.indexOf("@") + 1;
+  return <span className="block font-medium wrap-anywhere">{email.slice(0, at)}<wbr />{email.slice(at)}</span>;
+}
