@@ -88,6 +88,18 @@ Node.js is needed only to change the screen:
 Commit `frontend\` (without `node_modules\` and `dist\`, which are ignored) together
 with the rebuilt `ui\index.html`.
 
+## Checking that everything still works
+
+After changing the program, run the checks (they need only Python):
+
+```
+cd D:\test
+python tests\test_carrier_mailer.py
+```
+
+They copy only the program to a temporary folder and use a pretend mailbox: no email can go out, your
+lists are not opened, and a Carrier Mailer that is running is left alone. The last line should say `OK`.
+
 ## Not on GitHub (kept on your computer only)
 
 The GitHub copy has only the program. These stay private, listed in
