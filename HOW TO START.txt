@@ -50,28 +50,30 @@ FIRST TIME ONLY
 ---------------
 If a "Getting ready" box shows at the top of the screen, it lists what is still
 missing. Click "Go there" next to each item.
-  - Carrier list tab: drag in your carrier Excel or CSV file
-  - Settings tab: choose "Microsoft 365 / Outlook" or "Google Workspace / Gmail"
-  - Settings tab: the one-time app setup for it (steps are on the screen under
+  - Carrier list page: drag in your carrier Excel or CSV file
+  - Settings page: choose "Microsoft 365 / Outlook" or "Google Workspace / Gmail"
+  - Settings page: the one-time app setup for it (steps are on the screen under
     "How do I get ...?")
-  - Settings tab: "Sign in to Microsoft" or "Sign in to Google" (a sign-in page opens)
-  - Templates & signature tab: check "My signature" and the rate_request template
+  - Settings page: "Sign in to Microsoft" or "Sign in to Google" (a sign-in page opens)
+  - Templates & signature page: check "My signature" and the rate_request template
 
 
 SENDING EMAILS (every time)
 ---------------------------
-1. Send emails tab: type the port (e.g. Charleston) and click it in the list.
+1. Send emails page: click "Choose a port", type a few letters (e.g. char) and
+   click the port.
 2. Services: all are ticked. Untick the ones you do not want.
 3. Choose the template and fill in the shipment details
    (shipment type, delivery, equipment, commodity, weight).
-4. Optional: "+ Attach a file to this send".
-5. Press "Preview". Check how many carriers will get it and read the sample email.
+4. Optional: "Attach a file". "Groups in BCC" and "More options" are lower down.
+5. Press "Preview" (on the right). Check how many carriers will get it and read
+   the sample email. "Back to the email" lets you change something.
 6. Press "Send a test to this address" to send one to yourself, and check it in Outlook.
-7. Press "Send to ... carriers now" and confirm.
+7. Press "Send to ... carriers" and confirm.
    A progress bar shows each email. While it sends:
      - "Pause" stops after the current email and waits.
      - "Continue sending" carries on from where it paused.
-     - "Stop sending" ends the send for good. To carry on later, Preview and
+     - "Stop" ends the send for good. To carry on later, Preview and
        Send again: anyone already emailed is skipped.
    The laptop has to stay on and awake until it says Finished. A send that
    was cut off shows up as "Not finished" next time, with "Continue sending".
@@ -99,36 +101,36 @@ while Carrier Mailer is open:
   - the "Undeliverable" email is then moved from your Inbox to Deleted Items
     (you can still get it back from Deleted Items in Outlook)
   - it also stays out when you upload an updated Excel file later
-FIRST TIME ONLY: open the "Bounced & do-not-email" tab, press "Allow reading
+FIRST TIME ONLY: open the "Bounced & do-not-email" page, press "Allow reading
 bounce notices" and click Accept on the Microsoft page (it asks for "read and
 write access to your mail"). Only the "Undeliverable" notices in your Inbox
 are opened and moved, nothing else.
-On that tab you can see the list, press "Check now", and "Download the list
-(Excel)".
+On that page you can see the list, press "Check now", and "Excel" to download it.
   - "Mailbox full" may be temporary: it is kept the first time and removed if
-    it happens again on another day. "Take off the list" removes it now.
+    it happens again on another day. "Take off" removes it now.
   - "Put back" puts an address back on the carrier list if it was a mistake.
-Tip: use "Download the list" instead of opening bad_emails.csv itself in Excel;
+Tip: use the "Excel" button instead of opening bad_emails.csv itself in Excel;
 while that file is open, Carrier Mailer cannot update it.
 
 
 HOW IT WORKS
 ------------
 - Carrier list: the emails come from your carrier Excel or CSV file.
-  Carrier list tab: drag in a file, check what was found, then choose
-  "Add to my current list" or "Replace my whole list". Made a mistake?
+  Carrier list page: drag in a file, check what was found, then choose
+  "Add to my list" or "Replace my whole list". Made a mistake?
   Press "Undo last change". You can also add one carrier by hand there.
 - Sending: uses Microsoft's or Google's official connection to send from
   your mailbox. Carrier Mailer never sees your password.
 - One email per carrier, never a big CC list.
 - Built-in safety:
-    * a daily limit, and a pause between emails (Settings tab)
+    * a daily limit, and a pause between emails (Settings page)
     * carriers already emailed about the same shipment are skipped, so you can
       send again after a stop and it carries on where it left off
     * the Do-not-email list is always respected
     * addresses that failed or bounced are taken off the list (see above)
     * every email sent is recorded (History > Download every email opens it in Excel)
 - Only this computer can open the screen.
+- Light or dark: the small sun or moon button at the bottom left.
 
 
 IF SOMETHING GOES WRONG
@@ -138,7 +140,7 @@ IF SOMETHING GOES WRONG
 - The icon does nothing, or shows an error: use "Start Carrier Mailer.bat".
 - "Carrier Mailer already seems to be running": it is already open. The
   screen opens in your browser; use that.
-- "Not signed in" or "sign-in has expired": Settings tab > "Sign in to Microsoft" (or Google).
+- "Not signed in" or "sign-in has expired": Settings page > "Sign in to Microsoft" (or Google).
 - Google says the app is "not verified": it is your own app; click Continue.
 - "... is open in Excel": close that file in Excel and try again.
 - The black window shows an error: take a screenshot of it and ask for help.

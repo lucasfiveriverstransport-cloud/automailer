@@ -50,7 +50,7 @@ version for people who prefer typing.
 | `app_window\` | That window's own browser data (its size, the last shipment details). Safe to delete while the app is closed |
 | `Start Carrier Mailer.bat` | The old way: a black window, and the screen in your browser |
 | `web_app.py`, `ui\index.html` | The screen (a small local web server and its page). `ui\index.html` is built from `frontend\`: do not edit it by hand |
-| `frontend\` | The screen's source code (React). Only needed to change the screen; see **Changing the screen** below |
+| `frontend\` | The screen's source code (React and TypeScript). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
@@ -75,14 +75,17 @@ version for people who prefer typing.
 
 ## Changing the screen
 
-The screen is written in React (in `frontend\src`) and built into the single file
+The screen is written in React and TypeScript, styled with Tailwind CSS and
+[shadcn/ui](https://ui.shadcn.com) parts (all free), and built into the single file
 `ui\index.html`, which `web_app.py` serves. Using Carrier Mailer needs only Python;
 Node.js is needed only to change the screen:
 
 1. Install Node.js (LTS) from <https://nodejs.org> (one time).
 2. In PowerShell: `cd D:\test\frontend`, then `npm install` (one time).
-3. Change the files in `frontend\src`.
-4. Run `npm run build`. This rewrites `ui\index.html`.
+3. Change the files in `frontend\src`: `pages\` has one file per page, `components\shared.tsx`
+   the parts every page uses, `components\ui\` the shadcn/ui parts, `styles.css` the colours
+   (light and dark), `lib\types.ts` what `web_app.py` sends.
+4. Run `npm run build`. It checks the code for mistakes first, then rewrites `ui\index.html`.
 5. Press F5 on the Carrier Mailer page. No restart is needed, unless `web_app.py` changed too.
 
 Commit `frontend\` (without `node_modules\` and `dist\`, which are ignored) together
@@ -113,13 +116,13 @@ Excel file is saved).
 To set it up on another computer after downloading the code:
 
 1. Install Python 3 (python.org), then double-click `Start Carrier Mailer.bat`.
-2. **Carrier list** tab: add the carrier Excel or CSV file. **Settings** tab: choose Microsoft or Google, paste its two codes,
+2. **Carrier list** page: add the carrier Excel or CSV file. **Settings** page: choose Microsoft or Google, paste its two codes,
    and sign in.
-3. **Templates & signature** tab: set up **My signature** again.
+3. **Templates & signature** page: set up **My signature** again.
 
 ## Carrier list files
 
-The **Carrier list** tab accepts:
+The **Carrier list** page accepts:
 
 - **A simple list** (Excel or CSV): a top row of column names, then one row per carrier, e.g.
   `Port | Service | Email | Name`. Only an email column is needed; names such as "E-mail address",
@@ -218,17 +221,17 @@ These fields are filled in for each carrier automatically:
 | `{email}` | Their email address |
 
 Any other field, like `{delivery}`, `{equipment}`, `{commodity}` or `{weight}`,
-is a **shipment detail**: it becomes a box on the Send emails tab, which you fill
+is a **shipment detail**: it becomes a box on the Send emails page, which you fill
 in for each shipment (on the command line: `--field "delivery=Gaffney, SC"`).
 Sending is blocked until every box is filled in, and while the template still has
 `[Your name]` or `[Company ...]` style placeholders.
 
 **Signature:** set it up once under **My signature** (you can paste or insert a
 logo picture). It is added under every email; untick *Add my signature* on the
-Send emails tab to leave it out (command line: `--no-signature`).
+Send emails page to leave it out (command line: `--no-signature`).
 
 **Attachments:** files added to a template (for example a rate sheet) go with
-every email from that template; files attached on the Send emails tab go with that
+every email from that template; files attached on the Send emails page go with that
 send only. Files and pictures together can be up to 3 MB per email.
 
 ## Running it from VS Code (no typing)
@@ -294,9 +297,9 @@ email, and sends only after you say yes.
   it), the send is kept in `unfinished_sends\`. Start Carrier Mailer again: the
   send shows as *Not finished* with **Continue sending** (the same email, files
   and settings, skipping everyone it already reached) and **Don't continue**.
-- **High importance:** tick **High importance** in step 2 of the Send page and
-  Outlook shows a red ! next to the email. It starts ticked for customers (and
-  follow-ups to customers) and unticked for carriers; whatever you choose is
+- **High importance:** switch on **High importance** on the Send emails page and
+  Outlook shows a red ! next to the email. It starts on for customers (and
+  follow-ups to customers) and off for carriers; whatever you choose is
   remembered on this computer for next time, separately for carriers, customers
   and follow-ups.
 - **Linked customer Excel file:** on the *Customer list* page, under *Link your
@@ -336,9 +339,8 @@ email, and sends only after you say yes.
   - skips them in every send, even while a carrier file is open in Excel.
 
   A "mailbox full" bounce may be temporary: it is kept the first time and removed
-  when it happens again on another day. The **Bounced & do-not-email** tab shows
-  the list, with **Check now**, **Download the list (Excel)**, **Take off the
-  list** and **Put back**.
+  when it happens again on another day. The **Bounced & do-not-email** page shows
+  the list, with **Check now**, **Excel** (to download it), **Take off** and **Put back**.
 
   To find bounces it opens only the "Undeliverable" notices in your Inbox. Once a
   bounce is recorded in `bad_emails.csv`, its notice is moved from the Inbox to

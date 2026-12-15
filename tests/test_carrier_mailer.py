@@ -209,7 +209,7 @@ class Page(Base):
         self.assertEqual(self.ask("/api/state")[0], 200)
 
     def test_page_and_program_are_the_same_version(self):
-        lib = SRC / "frontend" / "src" / "lib.js"
+        lib = SRC / "frontend" / "src" / "lib" / "api.ts"
         if lib.exists():
             self.assertEqual(re.search(r'APP_VERSION = "(\d+)"', lib.read_text(encoding="utf-8")).group(1), web_app.APP_VERSION)
         self.assertNotIn("__API_TOKEN__", self.ask("/")[1])
