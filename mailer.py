@@ -1536,23 +1536,37 @@ def network_problem(e):
     return CUT_OFF if isinstance(e, network) else ""
 
 
+def _skip_lists(known):
+    """(do-not-email list, bounced addresses) as they are right now: both can grow while a long send is going.
+    known: the last ones read, kept when a file cannot be read at this moment (it is being saved)."""
+    out = []
+    for read, last in zip((load_unsubscribes, blocked_emails), known):
+        try:
+            out.append(read())
+        except (OSError, ValueError, UserError):
+            out.append(last)
+    return out
+
+
 def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused=lambda: False):
     """Send plan['batch'], logging each address. One email per person, or with plan['bcc_size'] one email
     to yourself per group of carriers in BCC.
     on_event(kind, message, n) is called with kind 'sent' or 'failed' and how many addresses it was, and with
-    'waiting' (n=0) when the internet is gone, then 'online' when it is back.
+    'waiting' (n=0) when the internet is gone, then 'online' when it is back. Kind 'skipped' is for addresses that
+    went on the do-not-email or bounced list after the send started: they are left out.
     While is_paused() is true nothing more is sent; it carries on when that turns false (or ends on a stop).
     With no internet it waits and tries the same email again, so a Wi-Fi drop or the laptop sleeping does not
     fail or stop the send.
-    Returns {'sent', 'failed', 'stopped', 'left'} (counted in addresses)."""
+    Returns {'sent', 'failed', 'skipped', 'stopped', 'left'} (counted in addresses)."""
     on_event = on_event or (lambda kind, msg, n=1: print(msg))
     batch = plan["batch"]
     size = plan.get("bcc_size") or 0
     units = [batch[i:i + size] for i in range(0, len(batch), size)] if size else [[r] for r in batch]
     me = client.me()[0] if size else ""  # a BCC email goes "to" you, so you get a copy too
     log = SendLog()
-    sent = failed = streak = 0
+    sent = failed = skipped = streak = 0
     stopped = ""
+    unsub, bad = set(), set()
     try:
         for i, unit in enumerate(units, 1):
             while is_paused() and not should_stop():
@@ -1560,6 +1574,15 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
             if should_stop():
                 stopped = "Stopped by you."
                 break
+            unsub, bad = _skip_lists((unsub, bad))
+            gone = [r["email"] for r in unit if r["email"] in unsub or r["email"] in bad]
+            if gone:
+                unit = [r for r in unit if r["email"] not in gone]
+                skipped += len(gone)
+                on_event("skipped", f"[{i}/{len(units)}] skipped {', '.join(gone)}: now on the do-not-email or bounced "
+                                    "list", len(gone))
+                if not unit:
+                    continue
             rows = [{"campaign": plan["campaign"], "port": " / ".join(r["ports"]),
                      "services": ", ".join(r["services"]), "email": r["email"]} for r in unit]
             who = (f"BCC group of {len(unit)}: {unit[0]['email']}" + (f" and {len(unit) - 1} more" if len(unit) > 1 else "")
@@ -1619,4 +1642,5 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
         stopped = "Stopped by you."
     finally:
         log.close()
-    return {"sent": sent, "failed": failed, "stopped": stopped, "left": len(plan["todo"]) - sent}
+    return {"sent": sent, "failed": failed, "skipped": skipped, "stopped": stopped,
+            "left": len(plan["todo"]) - sent - skipped}

@@ -145,9 +145,13 @@ def _save_unfinished(lane, b, plan, files, started):
     state = {"request": req, "files": names, "campaign": plan["campaign"], "lane": lane,
              "audience": plan["audience"], "port": " + ".join(plan["ports"])[:200], "total": len(plan["batch"]),
              "started": started}
-    tmp = folder / "send.tmp"
+    _write_state(lane, state)
+
+
+def _write_state(lane, state):
+    tmp = UNFINISHED / lane / "send.tmp"
     tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
-    extract_emails.swap_in(tmp, folder / "send.json")
+    extract_emails.swap_in(tmp, UNFINISHED / lane / "send.json")
 
 
 def _load_unfinished(lane):
@@ -159,6 +163,14 @@ def _load_unfinished(lane):
     ok = (isinstance(state, dict) and state.get("lane") == lane and isinstance(state.get("request"), dict)
           and isinstance(state.get("total"), int) and all(isinstance(state.get(k), str) for k in ("campaign", "started")))
     return state if ok else None
+
+
+def _fewer_unfinished(lane, n):
+    """n people of this send went on the do-not-email or bounced list meanwhile: "Continue" must not count them."""
+    state = _load_unfinished(lane)
+    if state:
+        state["total"] -= n
+        _write_state(lane, state)
 
 
 def _drop_unfinished(lane):
@@ -295,12 +307,19 @@ def run_job(job, plan, client, rest=0):
         with App.lock:
             if kind in ("sent", "failed"):
                 job[kind] += n
+            elif kind == "skipped":
+                job["total"] -= n
             elif kind == "waiting":  # no internet: the send waits and carries on by itself
                 job["waiting"] = datetime.now().strftime("%H:%M:%S")
             elif kind == "online":
                 job["waiting"] = ""
             job["lines"].append(msg)
             del job["lines"][:-200]
+        if kind == "skipped":
+            try:
+                _fewer_unfinished(job["lane"], n)
+            except OSError:  # only the count shown after a restart: not a reason to stop the send
+                log_error("counting skipped people")
 
     try:
         res = mailer.send_batch(plan, client, on_event=on_event, should_stop=job["stop"].is_set,
@@ -324,7 +343,8 @@ def run_job(job, plan, client, rest=0):
                 log_error(f"send to {job['lane']}")
             job["error"] = str(e)
     finally:
-        job["left"] = max(len(plan["todo"]) - job["sent"], 0)  # not emailed yet in this campaign
+        skipped = len(plan["batch"]) - job["total"]
+        job["left"] = max(len(plan["todo"]) - job["sent"] - skipped, 0)  # not emailed yet in this campaign
         try:
             state = _load_unfinished(job["lane"])
             if state:  # it can be continued: count the people of this send only, as Continue will
