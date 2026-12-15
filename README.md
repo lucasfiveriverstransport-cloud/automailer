@@ -8,9 +8,14 @@ included, so running it needs nothing else.)
 
 ## Start here: the Carrier Mailer screen
 
-Double-click **`Start Carrier Mailer.bat`**. A black window opens (keep it open;
-closing it stops the program) and the Carrier Mailer screen opens in your web
-browser at <http://localhost:8765>. Only this computer can reach it.
+Double-click the **Carrier Mailer** icon on the desktop (`Make Desktop Icon.bat` puts it
+there, once). It opens in a window of its own, and closing that window stops the program;
+while emails are going out it first asks whether to keep sending. Only this computer can
+reach it.
+
+The old way still works: double-click **`Start Carrier Mailer.bat`**. A black window opens
+(keep it open; closing it stops the program) and the screen opens in your web browser at
+<http://localhost:8765>.
 
 Or from a terminal (PowerShell):
 
@@ -40,7 +45,10 @@ version for people who prefer typing.
 | File | What it is |
 |---|---|
 | `HOW TO START.txt` | Short, plain guide: how to start it and send emails |
-| `Start Carrier Mailer.bat` | Double-click to open the screen |
+| `Make Desktop Icon.bat` | Double-click once to put the Carrier Mailer icon on the desktop |
+| `desktop_app.py`, `carrier_mailer.ico` | The desktop app: runs `web_app.py` and shows it in a Microsoft Edge (or Chrome) window of its own |
+| `app_window\` | That window's own browser data (its size, the last shipment details). Safe to delete while the app is closed |
+| `Start Carrier Mailer.bat` | The old way: a black window, and the screen in your browser |
 | `web_app.py`, `ui\index.html` | The screen (a small local web server and its page). `ui\index.html` is built from `frontend\`: do not edit it by hand |
 | `frontend\` | The screen's source code (React). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
@@ -270,7 +278,7 @@ email, and sends only after you say yes.
   task busy and its remaining emails set aside from the daily cap. *Stop* ends
   the send; preview and send again later to carry on (anyone already emailed
   is skipped).
-- **If the black window closes in the middle of a send** (or a problem stops
+- **If Carrier Mailer closes in the middle of a send** (or a problem stops
   it), the send is kept in `unfinished_sends\`. Start Carrier Mailer again: the
   send shows as *Not finished* with **Continue sending** (the same email, files
   and settings, skipping everyone it already reached) and **Don't continue**.

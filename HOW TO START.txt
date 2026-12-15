@@ -6,8 +6,22 @@ Microsoft 365 (Outlook) or Google Workspace (Gmail) mailbox. Each carrier gets
 their own email, and a copy of every email is saved in your "Sent" folder.
 
 
-START IT (the easy way, no typing)
-----------------------------------
+START IT (the desktop icon)
+---------------------------
+1. Double-click the "Carrier Mailer" icon on your desktop.
+   It opens in its own window. There is no black window.
+2. When you are finished, close the window. That stops the program.
+   If emails are still going out, it asks whether to keep sending:
+     - Yes: it goes on with the window closed, and a message tells you when
+       it is done. Double-click the icon to see how far it is.
+     - No: it stops. Next time, press "Continue sending" for the rest.
+
+No icon on the desktop? Open the folder D:\test and double-click
+"Make Desktop Icon.bat" once. Do that again after installing a new Python.
+
+
+START IT THE OLD WAY (if the icon does not work)
+------------------------------------------------
 1. Open the folder D:\test
 2. Double-click "Start Carrier Mailer.bat"
 3. A black window opens. KEEP IT OPEN while you work.
@@ -59,8 +73,8 @@ SENDING EMAILS (every time)
      - "Continue sending" carries on from where it paused.
      - "Stop sending" ends the send for good. To carry on later, Preview and
        Send again: anyone already emailed is skipped.
-   Keep the black window open until it says Finished (closing it ends a
-   paused send too).
+   The laptop has to stay on and awake until it says Finished. A send that
+   was cut off shows up as "Not finished" next time, with "Continue sending".
 
 TWO SENDS AT THE SAME TIME (carriers + customers)
 -------------------------------------------------
@@ -76,7 +90,7 @@ While carriers are being emailed (Task 1), you can also email customers
 FAILED AND BOUNCED EMAILS (automatic)
 -------------------------------------
 Carrier Mailer does this by itself, after each send and every 20 minutes
-while the black window is open:
+while Carrier Mailer is open:
   - every address that failed to send, or came back as "Undeliverable" in
     your Inbox, is written to the list bad_emails.csv (date, email, port,
     reason, campaign)
@@ -119,8 +133,9 @@ HOW IT WORKS
 
 IF SOMETHING GOES WRONG
 -----------------------
-- "Cannot reach Carrier Mailer" on the page: the black window was closed.
-  Double-click "Start Carrier Mailer.bat" again.
+- "Cannot reach Carrier Mailer" on the page: it was closed. Double-click the
+  Carrier Mailer icon again.
+- The icon does nothing, or shows an error: use "Start Carrier Mailer.bat".
 - "Carrier Mailer already seems to be running": it is already open. The
   screen opens in your browser; use that.
 - "Not signed in" or "sign-in has expired": Settings tab > "Sign in to Microsoft" (or Google).

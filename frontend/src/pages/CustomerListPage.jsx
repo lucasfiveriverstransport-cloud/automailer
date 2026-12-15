@@ -200,7 +200,7 @@ function LinkCard({ link, afterChange }) {
               📂 Choose the Excel file on this PC
             </BusyButton>
           </div>
-          <p className="hint">A Windows file window opens. If you don't see it, it may be behind this browser: press Alt+Tab.</p>
+          <p className="hint">A Windows file window opens. If you don't see it, it may be behind this one: press Alt+Tab.</p>
           <div className="row">
             <label className="field grow"><span>Or paste where it is saved <span className="opt">(in File Explorer: hold Shift, right-click the file, Copy as path)</span></span>
               <input type="text" placeholder={"C:\\Users\\you\\OneDrive\\Documents\\Customers.xlsx"} autoComplete="off"

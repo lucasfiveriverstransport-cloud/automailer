@@ -191,8 +191,8 @@ export default function App() {
         {conn === "closed" && (
           <div id="closedNotice" className="notice err" style={{ fontSize: 16 }}>
             <b>Carrier Mailer is not running. </b>
-            Its black window was closed. Double-click "Start Carrier Mailer.bat" to start it again. A send that was running is not
-            lost: press Continue sending after that.
+            It was closed. Open it again from the Carrier Mailer icon on your desktop. A send that was running is not lost: press
+            Continue sending after that.
           </div>
         )}
         {conn === "restarted" && (
@@ -215,7 +215,7 @@ export default function App() {
         {st && st.version !== APP_VERSION && (
           <div id="restartNotice" className="notice err" style={{ fontSize: 16 }}>
             <b>Carrier Mailer was updated, but the old version is still running. </b>
-            Close the black Carrier Mailer window, then double-click "Start Carrier Mailer.bat" again. Some buttons will not work until you do.
+            Close Carrier Mailer (and its black window, if there is one), then open it again. Some buttons will not work until you do.
           </div>
         )}
         <SetupChecklist />

@@ -1,8 +1,8 @@
 """Carrier Mailer - point-and-click screen.
 
-Start it by double-clicking "Start Carrier Mailer.bat" (or: python web_app.py).
-It opens http://localhost:8765 in your browser. Only this computer can reach it.
-Keep the black window open while you use it; closing it stops the program.
+desktop_app.py (the Carrier Mailer icon on the desktop) runs this in a window of its own. Or start it by
+double-clicking "Start Carrier Mailer.bat" (or: python web_app.py): it then opens http://localhost:8765 in your
+browser, and the black window has to stay open while you use it. Only this computer can reach it.
 """
 import csv
 import io
@@ -308,6 +308,8 @@ def run_job(job, plan, client, rest=0):
         if not res["stopped"] and rest:
             job["message"] = (f"Today's limit is reached: {rest:,} more to go in this send. Press Continue sending "
                               "tomorrow (or raise the limit in Settings).")
+        elif res["stopped"] and job.get("closing"):
+            job["message"] = "Carrier Mailer was closed before this send finished."  # kept, to continue next time
         else:
             job["message"] = res["stopped"] or "Finished."
         if job["message"] in ("Finished.", "Stopped by you."):
@@ -334,6 +336,19 @@ def run_job(job, plan, client, rest=0):
         job["running"] = False
         job["finished"] = datetime.now().strftime("%H:%M:%S")
         App.check_wake.set()  # record any failed addresses right away
+
+
+def stop_for_closing(timeout=90):
+    """Carrier Mailer is closing: each running send finishes the email it is on and ends there, so nobody gets an
+    email twice. It can be carried on with "Continue sending" the next time."""
+    with App.lock:
+        for j in App.jobs.values():
+            if j["running"] and not j["stop"].is_set():
+                j["closing"] = True
+                j["stop"].set()
+    end = time.monotonic() + timeout
+    while running_lanes() and time.monotonic() < end:
+        time.sleep(0.1)
 
 
 # ------------------------------------------------------------------ failed and bounced emails
@@ -1203,16 +1218,29 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False  # on Windows, True would let a second copy share the port
     daemon_threads = True
+    request_queue_size = 64  # with the usual 5, a busy moment made Windows refuse the page's next request
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], ConnectionError):  # the page was closed before the answer was ready
             super().handle_error(request, client_address)
 
 
+def open_server():
+    """Take this program's place on the computer. OSError when it is taken: Carrier Mailer is running already."""
+    return Server(("127.0.0.1", PORT), Handler)
+
+
+def start_background():
+    """What goes on by itself while Carrier Mailer is open."""
+    load_unfinished()
+    threading.Thread(target=auto_check_loop, daemon=True).start()
+    threading.Thread(target=customer_link.watch_loop, daemon=True).start()
+
+
 def main():
     url = f"http://localhost:{PORT}"
     try:
-        server = Server(("127.0.0.1", PORT), Handler)
+        server = open_server()
     except OSError:
         print(f"Carrier Mailer already seems to be running. Opening {url}")
         webbrowser.open(url)
@@ -1221,9 +1249,7 @@ def main():
     print("Keep this window open while you use it. Close it to stop the program.")
     if "--no-browser" not in sys.argv:
         webbrowser.open(url)
-    load_unfinished()
-    threading.Thread(target=auto_check_loop, daemon=True).start()
-    threading.Thread(target=customer_link.watch_loop, daemon=True).start()
+    start_background()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

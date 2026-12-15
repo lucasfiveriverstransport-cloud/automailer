@@ -38,7 +38,7 @@ export async function api(path, { method = "GET", body, raw, headers = {} } = {}
     res = await fetch(path, opts);
   } catch {
     onLine("closed");
-    throw new Error("Cannot reach Carrier Mailer. Is its black window still open?");
+    throw new Error("Cannot reach Carrier Mailer. It may have been closed: open it again.");
   }
   onLine(res.status === 403 ? "restarted" : "");
   let data = {};

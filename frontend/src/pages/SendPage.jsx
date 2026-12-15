@@ -437,6 +437,10 @@ export default function SendPage() {
                     "Everyone in a group gets the same email, so it cannot greet a carrier by name. Fewer emails go out, " +
                     "but they look less personal and are a little more likely to land in spam."
                   : "Each carrier gets their own email, greeted by name. Best for replies."}</p>
+                {bccOn && (
+                  <p className="hint"><b>Your Inbox copy will not show the carriers.</b> Email hides BCC names from everyone who
+                    receives it, including you. To see who got it, open the same email in <b>Sent Items</b> and look at the Bcc line.</p>
+                )}
               </div>
             )}
             <details>

@@ -43,6 +43,9 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 
+# The desktop window's own browser data
+app_window/
+
 # The linked customer Excel file (has a path on this PC)
 customer_link.json
 customer_link.tmp
