@@ -184,12 +184,23 @@ def clean_label(text):
     return re.sub(r"\s+", " ", text or "").strip()
 
 
+def find_emails(text):
+    """Every email address in a text, in small letters. Outlook copies addresses as 'john@x.com': the quote marks
+    (and a full stop in front) are not part of the address."""
+    return [e.strip(".'").lower() for e in EMAIL_RE.findall(text or "")]
+
+
+def clean_email(text):
+    """The one address that was typed or pasted, or "" when it is not a valid address."""
+    e = (text or "").strip().strip(".'").lower()
+    return e if EMAIL_RE.fullmatch(e) else ""
+
+
 def parse_cell(cell):
     """Return [(email, display_name)] found in one cell."""
     names = {e.lower(): n.strip() for n, e in NAMED_RE.findall(cell)}
     out, seen = [], set()
-    for e in EMAIL_RE.findall(cell.replace("mailto:", " ")):
-        e = e.strip(".'").lower()
+    for e in find_emails(cell.replace("mailto:", " ")):
         if e not in seen:
             seen.add(e)
             name = names.get(e, "")

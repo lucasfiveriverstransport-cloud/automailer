@@ -46,7 +46,7 @@ PREVIEWS = HERE / "previews"
 SIGNATURE = HERE / "signature.html"
 
 LOG_FIELDS = ["timestamp", "campaign", "port", "services", "email", "status", "detail"]
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+EMAIL_RE = extract_emails.EMAIL_RE
 FILL_ME_RE = re.compile(r"\[(?:your|company)[^\]]*\]", re.I)
 # {delivery} = a detail you must fill in; {pickup_date|ASAP} = optional, "ASAP" when left empty;
 # {notes|} = optional, and the whole line is left out of the email when it is empty.
@@ -660,20 +660,27 @@ def load_unsubscribes():
         return set()
     found = set()
     for line in extract_emails.decode_text(UNSUB.read_bytes()).splitlines():
-        found.update(e.lower() for e in EMAIL_RE.findall(line.split("#", 1)[0]))
+        found.update(extract_emails.find_emails(line.split("#", 1)[0]))
     return found
 
 
 def add_unsubscribes(text, note=""):
     """Add every address found in text. note becomes a # comment line above them."""
     existing = load_unsubscribes()
-    new = sorted({e.lower() for e in EMAIL_RE.findall(text or "")} - existing)
+    new = sorted(set(extract_emails.find_emails(text)) - existing)
     if new:
-        current = extract_emails.decode_text(UNSUB.read_bytes()) if UNSUB.exists() else ""
+        raw = UNSUB.read_bytes() if UNSUB.exists() else b""
+        current = extract_emails.decode_text(raw)
         prefix = "" if not current or current.endswith("\n") else "\n"
         if note:
             prefix += f"# {note}\n"
         try:
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:  # saved by Notepad as "Unicode" or "ANSI": adding to it as it is would damage it
+                tmp = UNSUB.with_suffix(".tmp")
+                tmp.write_text("\n".join(current.splitlines()) + "\n", encoding="utf-8")
+                extract_emails.swap_in(tmp, UNSUB)
             with UNSUB.open("a", encoding="utf-8") as f:
                 f.write(prefix + "\n".join(new) + "\n")
         except PermissionError:
@@ -778,7 +785,7 @@ def find_bounces(client, after=None):
                 continue
             notices += 1
             text = client.message_text(msg["id"])
-            emails = {e.lower() for e in EMAIL_RE.findall(subject + "\n" + text)} & sent.keys()
+            emails = set(extract_emails.find_emails(subject + "\n" + text)) & sent.keys()
             if not emails:
                 unmatched += 1  # not about a carrier: left alone
                 continue

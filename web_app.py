@@ -535,8 +535,8 @@ def api_preview(h, q, b):
 
 
 def api_test(h, q, b):
-    to = (b.get("to") or "").strip()
-    if not mailer.EMAIL_RE.fullmatch(to):
+    to = extract_emails.clean_email(b.get("to"))
+    if not to:
         raise mailer.UserError("Enter a valid email address for the test.")
     plan = plan_from(b)
     missing = [p for p in plan["problems"] if p.startswith("Fill in")]
@@ -831,9 +831,9 @@ def api_list_apply(h, q, b):
 
 
 def api_list_add_one(h, q, b):
-    email = (b.get("email") or "").strip().lower()
+    email = extract_emails.clean_email(b.get("email"))
     port = extract_emails.clean_port(b.get("port") or "")
-    if not mailer.EMAIL_RE.fullmatch(email):
+    if not email:
         raise mailer.UserError("Type a valid email address, like dispatch@carrier.com.")
     if not port:
         raise mailer.UserError("Type or choose the port this carrier serves.")
@@ -1016,8 +1016,8 @@ def api_customers_download(h, q, b):
 
 
 def api_customers_add_one(h, q, b):
-    email = (b.get("email") or "").strip().lower()
-    if not mailer.EMAIL_RE.fullmatch(email):
+    email = extract_emails.clean_email(b.get("email"))
+    if not email:
         raise mailer.UserError("Type a valid email address, like john@customer.com.")
     try:
         group = customers.clean_group(b.get("group") or "")
