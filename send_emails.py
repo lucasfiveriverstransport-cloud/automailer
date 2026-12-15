@@ -150,7 +150,7 @@ def cmd_send(args):
     res = mailer.send_batch(plan, client)
     if res["stopped"]:
         print("\n" + res["stopped"])
-    print(f"\nDone: {res['sent']} sent, {res['failed']} failed. Every attempt is in {mailer.LOG.name}.")
+    print(f"\nDone: {res['sent']} sent, {res['failed']} failed. Every attempt is in {mailer.LOG_DB.name}.")
     # Addresses Microsoft refused, and carriers whose email bounced, come off the carrier list.
     reader = client if client.can_read_mail() else None
     if res["failed"] or reader:

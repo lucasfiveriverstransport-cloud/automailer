@@ -1182,7 +1182,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urllib.parse.urlparse(self.path)
         if url.path in ("/", "/index.html"):
-            page = UI_FILE.read_text(encoding="utf-8").replace("__API_TOKEN__", API_TOKEN)
+            try:
+                page = UI_FILE.read_text(encoding="utf-8").replace("__API_TOKEN__", API_TOKEN)
+            except OSError:
+                return self._reply(500, (f"Carrier Mailer's page is missing or cannot be read: {UI_FILE}\r\n"
+                                         "Try again in a moment. If it stays away, put the file back.").encode("utf-8"),
+                                   "text/plain; charset=utf-8")
             return self._reply(200, page.encode("utf-8"), "text/html; charset=utf-8",
                                {"Content-Security-Policy": CSP, "X-Frame-Options": "DENY",
                                 "Referrer-Policy": "no-referrer"})

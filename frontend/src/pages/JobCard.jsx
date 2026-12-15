@@ -99,8 +99,8 @@ export default function JobCard({ lane, job, onHide }) {
       </p>
       {job.running && job.paused && (
         <Notice kind="warn">
-          {`Paused at ${job.paused_at}. Nothing more goes out until you press Continue. If you close the black Carrier Mailer ` +
-            "window, this send waits for you: start Carrier Mailer again and press Continue sending."}
+          {`Paused at ${job.paused_at}. Nothing more goes out until you press Continue. If you close Carrier Mailer, ` +
+            "this send waits for you: open it again and press Continue sending."}
         </Notice>
       )}
       {job.running && !job.paused && job.waiting && (
@@ -112,8 +112,8 @@ export default function JobCard({ lane, job, onHide }) {
       )}
       {job.running && !job.paused && !job.waiting && (
         <Notice kind="info">
-          {"You can switch tabs or close this page: sending carries on as long as the black Carrier Mailer window stays open " +
-            "(if it closes, start it again and press Continue sending)." +
+          {"You can use the other tabs meanwhile. Sending carries on as long as Carrier Mailer is open (if it gets closed, " +
+            "open it again and press Continue sending)." +
             (runningLanes(jobs).includes(other) ? "" :
               ` You can send to ${other} at the same time: choose ${other === "carriers" ? "Carriers" : "Customers"} ` +
               `under "Who should get the email?" below, then Preview.`)}
