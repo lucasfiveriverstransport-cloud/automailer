@@ -37,6 +37,36 @@ function useTimeLeft(job: Job, done: number, going: boolean) {
   return `about ${duration(((job.total - done) * (Date.now() - f.t)) / n / 60000)} left at this speed`;
 }
 
+// With an hourly limit, a BCC email to 12 people is followed by a wait of minutes. Nothing moves on the screen
+// meanwhile, so this says how long the wait is, when the next email goes out and when the send is done.
+const SLOW = 20; // seconds between two emails from which the wait needs explaining
+function usePace(job: Job, done: number, going: boolean) {
+  const { st } = useApp();
+  const per = job.bcc_size || 1;
+  const cap = Number(st?.settings.hourly_cap) || 0;
+  const gap = job.gap ?? Math.max(Number(st?.settings.delay_seconds) || 0, cap ? (per * 3600) / cap : 0);
+  const slow = going && done < job.total && gap >= SLOW;
+  const last = useRef<{ id: string; done: number; at: number } | null>(null); // at: 0 = not seen yet
+  if (!last.current || last.current.id !== job.id) last.current = { id: job.id, done, at: 0 };
+  else if (last.current.done !== done) last.current = { id: job.id, done, at: Date.now() };
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!slow) return undefined;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [slow]);
+  if (!slow) return null;
+  const { at } = last.current;
+  const wait = at ? Math.round(gap - (Date.now() - at) / 1000) : null; // seconds to the next email, when known
+  const rest = Math.max(Math.ceil((job.total - done) / per) - 1, 0) * gap + Math.max(wait ?? gap / 2, 0);
+  return { per, cap, gap, wait, minutes: rest / 60, end: new Date(Date.now() + rest * 1000) };
+}
+
+function seconds(s: number) {
+  const n = Math.max(Math.round(s), 1);
+  return n < 60 ? `${n} seconds` : n % 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n / 60} min`;
+}
+
 // A second click straight after the first would undo it (Pause and Continue sit in the same place),
 // so the button rests for a moment whenever the send changes between the two.
 function useRest(value: unknown, ms = 1500) {
@@ -65,7 +95,9 @@ export default function JobCard({ lane, job, onHide }: { lane: Lane; job: Job; o
   const pct = job.total ? (100 * done) / job.total : 0;
   const state = stateOf(job);
   const [badge, badgeLook, barLook] = LOOK[state];
-  const timeLeft = useTimeLeft(job, done, state === "running");
+  const pace = usePace(job, done, state === "running");
+  const measured = useTimeLeft(job, done, state === "running");
+  const timeLeft = pace ? `about ${duration(pace.minutes)} left` : measured;
   const other = otherLane(lane);
   const left = job.left || 0;
   const people = nounFor(job.audience || "carriers", left);
@@ -157,6 +189,15 @@ export default function JobCard({ lane, job, onHide }: { lane: Lane; job: Job; o
 
         <div className="mt-4 space-y-3">
           <Status job={job} state={state} left={left} people={people} />
+          {pace && (
+            <Notice kind="info">
+              {`Sending slowly on purpose, not stuck. One email ${pace.per > 1 ? `to ${pace.per} ${nounFor(job.audience || "carriers", pace.per)} ` : ""}` +
+                `goes out about every ${seconds(pace.gap)}` +
+                (pace.cap ? `, because your limit is ${fmt(pace.cap)} people an hour (Settings). ` : ". ") +
+                (pace.wait === null ? "" : pace.wait > 0 ? `Next one in ${seconds(pace.wait)}. ` : "Next one any moment now. ") +
+                `Finished at about ${pace.end.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`}
+            </Notice>
+          )}
           {state === "running" && (
             <Hint>
               You can use the other pages meanwhile. Keep Carrier Mailer open: if it gets closed, open it again and press Continue sending.

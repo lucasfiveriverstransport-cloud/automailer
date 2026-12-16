@@ -16,6 +16,7 @@ export interface Job {
   resumable: boolean; interrupted?: boolean;
   message: string; error: string; from: string; started: string; finished: string;
   bcc_size?: number; importance?: Importance;
+  gap?: number; // seconds between two emails of this send
   closed?: boolean; // set here when the program itself does not answer
 }
 export type Jobs = Partial<Record<Lane, Job>>;

@@ -644,7 +644,8 @@ def _start_job(plan, b, files, started=None, rest=0):
            "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
            "finished": "", "paused": False, "paused_at": "", "waiting": "", "resting": "", "stop": threading.Event(),
-           "bcc_size": plan["bcc_size"], "importance": plan["importance"], "began": datetime.now()}
+           "bcc_size": plan["bcc_size"], "importance": plan["importance"], "began": datetime.now(),
+           "gap": round(mailer.gap_after(plan["bcc_size"] or 1, plan["delay"], plan["hourly_cap"]), 1)}
     with App.lock:  # check again: the other task may have started since the preview
         if (old := App.jobs.get(lane)) and old["running"]:
             raise mailer.UserError(_busy_message(lane))
