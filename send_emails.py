@@ -125,6 +125,11 @@ def cmd_send(args):
         for p in plan["problems"]:
             print("  - " + p)
 
+    if plan["spam_check"]:
+        print("Could push it into spam (it can still be sent):")
+        for x in plan["spam_check"]:
+            print(f"  - {x['title']}. {x['text']}")
+
     if args.test_to:
         missing = [f for f in plan["fields"] if not plan["values"].get(f) and f not in plan["optional"]]
         if missing:
@@ -145,7 +150,8 @@ def cmd_send(args):
 
     client = mailer.make_client()
     who, display = client.me()
-    print(f"\nSending {len(batch)} emails from {display} <{who}>, one every {plan['delay']:g}s. "
+    print(f"\nSending {len(batch)} emails from {display} <{who}>, one every "
+          f"{mailer.gap_after(1, plan['delay'], plan['hourly_cap']):g}s. "
           "Ctrl+C stops safely.\n")
     res = mailer.send_batch(plan, client)
     if res["stopped"]:

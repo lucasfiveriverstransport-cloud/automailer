@@ -1,6 +1,6 @@
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
-import { ArrowLeft, CircleAlert, FlaskConical, Paperclip, Send } from "lucide-react";
+import { ArrowLeft, CircleAlert, FlaskConical, Paperclip, Send, ShieldAlert, ShieldCheck } from "lucide-react";
 import { ask } from "../components/confirm";
 import { Address, BusyButton, CountUp, Empty, Hint, Notice, Panel, SearchBox } from "../components/shared";
 import { Badge } from "../components/ui/badge";
@@ -35,14 +35,16 @@ function sendBlocker(p: PreviewData, st: AppState, jobs: Jobs) {
   if (!p.to_send && p.already && !p.resend && !p.later_cap)
     return "Everyone here was already emailed in this campaign. To email them again, go back, open More options and switch on " +
       `"Send again to ${nounFor(p.audience, 2)} already emailed".`;
+  if (!p.to_send && p.rested) return "Everyone left was emailed in the last few days. Press \"Include them again\" to email them anyway.";
   if (!p.to_send && p.recent) return "Everyone left was emailed too recently. Lower \"Wait at least\" or come back later.";
   if (!p.to_send) return "There is nobody left to send to right now.";
   return "";
 }
 
 // Step 2: the numbers, a sample email, a test to yourself, and the Send button.
-export default function PreviewCard({ preview, skipReplied, onSent, onBack }: {
+export default function PreviewCard({ preview, skipReplied, onSent, onBack, onChange }: {
   preview: { data: PreviewData; req: SendRequest }; skipReplied: boolean; onSent: (lane: Lane) => void; onBack: () => void;
+  onChange: (req: SendRequest) => Promise<void>;
 }) {
   const { st, jobs, setJobs, toast, openTemplate } = useApp();
   const { data: p, req } = preview;
@@ -79,6 +81,7 @@ export default function PreviewCard({ preview, skipReplied, onSent, onBack }: {
     ["Left for a later send", p.later_cap + p.later_limit],
     [p.resend ? "Emailed before, sending again" : "Already emailed in this campaign", p.already],
     ["On the do-not-email or bounced list", p.unsub + p.bad],
+    ...(p.rest_days ? [[`Emailed in the last ${p.rest_days} days, left out`, p.rested]] as [string, number][] : []),
     ...(p.audience === "follow_up" ? [["Replied already", p.replied], ["Emailed too recently", p.recent]] as [string, number][] : []),
   ];
 
@@ -101,6 +104,7 @@ export default function PreviewCard({ preview, skipReplied, onSent, onBack }: {
               )}
             </Notice>
           )}
+          <SpamCheck p={p} onRest={(days) => onChange({ ...req, rest_days: days })} />
           <Email p={p} from={st.user?.email || "you"} bcc={bcc} who={who(2)} />
           <Addresses p={p} />
         </div>
@@ -111,7 +115,8 @@ export default function PreviewCard({ preview, skipReplied, onSent, onBack }: {
             <div id="toSend" className="font-display text-5xl leading-[1.15] font-semibold tracking-[-0.03em] tabular-nums"><CountUp n={p.to_send} /></div>
             {p.to_send > 0 && (
               <Hint className="mt-1">{(bcc ? `In ${inBcc} of up to ${p.bcc_size}. ` : "") +
-                `Takes about ${duration(p.minutes)}, one email every ${p.delay} seconds.`}</Hint>
+                `Takes about ${duration(p.minutes)}, one email every ${p.delay < 100 ? `${+p.delay.toFixed(1)} seconds` : duration(p.delay / 60)}` +
+                (p.hourly_cap ? `, at most ${fmt(p.hourly_cap)} people an hour.` : ".")}</Hint>
             )}
             <dl className="mt-4 divide-y border-y text-[13px]">
               {rest.map(([name, n]) => (
@@ -154,6 +159,38 @@ export default function PreviewCard({ preview, skipReplied, onSent, onBack }: {
         </aside>
       </div>
     </div>
+  );
+}
+
+// What could push this email into spam folders, and what to do about it. It never blocks a send.
+function SpamCheck({ p, onRest }: { p: PreviewData; onRest: (days: number) => Promise<void> }) {
+  if (!p.to_send && !p.rested) return null;
+  const n = p.spam_check.length;
+  return (
+    <section id="spamCheck" aria-label="Spam check" className="overflow-hidden rounded-xl border bg-card shadow-[0_1px_2px_rgb(15_23_42/0.04)]">
+      <div className="flex items-start gap-3 px-6 py-4">
+        {n ? <ShieldAlert className="mt-0.5 size-5 shrink-0 text-warning" /> : <ShieldCheck className="mt-0.5 size-5 shrink-0 text-success" />}
+        <div className="min-w-0 flex-1">
+          <h2 className="font-semibold">{n ? `${n} ${plural(n, "thing", "things")} could push this into spam` : "Nothing here stands out as spam"}</h2>
+          <Hint>{n ? "You can still send it. Fixing these gives it a better chance of reaching the Inbox."
+            : "Where an email lands is still up to each person's mail service."}</Hint>
+        </div>
+        {p.rest_days > 0 && <BusyButton variant="outline" size="sm" busyText="Checking…" onClick={() => onRest(0)}>Include them again</BusyButton>}
+      </div>
+      {n > 0 && (
+        <ul className="divide-y border-t">
+          {p.spam_check.map((x) => (
+            <li key={x.id} data-spam={x.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-6 py-3">
+              <div className="min-w-0 flex-1 basis-72">
+                <div className="font-medium">{x.title}</div>
+                <Hint>{x.text}</Hint>
+              </div>
+              {x.id === "recent" && <BusyButton variant="outline" size="sm" busyText="Checking…" onClick={() => onRest(p.recent_days)}>Leave them out</BusyButton>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

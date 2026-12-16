@@ -12,7 +12,7 @@ export interface Attachment extends FileInfo { id: string }
 export interface Job {
   id: string; campaign: string; port: string; audience: Audience; lane: Lane;
   total: number; sent: number; failed: number; left: number; lines: string[];
-  running: boolean; paused: boolean; paused_at: string; waiting: string;
+  running: boolean; paused: boolean; paused_at: string; waiting: string; resting?: string;
   resumable: boolean; interrupted?: boolean;
   message: string; error: string; from: string; started: string; finished: string;
   bcc_size?: number; importance?: Importance;
@@ -22,7 +22,8 @@ export type Jobs = Partial<Record<Lane, Job>>;
 
 export interface Settings {
   provider: string; client_id: string; tenant_id: string; google_client_id: string; google_client_secret: string;
-  daily_cap: number | string; delay_seconds: number | string;
+  daily_cap: number | string; delay_seconds: number | string; hourly_cap: number | string;
+  opt_out_line: boolean; postal_address: string;
 }
 
 export interface CustomerLink {
@@ -52,8 +53,10 @@ export interface SendRequest {
   audience: Audience; port?: string; services?: string[]; groups?: string[];
   follow_up?: { campaign: string; days: number; skip_replied: boolean };
   template: string; values: Record<string, string>; signature: boolean; campaign: string; resend: boolean;
-  limit: number | null; attachments: string[]; importance: Importance; bcc: number;
+  limit: number | null; attachments: string[]; importance: Importance; bcc: number; rest_days?: number;
 }
+
+export interface SpamPoint { id: string; title: string; text: string }
 
 export interface PreviewData {
   campaign: string; port: string; services: string[]; audience: Audience; lane: Lane; template: string;
@@ -63,6 +66,7 @@ export interface PreviewData {
   later_cap: number; later_limit: number; sent_today: number; cap: number; delay: number; minutes: number;
   sample: { to: string; subject: string; preview: string }; attachments: string[]; signature: boolean; problems: string[];
   recipients: { email: string; name: string; company: string; services: string; status: string }[]; preview_file: string;
+  spam_check: SpamPoint[]; rest_days: number; rested: number; recent_days: number; hourly_cap: number;
 }
 
 export interface BadRow { date: string; email: string; what: string; reason: string; ports: string; campaign: string; status: string; status_date: string }

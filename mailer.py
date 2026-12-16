@@ -97,14 +97,59 @@ _ALLOWED_ATTRS = {"style", "href", "src", "alt", "title", "width", "height", "al
 _BAD_STYLE_RE = re.compile(r"expression|javascript:|url\s*\(|@import|behavior|-moz-binding", re.I)
 
 
+# Text copied from a web page brings settings like "font-kerning: inherit" and "border-width: 0px" along on every
+# word. They change nothing in how the email looks, but make it many times longer than its text, which is one of the
+# things spam filters look at. Only settings that repeat what is already so are taken out.
+_NO_EFFECT_RE = re.compile(r"font-(?:stretch|optical-sizing|size-adjust|kerning|feature-settings|variation-settings|"
+                           r"language-override|variant(?:-[a-z-]+)?)")
+_INHERITED = {"font-family", "font-size", "font-style", "font-weight", "line-height", "color", "letter-spacing",
+              "word-spacing", "text-align", "text-indent", "text-transform", "white-space", "direction"}
+_ZERO = {"0", "0px", "0pt", "0in", "0cm", "0em"}
+_BOX_RE = re.compile(r"(margin|padding|border)(?:-[a-z-]+)?")
+
+
+def _no_effect(tag, prop, value):
+    if value == "inherit" and _NO_EFFECT_RE.fullmatch(prop):
+        return True
+    if tag not in ("span", "div"):  # others (links, tables, headings...) have a look of their own to override
+        return False
+    if value == "inherit":
+        return prop in _INHERITED
+    if box := _BOX_RE.fullmatch(prop):
+        if box.group(1) != "border":
+            return value in _ZERO
+        return ((prop == "border" or prop.endswith("-width")) and value in _ZERO
+                or (prop == "border" or prop.endswith(("-style", "-image"))) and value == "none"
+                or prop.endswith("-color") and value == "currentcolor")
+    return (prop, value) in (("vertical-align", "baseline"), ("direction", "ltr"))
+
+
+def clean_style(tag, style):
+    """The style without the settings that change nothing. Left exactly as it is when there are none."""
+    parts = [p.strip() for p in style.split(";") if p.strip()]
+    if any(p.count(q) % 2 for p in parts for q in "'\"") or any(":" not in p for p in parts):
+        return style  # a ; inside quotes, or not a normal style: leave it alone
+    items = [(k.strip().lower(), re.sub(r"\s*!important$", "", v.strip().lower()), p)
+             for p in parts for k, v in [p.split(":", 1)]]
+    names = Counter(k for k, _, _ in items)
+    drop = {i for i, (k, v, _) in enumerate(items)
+            if _no_effect(tag, k, v) and names[k] == 1 and not (k.startswith("font-") and "font" in names)}
+    for box in ("margin", "padding", "border"):  # "margin: 0" may undo a "margin-left" next to it: all or nothing
+        mine = {i for i, (k, _, _) in enumerate(items) if (m := _BOX_RE.fullmatch(k)) and m.group(1) == box}
+        if not mine <= drop:
+            drop -= mine
+    return "; ".join(p for i, (_, _, p) in enumerate(items) if i not in drop) if drop else style
+
+
 class _Sanitizer(HTMLParser):
     """Keeps ordinary email formatting; drops scripts, event handlers, forms and anything unusual."""
 
     def __init__(self):
         super().__init__(convert_charrefs=False)
         self.out, self.skip = [], 0
+        self.spans = []  # for each open <span>: was it kept?
 
-    def _attrs(self, attrs):
+    def _attrs(self, tag, attrs):
         kept = []
         for k, v in attrs:
             if k not in _ALLOWED_ATTRS or v is None:
@@ -114,8 +159,12 @@ class _Sanitizer(HTMLParser):
                 continue
             if k == "src" and not re.match(r"^(https:|cid:|data:image/(png|jpe?g|gif|webp);base64,)", v, re.I):
                 continue
-            if k == "style" and _BAD_STYLE_RE.search(v):
-                continue
+            if k == "style":
+                if _BAD_STYLE_RE.search(v):
+                    continue
+                v = clean_style(tag, v)
+                if not v:
+                    continue
             kept.append(f'{k}="{html.escape(v, quote=True)}"')
         return kept
 
@@ -125,7 +174,12 @@ class _Sanitizer(HTMLParser):
             return
         if self.skip or tag not in _ALLOWED_TAGS:
             return
-        self.out.append("<" + " ".join([tag] + self._attrs(attrs)) + ">")
+        kept = self._attrs(tag, attrs)
+        if tag == "span":
+            self.spans.append(bool(kept))
+            if not kept:  # a <span> that says nothing
+                return
+        self.out.append("<" + " ".join([tag] + kept) + ">")
 
     def handle_startendtag(self, tag, attrs):
         if tag in _DROP_WITH_CONTENT:
@@ -137,6 +191,8 @@ class _Sanitizer(HTMLParser):
             self.skip = max(0, self.skip - 1)
             return
         if not self.skip and tag in _ALLOWED_TAGS and tag not in _VOID_TAGS:
+            if tag == "span" and not (self.spans.pop() if self.spans else False):
+                return
             self.out.append(f"</{tag}>")
 
     def handle_data(self, data):
@@ -222,7 +278,24 @@ delay_seconds = {delay_seconds:g}
 # 500. A mailbox that suddenly emails hundreds of outside addresses can get
 # blocked from sending, so start low and raise slowly.
 daily_cap = {daily_cap}
+
+# Most people to email per hour, across all sends (everyone in a BCC email counts).
+# Microsoft advises at most 400 to 500 outside people an hour for one mailbox.
+# 0 = no hourly limit.
+hourly_cap = {hourly_cap}
+
+[footer]
+# Adds "If you would rather not hear from us, reply STOP..." under every email
+# that does not say how to opt out yet: yes or no
+opt_out_line = {opt_out_line}
+
+# Your company's postal address, shown in small print under every email.
+# Empty = left out. (US law asks for one in every commercial email.)
+postal_address = {postal_address}
 """
+
+HOURLY_CAP = 400      # Microsoft's strict advice for outside people per hour from one mailbox
+DAILY_ADVICE = 1000   # and its standard advice per day
 
 
 def load_settings():
@@ -235,6 +308,7 @@ def load_settings():
     try:
         delay = cfg.getfloat("sending", "delay_seconds", fallback=3.0)
         cap = cfg.getint("sending", "daily_cap", fallback=300)
+        hourly = cfg.getint("sending", "hourly_cap", fallback=HOURLY_CAP)
     except ValueError as e:
         raise UserError(f"settings.ini has a value that is not a number: {e}") from None
     provider = cfg.get("account", "provider", fallback="microsoft").strip().lower()
@@ -246,11 +320,15 @@ def load_settings():
         "google_client_secret": cfg.get("google", "client_secret", fallback="").strip(),
         "delay_seconds": max(delay, MIN_DELAY),
         "daily_cap": cap,
+        "hourly_cap": max(hourly, 0),
+        "opt_out_line": cfg.get("footer", "opt_out_line", fallback="yes").strip().lower() not in ("no", "off", "false", "0"),
+        "postal_address": cfg.get("footer", "postal_address", fallback="").strip(),
     }
 
 
 def save_settings(client_id, tenant_id, daily_cap, delay_seconds, provider=None,
-                  google_client_id=None, google_client_secret=None):
+                  google_client_id=None, google_client_secret=None, hourly_cap=None, opt_out_line=None,
+                  postal_address=None):
     """Values left as None keep what is saved now."""
     old = load_settings()
     provider = (provider or old["provider"]).strip().lower()
@@ -270,16 +348,25 @@ def save_settings(client_id, tenant_id, daily_cap, delay_seconds, provider=None,
         raise UserError("The Directory (tenant) ID should look like 1a2b3c4d-1234-5678-9abc-1234567890ab.")
     try:
         daily_cap, delay_seconds = int(daily_cap), float(delay_seconds)
+        hourly_cap = old["hourly_cap"] if hourly_cap is None else int(hourly_cap)
     except (TypeError, ValueError):
-        raise UserError("Daily limit and pause must be numbers.") from None
+        raise UserError("The daily limit, the hourly limit and the pause must be numbers.") from None
     if not 1 <= daily_cap <= 10000:
         raise UserError("Daily limit must be between 1 and 10,000.")
     if not MIN_DELAY <= delay_seconds <= 120:
         raise UserError("Pause between emails must be between 2 and 120 seconds.")
+    if hourly_cap != 0 and not MAX_BCC <= hourly_cap <= 10000:
+        raise UserError(f"The hourly limit must be between {MAX_BCC} and 10,000 people, or 0 for no hourly limit.")
+    opt_out_line = old["opt_out_line"] if opt_out_line is None else bool(opt_out_line)
+    postal_address = " ".join(str(old["postal_address"] if postal_address is None else postal_address).split())
+    if len(postal_address) > 200:
+        raise UserError("The postal address can be up to 200 characters.")
     tmp = SETTINGS.with_suffix(".tmp")
     tmp.write_text(SETTINGS_TEXT.format(provider=provider, client_id=client_id, tenant_id=tenant_id,
                                         google_client_id=g_id, google_client_secret=g_secret,
-                                        delay_seconds=delay_seconds, daily_cap=daily_cap), encoding="utf-8")
+                                        delay_seconds=delay_seconds, daily_cap=daily_cap, hourly_cap=hourly_cap,
+                                        opt_out_line="yes" if opt_out_line else "no",
+                                        postal_address=postal_address), encoding="utf-8")
     try:
         extract_emails.swap_in(tmp, SETTINGS)
     except PermissionError:
@@ -610,15 +697,40 @@ def fill(text, fields, escape=False):
     return FIELD_RE.sub(swap, text)
 
 
+OPT_OUT = "If you would rather not hear from us, reply STOP and we will not email you again."
+HAS_OPT_OUT_RE = re.compile(r"\bunsubscribe\b|\bopt(?:ing)?[ -]?out\b|\brepl(?:y|ying)\s+(?:with\s+)?\W?(?:stop|remove)\b|"
+                            r"\brather not (?:hear|receive|get)\b|\bno longer (?:wish|want) to (?:receive|hear|get)\b|"
+                            r"\b(?:remove|take) (?:me|you) (?:from|off)\b", re.I)
+
+
+def has_opt_out(tpl, signature=""):
+    """Does the email itself already say how to stop getting emails?"""
+    text = tpl["body"] + "\n" + signature
+    return bool(HAS_OPT_OUT_RE.search(" ".join(html_to_text(text).split()) if tpl["html"] else text))
+
+
+def footer_lines(tpl, signature, settings):
+    """The small print to add under an email: how to opt out and the postal address, each only when it is
+    switched on (or filled in) in Settings and the email does not have it yet."""
+    out = []
+    if settings["opt_out_line"] and not has_opt_out(tpl, signature):
+        out.append(OPT_OUT)
+    address = settings["postal_address"]
+    if address and norm(address) not in norm(html_to_text(tpl["body"] + " " + signature)):
+        out.append(address)
+    return out
+
+
 def recipient_fields(rec):
     return {"port": " / ".join(rec["ports"]), "group": " / ".join(rec["ports"]),
             "service": ", ".join(rec["services"]), "name": rec["name"], "email": rec["email"],
             "first_name": rec.get("first_name", ""), "company": rec.get("company", ""), "city": rec.get("city", "")}
 
 
-def render_email(tpl, rec, values=None, signature=""):
+def render_email(tpl, rec, values=None, signature="", footer=()):
     """Build one email. Returns subject, body (ready to send), html flag, inline pictures,
-    a preview version (pictures still embedded) and the filled text used for checks."""
+    a preview version (pictures still embedded) and the filled text used for checks.
+    footer: lines of small print at the very end (see footer_lines)."""
     fields = {k: v for k, v in (values or {}).items() if k not in BUILTIN_FIELDS}
     fields.update(recipient_fields(rec))
     subject = " ".join(fill(tpl["subject"], fields).split())
@@ -628,6 +740,9 @@ def render_email(tpl, rec, values=None, signature=""):
             content = filled.replace(SIGNATURE_TOKEN, signature, 1).replace(SIGNATURE_TOKEN, "")
         else:
             content = filled + ("<div><br></div>" + signature if signature else "")
+        if footer:
+            content += ('<div><br></div><div style="color:#777777;font-size:9pt">'
+                        + "<br>".join(html.escape(x, quote=False) for x in footer) + "</div>")
         doc = EMAIL_WRAPPER.replace("{content}", content)
         body, inline = extract_inline_images(doc)
         return {"subject": subject, "body": body, "html": True, "inline": inline, "preview": doc,
@@ -637,6 +752,8 @@ def render_email(tpl, rec, values=None, signature=""):
         body = filled.replace(SIGNATURE_TOKEN, html_to_text(signature), 1).replace(SIGNATURE_TOKEN, "").rstrip()
     else:
         body = filled.rstrip() + ("\n\n" + html_to_text(signature) if signature else "")
+    if footer:
+        body += "\n\n" + "\n".join(footer)
     return {"subject": subject, "body": body, "html": False, "inline": [], "preview": body,
             "check": filled.replace(SIGNATURE_TOKEN, "")}
 
@@ -698,6 +815,18 @@ NOT_BOUNCE_SUBJECT_RE = re.compile(r"^\s*(?:delivered|read|relayed|delivery rece
 BOUNCE_SENDER_RE = re.compile(r"^(?:postmaster|mailer-daemon|mail-daemon|microsoftexchange[0-9a-f]*)@", re.I)
 SOFT_BOUNCE_RE = re.compile(r"\b4\.\d{1,3}\.\d{1,3}\b|quota|mailbox (?:is )?full|insufficient (?:storage|space)|"
                             r"temporar|try again later", re.I)
+# Notices about YOUR mailbox, not about the address: the mail service stopped it from sending.
+SENDER_BLOCKED_RE = re.compile(r"\b5\.1\.8\s+access denied|bad outbound sender|\b5\.1\.90\b|\b5\.7\.70[58]\b|"
+                               r"ErrorExceededMessageLimit|ErrorMessageSubmissionBlocked", re.I)
+# The other side took the email for spam: the address itself may be fine...
+SPAM_REJECT_RE = re.compile(r"\b5\.7\.350\b|detected as spam|suspects? your message is spam|"
+                            r"(?:looks like|considered|classified as|identified as|because of) spam", re.I)
+# ...unless the notice also says that the address is not there
+DEAD_ADDRESS_RE = re.compile(r"\b5\.1\.(?:0|1|10)\b|\b5\.4\.1\b|recipient address rejected|user unknown|"
+                             r"does not exist|doesn't exist|wasn't found", re.I)
+SENDER_BLOCKED = ("The mail service is blocking your mailbox from sending, because it suspects spam or a limit was "
+                  "reached. Ask your email admin to check \"Restricted entities\" in Microsoft Defender "
+                  "(security.microsoft.com) before you send more.")
 _NDR_CUT_RE = re.compile(r"original message headers|-{3,}\s*original message|^received:\s", re.I | re.M)
 _REMOTE_SAID_RE = re.compile(r"remote server returned '([^']+)'", re.I)
 _SMTP_CODE_RE = re.compile(r"\b[45]\d\d\b[ -]+\(?[45]\.\d{1,3}\.\d{1,3}\b")
@@ -753,6 +882,8 @@ def find_bounces(client, after=None):
     Looks at mail received since the first send of the last 30 days, or since `after` when that is
     later. Only notices are opened. For other mail only the sender, subject and first line are looked
     at, to note who replied (for follow-ups) and who asked to be taken off the list ("STOP").
+    "blocked" is when the last notice came in that says YOUR mailbox may not send ("" = none), and "spam" lists the
+    addresses whose mail service took the email for spam; neither is the address's fault.
     "matched" in the result lists each notice that matched a carrier ({"id", "emails"}), so it can be
     cleared once recorded."""
     sent_rows = read_log("WHERE status = 'sent'")
@@ -768,7 +899,7 @@ def find_bounces(client, after=None):
     since = min(recent) - timedelta(hours=1) if recent else datetime.now()
     if after and after > since:
         since = after
-    found, matched, checked, notices, unmatched = {}, [], 0, 0, 0
+    found, matched, checked, notices, unmatched, blocked, spam = {}, [], 0, 0, 0, "", set()
     if recent:  # nothing sent in the last 30 days: nothing to look for
         since_utc = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         for msg in client.iter_messages("inbox", since_utc):
@@ -785,6 +916,10 @@ def find_bounces(client, after=None):
                 continue
             notices += 1
             text = client.message_text(msg["id"])
+            head = _NDR_CUT_RE.split(text or "", 1)[0]
+            if SENDER_BLOCKED_RE.search(head):  # nothing wrong with the address: your mailbox may not send
+                blocked = max(blocked, msg.get("receivedDateTime") or "")
+                continue
             emails = set(extract_emails.find_emails(subject + "\n" + text)) & sent.keys()
             if not emails:
                 unmatched += 1  # not about a carrier: left alone
@@ -792,13 +927,19 @@ def find_bounces(client, after=None):
             matched.append({"id": msg["id"], "emails": sorted(emails)})
             reason = bounce_reason(text, subject)
             when = msg.get("receivedDateTime") or ""
+            as_spam = bool(SPAM_REJECT_RE.search(head)) and not DEAD_ADDRESS_RE.search(head)
+            if as_spam:
+                spam |= emails
+                reason = "Refused as spam: " + reason
             for e in emails:
                 if e not in found or when > found[e]["date"]:
                     found[e] = {"email": e, "ports": sorted(sent[e]), "reason": reason, "date": when,
-                                "soft": bool(SOFT_BOUNCE_RE.search(reason)), "campaign": last_campaign[e]}
+                                "soft": as_spam or bool(SOFT_BOUNCE_RE.search(reason)),
+                                "campaign": last_campaign[e]}
     return {"since": since.strftime("%b %d, %Y %H:%M"), "checked": checked, "notices": notices,
             "unmatched": unmatched, "bounces": sorted(found.values(), key=lambda b: b["email"]),
-            "replies": replies, "stops": sorted(stops), "matched": matched}
+            "replies": replies, "stops": sorted(stops), "matched": matched,
+            "blocked": blocked, "spam": sorted(spam)}
 
 
 # ------------------------------------------------------------------ replies (for follow-ups)
@@ -1221,6 +1362,36 @@ def sent_today(log_rows=None):
                            (today, tomorrow)).fetchone()[0]
 
 
+def emailed_since(days):
+    """Everyone emailed in the last `days` days, in any campaign."""
+    since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    with closing(_log_db()) as con:
+        return {r[0].lower() for r in con.execute(
+            "SELECT DISTINCT email FROM sends WHERE status = 'sent' AND timestamp > ?", (since,))}
+
+
+def hour_wait(n, cap):
+    """Seconds to wait until n more people fit under the hourly limit, counting every send (0 = send now)."""
+    if not cap:
+        return 0
+    now = datetime.now()
+    with closing(_log_db()) as con:
+        times = [r[0] for r in con.execute(
+            "SELECT timestamp FROM sends WHERE status = 'sent' AND timestamp > ? ORDER BY timestamp",
+            ((now - timedelta(hours=1)).isoformat(timespec="seconds"),))]
+    over = len(times) + n - cap
+    if over <= 0 or not times:
+        return 0
+    free = datetime.fromisoformat(times[min(over, len(times)) - 1]) + timedelta(hours=1)
+    return min(max((free - now).total_seconds(), 0) + 1, 3601)
+
+
+def gap_after(n, delay, hourly_cap):
+    """Seconds to wait after an email to n people. A BCC email to 20 counts as 20 people, so it waits longer:
+    that spreads the hourly limit evenly instead of sending hundreds in a burst."""
+    return max(delay, n * 3600 / hourly_cap if hourly_cap else 0)
+
+
 def history():
     """One line per campaign: emails sent and failed, first and last time, and whether it went to customers
     only (a follow-up of a campaign that reached carriers goes to carriers, see task_lane)."""
@@ -1316,7 +1487,7 @@ def task_lane(audience, recips):
 def plan_campaign(port_names, service_names, template_name, campaign=None, limit=None,
                   strict_template=False, settings=None, values=None, include_signature=True, extra_files=(),
                   resend=False, audience="carriers", follow_up=None, reserved=0, importance="auto",
-                  bcc_size=0, exclude=()):
+                  bcc_size=0, exclude=(), rest_days=0):
     """Work out exactly who would get which email, without sending anything.
     values: shipment details for the template's own {fields}. extra_files: [(name, bytes)] for this send.
     resend: also email carriers already emailed in this campaign (the do-not-email list still applies).
@@ -1327,7 +1498,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     importance: "high", "normal", "low", or "auto" (high for customers, normal for carriers).
     bcc_size: carriers only. Send one email to yourself with up to this many carriers in BCC, instead of
     one email per carrier. Everyone in a group gets the same email.
-    exclude: addresses already sent or tried in this same send (when carrying on after a restart)."""
+    exclude: addresses already sent or tried in this same send (when carrying on after a restart).
+    rest_days: leave out everyone emailed in the last so many days, in any campaign (0 = do not look)."""
     settings = settings or load_settings()
     if audience not in AUDIENCES:
         raise UserError("Choose who the email is for.")
@@ -1362,8 +1534,11 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     signature = load_signature() if include_signature else ""
     files = read_template_files(tpl["name"]) + list(extra_files)
 
+    footer = footer_lines(tpl, signature, settings)
     unsub = load_unsubscribes()
     bad = blocked_emails()
+    resting = emailed_since(rest_days) if rest_days else set()
+    rested = f"later: emailed in the last {rest_days} day{'s' if rest_days != 1 else ''}"
     already = {r["email"] for r in read_log("WHERE campaign = ? AND status = 'sent'", (campaign,))}
     today_count = sent_today()
     cap = settings["daily_cap"]
@@ -1383,6 +1558,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
             status[rec["email"]] = "skip: already sent in this campaign"
         elif rec["email"] in hold:
             status[rec["email"]] = hold[rec["email"]]
+        elif rec["email"] in resting:
+            status[rec["email"]] = rested
         else:
             todo.append(rec)
     for i, rec in enumerate(todo):
@@ -1417,12 +1594,15 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
                         f"will be left blank. To show a word instead, write it like {{{ex}|{word}}} in the template.")
     groups = [batch[i:i + bcc_size] for i in range(0, len(batch), bcc_size)] if bcc_size else []
     first = render_email(tpl, group_recipient(groups[0] if groups else [sample]) if bcc_size else sample,
-                         values, signature)
+                         values, signature, footer)
     picture_bytes = sum(len(i["b64"]) * 3 // 4 for i in first["inline"])
     if sum(len(d) for _, d in files) + picture_bytes > MAX_ATTACH_BYTES:
         raise UserError("Attachments and pictures must add up to 3 MB or less per email.")
-    return {
-        "audience": audience, "lane": lane, "reserved": reserved, "importance": importance,
+    lately = emailed_since(RECENT_DAYS)
+    plan = {
+        "audience": audience, "lane": lane, "reserved": reserved, "importance": importance, "footer": footer,
+        "rest_days": rest_days, "n_rested": sum(1 for v in status.values() if v == rested),
+        "n_lately": sum(1 for r in batch if r["email"] in lately), "hourly_cap": settings["hourly_cap"],
         "bcc_size": bcc_size, "bcc_groups": len(groups), "bcc_note": bcc_note,
         "sample_bcc": [r["email"] for r in groups[0]] if groups else [],
         "n_replied": sum(1 for v in hold.values() if v.startswith("skip")),
@@ -1439,6 +1619,58 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
         "problems": template_problems(first["subject"], first["check"] + "\n" + html_to_text(signature),
                                       [f for f in fields if f not in optional], values),
     }
+    plan["spam_check"] = spam_check(plan, settings)
+    return plan
+
+
+RECENT_DAYS = 3  # emailed again within this many days: pointed out in the preview
+_LOUD_RE = re.compile(r"!{2,}|\${2,}|\b(?:urgent|act now|free|guarantee[d]?|limited time|winner)\b", re.I)
+
+
+def spam_check(plan, settings):
+    """What could push this send into spam folders, most important first: [{"id", "title", "text"}]. It only
+    points things out: nothing here stops a send. "recent" comes with a button to leave those people out."""
+    out = []
+
+    def add(key, title, text):
+        out.append({"id": key, "title": title, "text": text})
+
+    tpl, n, bcc = plan["template"], len(plan["batch"]), plan["bcc_size"]
+    subject = plan["sample_email"]["subject"]
+    today = plan["sent_today"] + plan["reserved"] + n
+    if today > DAILY_ADVICE:
+        add("volume", f"{today:,} people today is a lot for one mailbox",
+            (f"Microsoft advises at most {DAILY_ADVICE:,} outside people a day, and can block a mailbox that sends more. "
+             if settings["provider"] == "microsoft" else "The mail service can block a mailbox that suddenly sends this much. ")
+            + "Spread it over several days with \"Most emails this time\".")
+    if plan["n_lately"]:
+        k = plan["n_lately"]
+        add("recent", f"{k:,} of these people {'was' if k == 1 else 'were'} emailed in the last {RECENT_DAYS} days",
+            "People who get email too often press \"Report spam\", and that hurts every email after it.")
+    if not settings["opt_out_line"] and not has_opt_out(tpl, plan["signature"]):
+        add("opt_out", "It does not say how to stop getting emails",
+            "Without a way out, people press \"Report spam\". Switch the opt-out line on in Settings.")
+    if not settings["postal_address"]:
+        add("address", "Your company's postal address is missing",
+            "US law asks for one in every commercial email, and spam filters look for it too. Fill it in once in Settings.")
+    if bcc:
+        add("bcc", "BCC emails land in spam more easily",
+            "The people who get it do not see their own address in \"To\", as with most bulk mail. One email per carrier is safer.")
+    elif n >= 20 and not any(f.group(1) in PERSONAL_FIELDS for f in FIELD_RE.finditer(tpl["subject"] + tpl["body"])):
+        add("same", "Everyone gets exactly the same text",
+            "Greet people by name: write {first_name|there} in the template, for example \"Good day {first_name|there},\".")
+    if plan["importance"] == "high" and n >= 20:
+        add("importance", f"Marked High importance for {n:,} people",
+            "A red ! on an email people did not ask for looks pushy. Keep it for loads that really are urgent.")
+    letters = [c for c in subject if c.isalpha()]
+    shouting = len(letters) >= 12 and sum(c.isupper() for c in letters) > 0.7 * len(letters)
+    if shouting or _LOUD_RE.search(subject):
+        add("subject", "The subject looks like advertising",
+            "Words like URGENT or FREE, all capitals and !! are typical of spam. A plain subject does better.")
+    if plan["attachment_names"]:
+        add("files", "Files are attached",
+            "Filters are strict about files from people they do not know. Offer to send them when someone answers.")
+    return out
 
 
 def write_preview(plan):
@@ -1486,7 +1718,7 @@ def personal_fields_without_fallback(*texts):
 
 def send_one(client, plan, rec, to=None, subject_prefix="", bcc=()):
     """bcc: carriers hidden in BCC (rec is then the group_recipient of them)."""
-    e = render_email(plan["template"], rec, plan["values"], plan["signature"])
+    e = render_email(plan["template"], rec, plan["values"], plan["signature"], plan["footer"])
     with _send_gate:
         wait = _last_send[0] + MIN_DELAY - time.monotonic()
         if wait > 0:
@@ -1553,7 +1785,8 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
     to yourself per group of carriers in BCC.
     on_event(kind, message, n) is called with kind 'sent' or 'failed' and how many addresses it was, and with
     'waiting' (n=0) when the internet is gone, then 'online' when it is back. Kind 'skipped' is for addresses that
-    went on the do-not-email or bounced list after the send started: they are left out.
+    went on the do-not-email or bounced list after the send started: they are left out. Kind 'resting' (n=0) is when
+    the hourly limit is reached: it waits and carries on by itself ('online').
     While is_paused() is true nothing more is sent; it carries on when that turns false (or ends on a stop).
     With no internet it waits and tries the same email again, so a Wi-Fi drop or the laptop sleeping does not
     fail or stop the send.
@@ -1561,6 +1794,7 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
     on_event = on_event or (lambda kind, msg, n=1: print(msg))
     batch = plan["batch"]
     size = plan.get("bcc_size") or 0
+    hourly = plan.get("hourly_cap") or 0
     units = [batch[i:i + size] for i in range(0, len(batch), size)] if size else [[r] for r in batch]
     me = client.me()[0] if size else ""  # a BCC email goes "to" you, so you get a copy too
     log = SendLog()
@@ -1569,6 +1803,18 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
     unsub, bad = set(), set()
     try:
         for i, unit in enumerate(units, 1):
+            resting = False
+            while not should_stop() and (wait := hour_wait(len(unit), hourly)):
+                if not resting:
+                    resting = True
+                    on_event("resting", f"Your limit of {hourly:,} people an hour is reached. "
+                                        f"Sending carries on by itself at about "
+                                        f"{(datetime.now() + timedelta(seconds=wait)).strftime('%H:%M')}.", 0)
+                end = time.time() + min(wait, 30)
+                while time.time() < end and not should_stop():
+                    time.sleep(0.2)
+            if resting and not should_stop():
+                on_event("online", "Carrying on.", 0)
             while is_paused() and not should_stop():
                 time.sleep(0.2)
             if should_stop():
@@ -1624,6 +1870,9 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
                 for row in rows:
                     log.write(**row, status="failed", detail=detail[:300])
                 on_event("failed", f"[{i}/{len(units)}] FAILED {who}: {detail}", len(unit))
+                if SENDER_BLOCKED_RE.search(detail):  # trying the others would only make it worse
+                    stopped = "Stopped: " + SENDER_BLOCKED[0].lower() + SENDER_BLOCKED[1:]
+                    break
                 if streak >= 3:
                     stopped = ("Stopped: 3 failures in a row. This usually means a sign-in, "
                                "permission or sending-limit problem.")
@@ -1635,7 +1884,7 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
                     log.write(**row, status="sent", detail=f"bcc group {i} of {len(units)}" if size else "")
                 on_event("sent", f"[{i}/{len(units)}] sent   {who}", len(unit))
             if i < len(units):
-                end = time.time() + plan["delay"]
+                end = time.time() + gap_after(len(unit), plan["delay"], hourly)
                 while time.time() < end and not should_stop():
                     time.sleep(0.2)
     except KeyboardInterrupt:

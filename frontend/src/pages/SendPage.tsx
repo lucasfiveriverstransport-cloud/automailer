@@ -192,12 +192,12 @@ export default function SendPage() {
       limit: lim === "" ? null : Number(lim), attachments: attachments.map((a) => a.id), importance, bcc };
   }
 
-  const doPreview = async () => {
-    const req = currentRequest();
+  const previewOf = async (req: SendRequest) => {
     const data = await post<PreviewData>("/api/preview", req);
     setPreview({ data, req, n: Date.now() });
     window.scrollTo(0, 0);
   };
+  const doPreview = () => previewOf(currentRequest());
 
   const addAttachments = guard(async (files: File[]) => {
     let list = attachments;
@@ -232,7 +232,7 @@ export default function SendPage() {
   return (
     <>
       {preview && st && (
-        <PreviewCard key={preview.n} preview={preview} skipReplied={fuSkip} onBack={() => { setPreview(null); window.scrollTo(0, 0); }}
+        <PreviewCard key={preview.n} preview={preview} skipReplied={fuSkip} onChange={previewOf} onBack={() => { setPreview(null); window.scrollTo(0, 0); }}
           onSent={(lane) => {
             setPreview(null);
             setHiddenJobs((h) => ({ ...h, [lane]: undefined }));

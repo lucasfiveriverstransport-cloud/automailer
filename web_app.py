@@ -33,7 +33,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "13"
+APP_VERSION = "14"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -219,11 +219,11 @@ def _load_unfinished_jobs():
             "failed": len(tried) - sent, "lines": [], "running": False, "interrupted": True,
             "message": "Carrier Mailer was closed before this send finished.", "error": "",
             "left": max(state["total"] - len(tried), 0), "from": "", "started": state["started"][11:19],
-            "finished": "", "paused": False, "paused_at": "", "waiting": "", "stop": threading.Event()}
+            "finished": "", "paused": False, "paused_at": "", "waiting": "", "resting": "", "stop": threading.Event()}
 
 
 def _public(j):
-    return {k: (list(v) if isinstance(v, list) else v) for k, v in j.items() if k != "stop"}
+    return {k: (list(v) if isinstance(v, list) else v) for k, v in j.items() if k not in ("stop", "began")}
 
 
 def jobs_public():
@@ -279,6 +279,12 @@ def plan_from(b, files=None, exclude=()):
         ports = []
     else:
         ports = [b.get("port") or ""]
+    try:
+        rest_days = int(b.get("rest_days") or 0)
+    except (TypeError, ValueError):
+        raise mailer.UserError("The days to leave people alone must be a whole number.") from None
+    if not 0 <= rest_days <= 365:
+        raise mailer.UserError("The days to leave people alone must be between 0 and 365.")
     with App.lock:
         reserved = _still_to_send()
     return mailer.plan_campaign(ports, b.get("services") or [], b.get("template") or "",
@@ -288,7 +294,7 @@ def plan_from(b, files=None, exclude=()):
                                 include_signature=b.get("signature", True) is not False,
                                 extra_files=attachments_from(b) if files is None else files,
                                 resend=b.get("resend") is True, importance=str(b.get("importance") or "auto"),
-                                bcc_size=b.get("bcc") or 0, exclude=set(exclude))
+                                bcc_size=b.get("bcc") or 0, exclude=set(exclude), rest_days=rest_days)
 
 
 def attachments_from(b):
@@ -311,8 +317,10 @@ def run_job(job, plan, client, rest=0):
                 job["total"] -= n
             elif kind == "waiting":  # no internet: the send waits and carries on by itself
                 job["waiting"] = datetime.now().strftime("%H:%M:%S")
+            elif kind == "resting":  # the hourly limit is reached: it waits and carries on by itself
+                job["resting"] = msg
             elif kind == "online":
-                job["waiting"] = ""
+                job["waiting"] = job["resting"] = ""
             job["lines"].append(msg)
             del job["lines"][:-200]
         if kind == "skipped":
@@ -329,6 +337,8 @@ def run_job(job, plan, client, rest=0):
                               "tomorrow (or raise the limit in Settings).")
         elif res["stopped"] and job.get("closing"):
             job["message"] = "Carrier Mailer was closed before this send finished."  # kept, to continue next time
+        elif res["stopped"] and job.get("blocked"):
+            job["message"] = "Stopped by itself: " + job["blocked"]  # kept as well
         else:
             job["message"] = res["stopped"] or "Finished."
         if job["message"] in ("Finished.", "Stopped by you."):
@@ -352,7 +362,7 @@ def run_job(job, plan, client, rest=0):
         except Exception:
             log_error("counting who is left")
         job["paused"] = False
-        job["waiting"] = ""
+        job["waiting"] = job["resting"] = ""
         job["running"] = False
         job["finished"] = datetime.now().strftime("%H:%M:%S")
         App.check_wake.set()  # record any failed addresses right away
@@ -390,6 +400,22 @@ def mail_reader():
     return client if client.can_read_mail() else None
 
 
+def _mailbox_blocked(when):
+    """Notices came in that the mail service is not letting your mailbox send. Emails sent meanwhile reach nobody,
+    although sending seems to work, so sends that were already running at that moment are stopped (they can be
+    continued later). Returns the sentence for the page."""
+    try:
+        at = datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+    except ValueError:
+        at = datetime.now()
+    with App.lock:
+        for j in App.jobs.values():
+            if j["running"] and not j["stop"].is_set() and at >= j["began"]:
+                j["blocked"] = mailer.SENDER_BLOCKED
+                j["stop"].set()
+    return f"{at.strftime('%b %d, %H:%M')}: {mailer.SENDER_BLOCKED}"
+
+
 def run_check(full=False):
     """Record failed and bounced addresses and take them off the carrier list."""
     with App.lock:
@@ -410,10 +436,15 @@ def run_check(full=False):
             if res["cleared"]:
                 msg += (f" Moved {res['cleared']} bounce email{'s' if res['cleared'] != 1 else ''} "
                         "from your Inbox to Deleted Items.")
+            if k := len(res["bounce"].get("spam") or ()):
+                msg += f" {k} {'company' if k == 1 else 'companies'} refused an email as spam."
             if res["clear_failed"]:
                 msg += f" {res['clear_failed']} bounce email(s) could not be moved; they are still in your Inbox."
         App.checked_ok = datetime.now().strftime("%b %d, %H:%M")
-        App.check.update(time=App.checked_ok, message=msg, error=res["problem"])
+        problem = res["problem"]
+        if res["bounce"] and res["bounce"].get("blocked"):
+            problem = " ".join(x for x in (problem, _mailbox_blocked(res["bounce"]["blocked"])) if x)
+        App.check.update(time=App.checked_ok, message=msg, error=problem)
         return res
     except Exception as e:
         App.check.update(time=datetime.now().strftime("%b %d, %H:%M"), message="", error=plain_error(e))
@@ -453,7 +484,8 @@ def api_state(h, q, b):
             ready.append(name)
     out = {
         "settings": {k: s[k] for k in ("provider", "client_id", "tenant_id", "google_client_id",
-                                       "google_client_secret", "daily_cap", "delay_seconds")},
+                                       "google_client_secret", "daily_cap", "delay_seconds", "hourly_cap",
+                                       "opt_out_line", "postal_address")},
         "version": APP_VERSION,
         "provider": s["provider"], "provider_name": "Google" if s["provider"] == "google" else "Microsoft",
         "ids_ok": mailer.ids_ok(s),
@@ -531,19 +563,29 @@ def api_preview(h, q, b):
     counts = Counter(plan["status"].values())
     n = len(plan["batch"])
     e = plan["sample_email"]
+    gap = mailer.gap_after(plan["bcc_size"] or 1, plan["delay"], plan["hourly_cap"])
+    s = mailer.load_settings()
+    can_read = mail_reader_ok(s)
+    if s["provider"] == "microsoft" and not can_read:
+        plan["spam_check"].insert(0, {
+            "id": "inbox", "title": "Dead addresses and STOP replies are not noticed",
+            "text": "Carrier Mailer may not read your Inbox yet, so it keeps emailing addresses that bounce. Ask your email "
+                    "admin to allow it (Bounced & do-not-email page). Until then, add people who reply STOP by hand."})
     return {
         "campaign": plan["campaign"], "port": " + ".join(plan["ports"]), "services": plan["services"],
         "audience": plan["audience"], "replied": plan["n_replied"], "recent": plan["n_recent"],
         "lane": plan["lane"], "reserved": plan["reserved"], "running": running_lanes(),
         "importance": plan["importance"], "bcc_size": plan["bcc_size"], "bcc_groups": plan["bcc_groups"],
         "bcc_note": plan["bcc_note"], "sample_bcc": plan["sample_bcc"],
-        "can_check_replies": mail_reader_ok(mailer.load_settings()), "replies_checked": App.checked_ok,
+        "can_check_replies": can_read, "replies_checked": App.checked_ok,
+        "spam_check": plan["spam_check"], "rest_days": plan["rest_days"], "rested": plan["n_rested"],
+        "recent_days": mailer.RECENT_DAYS, "hourly_cap": plan["hourly_cap"],
         "template": plan["template"]["name"], "html": e["html"],
         "total": len(plan["recips"]), "already": plan["n_done"], "unsub": plan["n_unsub"], "bad": plan["n_bad"],
         "resend": plan["resend"],
         "to_send": n, "later_cap": counts["later: daily limit reached"], "later_limit": counts["later: beyond limit"],
-        "sent_today": plan["sent_today"], "cap": plan["cap"], "delay": plan["delay"],
-        "minutes": math.ceil((plan["bcc_groups"] or n) * (plan["delay"] + 0.5) / 60),
+        "sent_today": plan["sent_today"], "cap": plan["cap"], "delay": round(gap, 1),
+        "minutes": math.ceil((max((plan["bcc_groups"] or n) - 1, 0) * gap + (plan["bcc_groups"] or n) * 0.5) / 60),
         "sample": {"to": plan["sample_to"], "subject": e["subject"], "preview": e["preview"]},
         "attachments": plan["attachment_names"], "signature": bool(plan["signature"]),
         "problems": plan["problems"],
@@ -601,8 +643,8 @@ def _start_job(plan, b, files, started=None, rest=0):
            "audience": plan["audience"], "lane": lane,
            "total": n, "sent": 0, "failed": 0, "lines": [], "running": True, "message": "", "error": "",
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
-           "finished": "", "paused": False, "paused_at": "", "waiting": "", "stop": threading.Event(),
-           "bcc_size": plan["bcc_size"], "importance": plan["importance"]}
+           "finished": "", "paused": False, "paused_at": "", "waiting": "", "resting": "", "stop": threading.Event(),
+           "bcc_size": plan["bcc_size"], "importance": plan["importance"], "began": datetime.now()}
     with App.lock:  # check again: the other task may have started since the preview
         if (old := App.jobs.get(lane)) and old["running"]:
             raise mailer.UserError(_busy_message(lane))
@@ -742,7 +784,8 @@ def api_settings(h, q, b):
         raise mailer.UserError("Wait for the sends that are running to finish before switching mailbox.")
     new = mailer.save_settings(b.get("client_id"), b.get("tenant_id"), b.get("daily_cap"), b.get("delay_seconds"),
                                provider=b.get("provider"), google_client_id=b.get("google_client_id"),
-                               google_client_secret=b.get("google_client_secret"))
+                               google_client_secret=b.get("google_client_secret"), hourly_cap=b.get("hourly_cap"),
+                               opt_out_line=b.get("opt_out_line"), postal_address=b.get("postal_address"))
     keys = ("provider", "client_id", "tenant_id", "google_client_id", "google_client_secret")
     if any(old[k] != new[k] for k in keys):
         forget_user()

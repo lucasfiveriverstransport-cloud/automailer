@@ -9,7 +9,7 @@ import { LANES, duration, fmt, nounFor, otherLane, post, runningLanes } from "..
 import type { Job, Jobs, Lane } from "../lib/types";
 
 function stateOf(job: Job) {
-  if (job.running) return job.paused ? "paused" : job.waiting ? "waiting" : "running";
+  if (job.running) return job.paused ? "paused" : job.waiting ? "waiting" : job.resting ? "resting" : "running";
   if (job.interrupted) return "interrupted";
   if (job.error) return "error";
   return job.message && job.message !== "Finished." ? "stopped" : "done";
@@ -18,6 +18,7 @@ function stateOf(job: Job) {
 const LOOK = {
   running: ["Sending", "bg-primary/10 text-primary", "bg-primary"],
   waiting: ["Waiting for internet", "bg-warning-soft text-warning", "bg-warning"],
+  resting: ["Taking a break", "bg-warning-soft text-warning", "bg-warning"],
   paused: ["Paused", "bg-warning-soft text-warning", "bg-warning"],
   interrupted: ["Not finished", "bg-warning-soft text-warning", "bg-warning"],
   stopped: ["Stopped", "bg-muted text-muted-foreground", "bg-muted-foreground"],
@@ -192,6 +193,7 @@ function Status({ job, state, left, people }: { job: Job; state: ReturnType<type
       {`No internet connection since ${job.waiting}. Sending waits and carries on by itself when it is back: nothing is lost and no ` +
         "email goes out twice. Check the Wi-Fi (a laptop that has just woken up needs a moment to reconnect)."}</Notice>
   );
+  if (state === "resting") return <Notice kind="info">{job.resting} Going slowly keeps your mailbox from being blocked.</Notice>;
   if (state === "running") return null;
   return (
     <>

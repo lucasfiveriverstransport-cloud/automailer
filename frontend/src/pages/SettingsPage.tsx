@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import { cn } from "cn";
 import { Check, LogIn, LogOut } from "lucide-react";
-import { BusyButton, Hint, More, Notice, PageHeader, Panel, Prose, TextField } from "../components/shared";
+import { BusyButton, Hint, More, Notice, PageHeader, Panel, Prose, SwitchRow, TextField } from "../components/shared";
 import { Button } from "../components/ui/button";
 import { useApp } from "../context";
 import { fmt, post } from "../lib/api";
@@ -23,7 +23,7 @@ export default function SettingsPage() {
 
   const g = st.provider === "google", name = st.provider_name;
   const set = (key: keyof Settings) => (e: ChangeEvent<HTMLInputElement>) => { setForm({ ...form, [key]: e.target.value }); setDirty(true); };
-  const box = (key: keyof Settings) => ({ value: form[key], onChange: set(key) });
+  const box = (key: Exclude<keyof Settings, "opt_out_line">) => ({ value: form[key], onChange: set(key) });
   const save = async () => {
     const { provider: _, ...body } = form;  // the mailbox is switched with its own buttons
     await post("/api/settings", body);
@@ -42,6 +42,7 @@ export default function SettingsPage() {
     toast(`Emails will now be sent from ${p === "google" ? "Google Workspace / Gmail" : "Microsoft 365 / Outlook"}.`);
   });
   const high = Number(form.daily_cap) > (g ? 2000 : 1000);
+  const perHour = Number(form.hourly_cap);
 
   return (
     <>
@@ -94,15 +95,29 @@ export default function SettingsPage() {
         </Panel>
 
         <Panel title="Sending limits" sub="Going slowly keeps your mailbox from being blocked.">
-          <div className="grid gap-5 sm:grid-cols-2">
+          <div className="grid gap-5 sm:grid-cols-3">
             <TextField title="Most emails per day" type="number" min="1" max="10000" {...box("daily_cap")}
               hint={g ? "Google allows 2,000 a day for Workspace and 500 for a free Gmail account. Start around 200 and raise slowly."
-                : "Start around 300 and raise it slowly. A mailbox that suddenly emails hundreds of outside addresses can be blocked from sending."} />
+                : "Start around 300 and raise it slowly. Microsoft advises at most 1,000 outside people a day."} />
+            <TextField title="Most people per hour" type="number" min="0" max="10000" {...box("hourly_cap")}
+              hint="Everyone in a BCC email counts. Microsoft advises 400 to 500. 0 = no hourly limit." />
             <TextField title="Seconds between emails" type="number" min="2" max="120" step="0.5" {...box("delay_seconds")}
               hint="At least 2. Slower looks more natural to spam filters." />
           </div>
+          {(perHour === 0 || perHour > 500) && !high && (
+            <Notice kind="warn" className="mt-4">{perHour ? `${fmt(perHour)} people an hour is more than is advised for one mailbox.`
+              : "Without an hourly limit, a big send can go out in a burst, and that gets mailboxes blocked."}</Notice>
+          )}
           {high && <Notice kind="warn" className="mt-4">{`${fmt(form.daily_cap)} a day is a lot for one mailbox: ${name} may block it from sending.`}</Notice>}
           <BusyButton className="mt-5" busyText="Saving…" onClick={save}>Save limits</BusyButton>
+        </Panel>
+
+        <Panel title="Small print under every email" sub="Helps your emails reach the Inbox, and US law asks for both.">
+          <SwitchRow id="optOutLine" title="Opt-out line" checked={form.opt_out_line} onChange={(on) => { setForm({ ...form, opt_out_line: on }); setDirty(true); }}
+            hint={"\"If you would rather not hear from us, reply STOP and we will not email you again.\" It is added only when the email has no such line yet."} />
+          <TextField title="Your company's postal address" optional placeholder="Company name, street, city, state and ZIP" maxLength={200} className="mt-2"
+            {...box("postal_address")} hint="Shown below the opt-out line. Left out while this is empty." />
+          <BusyButton className="mt-5" busyText="Saving…" onClick={save}>Save small print</BusyButton>
         </Panel>
 
         {!g ? (

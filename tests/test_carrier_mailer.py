@@ -80,7 +80,7 @@ class Base(unittest.TestCase):
         for f in (mailer.UNSUB, mailer.BAD, mailer.SETTINGS):
             f.unlink(missing_ok=True)
         box.outbox, box.before = [], lambda n, to: None
-        mailer.save_settings("", "", 500, 0)
+        mailer.save_settings("", "", 500, 0, hourly_cap=0)
         mailer.save_template("rates", "Rates {port}", "<div>Hi {name|there}, rates please.</div>", replace=True)
         extract_emails.write_lists([{"port": PORT, "service": "General", "email": e, "name": ""} for e in ALL], backup=False)
         self.campaign = self.id()  # every test has its own campaign
@@ -170,6 +170,146 @@ class Sending(Base):
         self.assertIn("3 failures", res["stopped"])
 
 
+class Spam(Base):
+    """What keeps emails out of spam folders, and the mailbox from being blocked."""
+    JUNK = "font-stretch: inherit; font-kerning: inherit; margin: 0px; border-width: 0px; border-style: none; " \
+           "border-image: none; border-color: currentcolor !important; color: inherit !important"
+
+    def ids(self, **kw):
+        return [x["id"] for x in self.plan(**kw)["spam_check"]]
+
+    def test_junk_from_a_web_page_is_taken_out_of_the_email(self):
+        clean = mailer.sanitize_html
+        self.assertEqual(clean(f'<div><span style="{self.JUNK}">Hi </span><span style="{self.JUNK}; font-weight: 700">you</span></div>'),
+                         '<div>Hi <span style="font-weight: 700">you</span></div>')
+        for keep in ('<a href="https://example.com" style="color: inherit">x</a>',       # or it would turn blue
+                     '<td style="padding: 0px; border-width: 0px">x</td>',
+                     '<p style="margin: 0px">x</p>',
+                     '<div style="margin-left: 20px; margin: 0px">x</div>',              # the second undoes the first
+                     '<span style="font: bold 12px Arial; font-weight: inherit">x</span>',
+                     '<span style="font-family: \'Segoe UI\', Arial; color: red">x</span>',
+                     '<div style="border-style: none; border-top: 1px solid red">x</div>'):
+            self.assertEqual(clean(keep).replace("&#x27;", "'"), keep)
+        self.assertEqual(clean("<div>a <span><span>b</span> c</span> d</div>"), "<div>a b c d</div>")
+
+    def test_opt_out_line_and_address(self):
+        line = mailer.OPT_OUT
+        mailer.send_batch(self.plan(limit=1), box, on_event=lambda *a: None)
+        self.assertEqual(box.outbox[0]["body"].count(line), 1)
+        mailer.save_settings("", "", 500, 0, postal_address="Example Freight <Co>,  1 Test Street, Savannah, GA 31401")
+        self.assertIn("reply STOP and we will not email you again.<br>Example Freight &lt;Co&gt;, 1 Test Street",
+                      self.plan()["sample_email"]["body"])
+        for own in ("Reply STOP to be taken off.", "To unsubscribe, just answer.", "If you would rather not receive these, tell us."):
+            mailer.save_template("rates", "Rates", f"<div>Hi</div><div>{own}</div>", old_name="rates")
+            self.assertNotIn(line, self.plan()["sample_email"]["body"], own)
+        mailer.save_template("rates", "Rates", "<div>Do not stop at the gate.</div>", old_name="rates")
+        self.assertIn(line, self.plan()["sample_email"]["body"])
+        mailer.save_settings("", "", 500, 0, opt_out_line=False, postal_address="")
+        self.assertNotIn(line, self.plan()["sample_email"]["body"])
+        self.assertFalse(mailer.is_stop_request("Re: Rates", "Our rate is $900. From: me " + line))  # quoted in a normal answer
+
+    def test_settings_are_kept_when_only_others_are_saved(self):
+        mailer.save_settings("", "", 500, 0, hourly_cap=250, opt_out_line=False, postal_address="100% Freight, 1 Main St")
+        mailer.save_settings("", "", 400, 0)
+        s = mailer.load_settings()
+        self.assertEqual((s["daily_cap"], s["hourly_cap"], s["opt_out_line"], s["postal_address"]),
+                         (400, 250, False, "100% Freight, 1 Main St"))
+        for bad in (10, -1, 99999, "many"):
+            self.assertRaises(mailer.UserError, mailer.save_settings, "", "", 500, 0, hourly_cap=bad)
+
+    def test_settings_file_from_an_older_version(self):
+        mailer.SETTINGS.write_text("[sending]\ndelay_seconds = 8\ndaily_cap = 10000\n", encoding="utf-8")
+        s = mailer.load_settings()
+        self.assertEqual((s["daily_cap"], s["hourly_cap"], s["opt_out_line"], s["postal_address"]), (10000, 400, True, ""))
+
+    def test_people_emailed_lately_can_be_left_out(self):
+        with mailer._log_db() as con:
+            con.execute("DELETE FROM sends")
+        mailer.send_batch(self.plan(limit=5), box, on_event=lambda *a: None)
+        self.campaign += " second"
+        self.assertEqual(self.plan()["n_lately"], 5)
+        self.assertIn("recent", self.ids())
+        plan = self.plan(rest_days=3)
+        self.assertEqual((len(plan["batch"]), plan["n_rested"]), (7, 5))
+        self.assertNotIn("recent", self.ids(rest_days=3))
+        mailer.send_batch(plan, box, on_event=lambda *a: None)
+        self.assertEqual(Counter(box.people()), Counter(ALL))
+
+    def test_spam_check(self):
+        with mailer._log_db() as con:
+            con.execute("DELETE FROM sends")
+        self.assertEqual(self.ids(), ["address"])
+        self.assertIn("bcc", self.ids(bcc_size=4))
+        mailer.save_template("rates", "URGENT rates", "<div>Rates please.</div>", old_name="rates")
+        self.assertIn("subject", self.ids())
+        mailer.save_settings("", "", 500, 0, opt_out_line=False, postal_address="1 Main St")
+        self.assertEqual(self.ids(extra_files=[("a.pdf", b"x")]), ["opt_out", "subject", "files"])
+
+    def test_hourly_limit(self):
+        self.assertEqual(mailer.gap_after(1, 8, 400), 9)
+        self.assertEqual(mailer.gap_after(20, 8, 400), 180)  # a BCC email to 20 people counts as 20
+        self.assertEqual(mailer.gap_after(20, 8, 0), 8)
+        with mailer._log_db() as con:
+            con.execute("DELETE FROM sends")
+            old, new = (mailer.datetime.now() - mailer.timedelta(minutes=m) for m in (70, 59))
+            for when, n in ((old, 30), (new, 60)):
+                for k in range(n):
+                    con.execute(mailer._INSERT, (when.isoformat(timespec="seconds"), "x", "", "", f"p{k}@example.com", "sent", ""))
+        self.assertEqual(mailer.hour_wait(40, 100), 0)
+        self.assertTrue(50 < mailer.hour_wait(41, 100) < 65)  # until the ones of 59 minutes ago are an hour old
+        self.assertEqual(mailer.hour_wait(41, 0), 0)
+
+    def test_the_send_waits_for_the_hourly_limit_and_carries_on(self):
+        waits, events = [3, 3, 0] + [0] * 50, []
+        real, mailer.hour_wait = mailer.hour_wait, lambda n, cap: 0.3 if waits.pop(0) else 0
+        try:
+            res = mailer.send_batch(self.plan(limit=4), box, on_event=lambda kind, msg, n=1: events.append(kind))
+        finally:
+            mailer.hour_wait = real
+        self.assertEqual(res["sent"], 4)
+        self.assertEqual(events[:3], ["resting", "online", "sent"])
+
+    def test_a_blocked_mailbox_stops_at_once(self):
+        def before(n, to):
+            raise outlook_graph.GraphError(400, "550 5.1.8 Access denied, bad outbound sender AS(42004)")
+        box.before = before
+        res = mailer.send_batch(self.plan(), box, on_event=lambda *a: None)
+        self.assertEqual((res["sent"], res["failed"]), (0, 1))
+        self.assertIn("Restricted entities", res["stopped"])
+
+    def test_bounce_notices_that_are_not_the_address_s_fault(self):
+        mailer.send_batch(self.plan(), box, on_event=lambda *a: None)
+        texts = {
+            "blocked": f"Delivery has failed to these recipients: {ALL[0]} This message couldn't be delivered because the sending email "
+                       "address was not recognized as a valid sender.\nRemote server returned '550 5.1.8 Access denied, bad outbound "
+                       "sender AS(42004)'\nOriginal message headers:\nReceived: from x",
+            "spam": f"Your message to {ALL[1]} couldn't be delivered.\nexample1.com suspects your message is spam and rejected it.\n"
+                    "Status code: 550 5.7.350",
+            "dead": f"Your message to {ALL[2]} couldn't be delivered.\nexample2.com suspects your message is spam and rejected it.\n550 5.7.350 "
+                    f"Remote server returned message detected as spam -> 550 ({ALL[2]}:550 5.4.1 Recipient address rejected: Access denied)",
+            "gone": f"{ALL[3]}\nRemote server returned '550 5.1.1 User unknown'",
+        }
+        now = mailer.datetime.now(mailer.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        class Reader:
+            moved = []
+
+            def iter_messages(self, folder, since):
+                return [{"id": k, "subject": "Undeliverable: Rates", "receivedDateTime": now,
+                         "from": {"emailAddress": {"address": "postmaster@example.com"}}} for k in texts]
+
+            def message_text(self, key):
+                return texts[key]
+
+            def move_to_deleted(self, key):
+                self.moved.append(key)
+        res = mailer.check_bad_emails(Reader(), full=True)
+        self.assertEqual(mailer.blocked_emails(), {ALL[2], ALL[3]})  # the first two are still good addresses
+        self.assertEqual(res["bounce"]["spam"], [ALL[1]])
+        self.assertEqual(res["bounce"]["blocked"], now)
+        self.assertNotIn("blocked", Reader.moved)  # it stays in the Inbox for you to see
+
+
 class Page(Base):
     @classmethod
     def setUpClass(cls):
@@ -237,6 +377,34 @@ class Page(Base):
         j = self.job()
         self.assertEqual((j["total"], j["sent"], j["failed"], j["left"], j["message"]), (10, 10, 0, 0, "Finished."))
         self.assertFalse(j["resumable"])
+
+    def test_a_blocked_mailbox_notice_stops_the_send_and_it_can_be_continued(self):
+        box.before = lambda n, to: time.sleep(0.1)
+        self.start()
+        self.assertTrue(until(lambda: len(box.outbox) >= 3))
+        real = mailer.check_bad_emails, web_app.mail_reader
+        later = (mailer.datetime.now(mailer.timezone.utc) + mailer.timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        found = {"since": "", "checked": 1, "blocked": later, "spam": []}
+        mailer.check_bad_emails = lambda *a, **k: {"new": [], "removed": 0, "problem": "", "bounce": found, "cleared": 0, "clear_failed": 0}
+        web_app.mail_reader = lambda: None
+        try:
+            web_app.run_check()
+        finally:
+            mailer.check_bad_emails, web_app.mail_reader = real
+        self.assertIn("Restricted entities", web_app.App.check["error"])
+        self.assertTrue(until(lambda: not self.job()["running"]))
+        j = self.job()
+        self.assertIn("blocking your mailbox", j["message"])
+        self.assertTrue(j["resumable"] and 0 < j["left"] < 12)
+        self.assertEqual(self.ask("/api/resume", {"lane": "carriers"})[0], 200)
+        self.assertTrue(until(lambda: not self.job()["running"]))
+        self.assertEqual(Counter(box.people()), Counter(ALL))
+
+    def test_small_print_is_saved_from_the_settings_page(self):
+        self.assertEqual(self.ask("/api/settings", {"daily_cap": 500, "delay_seconds": 0, "hourly_cap": 0, "opt_out_line": False,
+                                                    "postal_address": "1 Main St"})[0], 200)
+        s = self.ask("/api/state")[1]["settings"]
+        self.assertEqual((s["hourly_cap"], s["opt_out_line"], s["postal_address"]), (0, False, "1 Main St"))
 
     def test_closed_in_the_middle_then_continued(self):
         def before(n, to):

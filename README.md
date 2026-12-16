@@ -324,10 +324,30 @@ email, and sends only after you say yes.
   limit is 10,000 recipients a day and 30 messages a minute, but a mailbox that
   suddenly emails hundreds of outside addresses can be blocked from sending.
   Start low and raise the cap slowly.
+- **Hourly limit:** `hourly_cap` in `settings.ini`, or *Most people per hour* on
+  the Settings page (400 to start with; 0 = none). Everyone in a BCC email counts,
+  and all sends share it. The time between emails gets longer where needed, so a
+  BCC email to 20 carriers is followed by a wait of 3 minutes instead of 8 seconds.
+  Microsoft advises at most 400 to 500 outside people an hour and 1,000 a day.
+- **Small print:** every email that does not say how to opt out yet gets "If you
+  would rather not hear from us, reply STOP..." at the very end. Fill in your
+  company's postal address under *Settings*, *Small print under every email*, and
+  it is shown there too. The preview and the test email show exactly what goes out.
+- **Spam check:** the preview lists what could push a send into spam folders (too
+  many people today, people emailed in the last 3 days, High importance, BCC, the
+  same text for everyone, a loud subject, attached files...). It never stops a
+  send. *Leave them out* skips everyone emailed in the last 3 days.
+- **Cleaner emails:** text copied from a web page brings hundreds of useless
+  formatting codes along. They are left out of the email when it is sent; how it
+  looks does not change, and your template files stay as they are until you save them.
+- **When Microsoft blocks your mailbox** ("bad outbound sender"): sends stop with a
+  message, and can be continued once your email admin has lifted the block
+  (Microsoft Defender, *Restricted entities*). The addresses in those notices are
+  not treated as bounced.
 - **Big ports:** Nashville, Savannah, Charleston, Chicago and Los Angeles each
   have about 1,000 addresses or more. Split them over several days, or switch
   to a bulk email service (Amazon SES, Brevo) if you do this often.
-- **Opt-outs:** keep the unsubscribe line in your template, and add anyone who
+- **Opt-outs:** keep the opt-out line switched on (Settings), and add anyone who
   replies "unsubscribe" to `unsubscribes.txt`. US (CAN-SPAM) and Canadian (CASL)
   rules apply to commercial email, and many of these ports are in Canada.
 - **Failed and bounced emails (automatic):** after each send, and every 20 minutes

@@ -87,7 +87,7 @@ const Bar = ({ share, className }: { share: number; className?: string }) => (
 function SideJob({ job: j }: { job: Job }) {
   const { showTab, scrollToId } = useApp();
   const done = j.sent + j.failed;
-  const held = j.paused || !!j.waiting;
+  const held = j.paused || !!j.waiting || !!j.resting;
   return (
     <button type="button" title="Show this send" onClick={() => { showTab("send"); scrollToId("jobCard-" + j.lane); }}
       className="w-full rounded-lg border bg-card px-3 py-2.5 text-left shadow-[0_1px_2px_rgb(15_23_42/0.05)] transition-colors outline-none hover:border-input focus-visible:ring-[3px] focus-visible:ring-ring/50">
@@ -96,7 +96,7 @@ function SideJob({ job: j }: { job: Job }) {
           {!held && <span className="absolute inset-0 animate-ping rounded-full bg-primary/60" />}
           <span className={cn("relative size-2 rounded-full", held ? "bg-warning" : "bg-primary")} />
         </span>
-        <span className="font-medium">{j.paused ? "Paused" : j.waiting ? "Waiting for internet" : `Sending to ${j.lane}`}</span>
+        <span className="font-medium">{j.paused ? "Paused" : j.waiting ? "Waiting for internet" : j.resting ? "Taking a break" : `Sending to ${j.lane}`}</span>
         <span className="ml-auto text-muted-foreground tabular-nums">{j.total ? Math.floor((100 * done) / j.total) : 0}%</span>
       </span>
       <Bar share={j.total ? done / j.total : 0} className={held ? "bg-warning" : ""} />
