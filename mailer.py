@@ -279,10 +279,13 @@ delay_seconds = {delay_seconds:g}
 # blocked from sending, so start low and raise slowly.
 daily_cap = {daily_cap}
 
-# Most people to email per hour, across all sends (everyone in a BCC email counts).
+# Most people to email per hour (everyone in a BCC email counts): one limit for
+# sends to customers, one for sends to carriers. The carriers' limit counts every
+# email of the last hour, the customers' limit only those to customers.
 # Microsoft advises at most 400 to 500 outside people an hour for one mailbox.
 # 0 = no hourly limit.
 hourly_cap = {hourly_cap}
+hourly_cap_carriers = {hourly_cap_carriers}
 
 [footer]
 # Adds "If you would rather not hear from us, reply STOP..." under every email
@@ -309,6 +312,7 @@ def load_settings():
         delay = cfg.getfloat("sending", "delay_seconds", fallback=3.0)
         cap = cfg.getint("sending", "daily_cap", fallback=300)
         hourly = cfg.getint("sending", "hourly_cap", fallback=HOURLY_CAP)
+        carriers = cfg.getint("sending", "hourly_cap_carriers", fallback=hourly)  # one limit for all before version 15
     except ValueError as e:
         raise UserError(f"settings.ini has a value that is not a number: {e}") from None
     provider = cfg.get("account", "provider", fallback="microsoft").strip().lower()
@@ -320,7 +324,7 @@ def load_settings():
         "google_client_secret": cfg.get("google", "client_secret", fallback="").strip(),
         "delay_seconds": max(delay, MIN_DELAY),
         "daily_cap": cap,
-        "hourly_cap": max(hourly, 0),
+        "hourly_cap": max(hourly, 0), "hourly_cap_carriers": max(carriers, 0),
         "opt_out_line": cfg.get("footer", "opt_out_line", fallback="yes").strip().lower() not in ("no", "off", "false", "0"),
         "postal_address": cfg.get("footer", "postal_address", fallback="").strip(),
     }
@@ -328,7 +332,7 @@ def load_settings():
 
 def save_settings(client_id, tenant_id, daily_cap, delay_seconds, provider=None,
                   google_client_id=None, google_client_secret=None, hourly_cap=None, opt_out_line=None,
-                  postal_address=None):
+                  postal_address=None, hourly_cap_carriers=None):
     """Values left as None keep what is saved now."""
     old = load_settings()
     provider = (provider or old["provider"]).strip().lower()
@@ -349,13 +353,14 @@ def save_settings(client_id, tenant_id, daily_cap, delay_seconds, provider=None,
     try:
         daily_cap, delay_seconds = int(daily_cap), float(delay_seconds)
         hourly_cap = old["hourly_cap"] if hourly_cap is None else int(hourly_cap)
+        hourly_cap_carriers = old["hourly_cap_carriers"] if hourly_cap_carriers is None else int(hourly_cap_carriers)
     except (TypeError, ValueError):
         raise UserError("The daily limit, the hourly limit and the pause must be numbers.") from None
     if not 1 <= daily_cap <= 10000:
         raise UserError("Daily limit must be between 1 and 10,000.")
     if not MIN_DELAY <= delay_seconds <= 120:
         raise UserError("Pause between emails must be between 2 and 120 seconds.")
-    if hourly_cap != 0 and not MAX_BCC <= hourly_cap <= 10000:
+    if any(cap != 0 and not MAX_BCC <= cap <= 10000 for cap in (hourly_cap, hourly_cap_carriers)):
         raise UserError(f"The hourly limit must be between {MAX_BCC} and 10,000 people, or 0 for no hourly limit.")
     opt_out_line = old["opt_out_line"] if opt_out_line is None else bool(opt_out_line)
     postal_address = " ".join(str(old["postal_address"] if postal_address is None else postal_address).split())
@@ -365,6 +370,7 @@ def save_settings(client_id, tenant_id, daily_cap, delay_seconds, provider=None,
     tmp.write_text(SETTINGS_TEXT.format(provider=provider, client_id=client_id, tenant_id=tenant_id,
                                         google_client_id=g_id, google_client_secret=g_secret,
                                         delay_seconds=delay_seconds, daily_cap=daily_cap, hourly_cap=hourly_cap,
+                                        hourly_cap_carriers=hourly_cap_carriers,
                                         opt_out_line="yes" if opt_out_line else "no",
                                         postal_address=postal_address), encoding="utf-8")
     try:
@@ -1370,14 +1376,16 @@ def emailed_since(days):
             "SELECT DISTINCT email FROM sends WHERE status = 'sent' AND timestamp > ?", (since,))}
 
 
-def hour_wait(n, cap):
-    """Seconds to wait until n more people fit under the hourly limit, counting every send (0 = send now)."""
+def hour_wait(n, cap, lane="carriers"):
+    """Seconds to wait until n more people fit under the hourly limit (0 = send now). The carriers' limit counts
+    every send; the customers' limit only sends to customers, so a big carrier send does not hold those up."""
     if not cap:
         return 0
     now = datetime.now()
     with closing(_log_db()) as con:
         times = [r[0] for r in con.execute(
-            "SELECT timestamp FROM sends WHERE status = 'sent' AND timestamp > ? ORDER BY timestamp",
+            "SELECT timestamp FROM sends WHERE status = 'sent' AND timestamp > ? "
+            + ("AND services = 'Customer' " if lane == "customers" else "") + "ORDER BY timestamp",
             ((now - timedelta(hours=1)).isoformat(timespec="seconds"),))]
     over = len(times) + n - cap
     if over <= 0 or not times:
@@ -1602,7 +1610,8 @@ def plan_campaign(port_names, service_names, template_name, campaign=None, limit
     plan = {
         "audience": audience, "lane": lane, "reserved": reserved, "importance": importance, "footer": footer,
         "rest_days": rest_days, "n_rested": sum(1 for v in status.values() if v == rested),
-        "n_lately": sum(1 for r in batch if r["email"] in lately), "hourly_cap": settings["hourly_cap"],
+        "n_lately": sum(1 for r in batch if r["email"] in lately), 
+        "hourly_cap": settings["hourly_cap_carriers" if lane == "carriers" else "hourly_cap"],
         "bcc_size": bcc_size, "bcc_groups": len(groups), "bcc_note": bcc_note,
         "sample_bcc": [r["email"] for r in groups[0]] if groups else [],
         "n_replied": sum(1 for v in hold.values() if v.startswith("skip")),
@@ -1804,7 +1813,7 @@ def send_batch(plan, client, on_event=None, should_stop=lambda: False, is_paused
     try:
         for i, unit in enumerate(units, 1):
             resting = False
-            while not should_stop() and (wait := hour_wait(len(unit), hourly)):
+            while not should_stop() and (wait := hour_wait(len(unit), hourly, plan["lane"])):
                 if not resting:
                     resting = True
                     on_event("resting", f"Your limit of {hourly:,} people an hour is reached. "

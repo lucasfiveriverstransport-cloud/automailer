@@ -42,7 +42,8 @@ export default function SettingsPage() {
     toast(`Emails will now be sent from ${p === "google" ? "Google Workspace / Gmail" : "Microsoft 365 / Outlook"}.`);
   });
   const high = Number(form.daily_cap) > (g ? 2000 : 1000);
-  const perHour = Number(form.hourly_cap);
+  const perHour = [Number(form.hourly_cap_carriers), Number(form.hourly_cap)];
+  const most = Math.max(...perHour);
 
   return (
     <>
@@ -95,17 +96,19 @@ export default function SettingsPage() {
         </Panel>
 
         <Panel title="Sending limits" sub="Going slowly keeps your mailbox from being blocked.">
-          <div className="grid gap-5 sm:grid-cols-3">
+          <div className="grid gap-5 sm:grid-cols-2">
             <TextField title="Most emails per day" type="number" min="1" max="10000" {...box("daily_cap")}
               hint={g ? "Google allows 2,000 a day for Workspace and 500 for a free Gmail account. Start around 200 and raise slowly."
                 : "Start around 300 and raise it slowly. Microsoft advises at most 1,000 outside people a day."} />
-            <TextField title="Most people per hour" type="number" min="0" max="10000" {...box("hourly_cap")}
-              hint="Everyone in a BCC email counts. Microsoft advises 400 to 500. 0 = no hourly limit." />
             <TextField title="Seconds between emails" type="number" min="2" max="120" step="0.5" {...box("delay_seconds")}
               hint="At least 2. Slower looks more natural to spam filters." />
+            <TextField title="Carriers per hour" type="number" min="0" max="10000" {...box("hourly_cap_carriers")}
+              hint="Everyone in a BCC email counts, and so do emails to customers. Microsoft advises 400 to 500. 0 = no hourly limit." />
+            <TextField title="Customers per hour" type="number" min="0" max="10000" {...box("hourly_cap")}
+              hint="Counts only emails to customers. Microsoft advises 400 to 500. 0 = no hourly limit." />
           </div>
-          {(perHour === 0 || perHour > 500) && !high && (
-            <Notice kind="warn" className="mt-4">{perHour ? `${fmt(perHour)} people an hour is more than is advised for one mailbox.`
+          {(perHour.includes(0) || most > 500) && !high && (
+            <Notice kind="warn" className="mt-4">{!perHour.includes(0) ? `${fmt(most)} people an hour is more than is advised for one mailbox.`
               : "Without an hourly limit, a big send can go out in a burst, and that gets mailboxes blocked."}</Notice>
           )}
           {high && <Notice kind="warn" className="mt-4">{`${fmt(form.daily_cap)} a day is a lot for one mailbox: ${name} may block it from sending.`}</Notice>}

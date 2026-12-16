@@ -33,7 +33,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "14"
+APP_VERSION = "15"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -484,7 +484,7 @@ def api_state(h, q, b):
             ready.append(name)
     out = {
         "settings": {k: s[k] for k in ("provider", "client_id", "tenant_id", "google_client_id",
-                                       "google_client_secret", "daily_cap", "delay_seconds", "hourly_cap",
+                                       "google_client_secret", "daily_cap", "delay_seconds", "hourly_cap", "hourly_cap_carriers",
                                        "opt_out_line", "postal_address")},
         "version": APP_VERSION,
         "provider": s["provider"], "provider_name": "Google" if s["provider"] == "google" else "Microsoft",
@@ -645,7 +645,8 @@ def _start_job(plan, b, files, started=None, rest=0):
            "left": len(plan["todo"]), "from": who, "started": datetime.now().strftime("%H:%M:%S"),
            "finished": "", "paused": False, "paused_at": "", "waiting": "", "resting": "", "stop": threading.Event(),
            "bcc_size": plan["bcc_size"], "importance": plan["importance"], "began": datetime.now(),
-           "gap": round(mailer.gap_after(plan["bcc_size"] or 1, plan["delay"], plan["hourly_cap"]), 1)}
+           "gap": round(mailer.gap_after(plan["bcc_size"] or 1, plan["delay"], plan["hourly_cap"]), 1),
+           "hourly_cap": plan["hourly_cap"]}
     with App.lock:  # check again: the other task may have started since the preview
         if (old := App.jobs.get(lane)) and old["running"]:
             raise mailer.UserError(_busy_message(lane))
@@ -786,6 +787,7 @@ def api_settings(h, q, b):
     new = mailer.save_settings(b.get("client_id"), b.get("tenant_id"), b.get("daily_cap"), b.get("delay_seconds"),
                                provider=b.get("provider"), google_client_id=b.get("google_client_id"),
                                google_client_secret=b.get("google_client_secret"), hourly_cap=b.get("hourly_cap"),
+                               hourly_cap_carriers=b.get("hourly_cap_carriers"),
                                opt_out_line=b.get("opt_out_line"), postal_address=b.get("postal_address"))
     keys = ("provider", "client_id", "tenant_id", "google_client_id", "google_client_secret")
     if any(old[k] != new[k] for k in keys):

@@ -80,7 +80,7 @@ class Base(unittest.TestCase):
         for f in (mailer.UNSUB, mailer.BAD, mailer.SETTINGS):
             f.unlink(missing_ok=True)
         box.outbox, box.before = [], lambda n, to: None
-        mailer.save_settings("", "", 500, 0, hourly_cap=0)
+        mailer.save_settings("", "", 500, 0, hourly_cap=0, hourly_cap_carriers=0)
         mailer.save_template("rates", "Rates {port}", "<div>Hi {name|there}, rates please.</div>", replace=True)
         extract_emails.write_lists([{"port": PORT, "service": "General", "email": e, "name": ""} for e in ALL], backup=False)
         self.campaign = self.id()  # every test has its own campaign
@@ -221,6 +221,8 @@ class Spam(Base):
         mailer.SETTINGS.write_text("[sending]\ndelay_seconds = 8\ndaily_cap = 10000\n", encoding="utf-8")
         s = mailer.load_settings()
         self.assertEqual((s["daily_cap"], s["hourly_cap"], s["opt_out_line"], s["postal_address"]), (10000, 400, True, ""))
+        mailer.SETTINGS.write_text("[sending]\nhourly_cap = 250\n", encoding="utf-8")
+        self.assertEqual(mailer.load_settings()["hourly_cap_carriers"], 250)  # one limit for all until now: kept
 
     def test_people_emailed_lately_can_be_left_out(self):
         with mailer._log_db() as con:
@@ -258,10 +260,25 @@ class Spam(Base):
         self.assertEqual(mailer.hour_wait(40, 100), 0)
         self.assertTrue(50 < mailer.hour_wait(41, 100) < 65)  # until the ones of 59 minutes ago are an hour old
         self.assertEqual(mailer.hour_wait(41, 0), 0)
+        self.assertEqual(mailer.hour_wait(100, 100, "customers"), 0)  # those 60 were carriers
+        with mailer._log_db() as con:
+            con.execute(mailer._INSERT, (new.isoformat(timespec="seconds"), "x", "", "Customer", "c@example.com", "sent", ""))
+        self.assertGreater(mailer.hour_wait(100, 100, "customers"), 50)
+        self.assertGreater(mailer.hour_wait(40, 100), 50)  # the carriers' limit counts everyone
+
+    def test_carriers_have_their_own_hourly_limit(self):
+        mailer.save_settings("", "", 500, 0, hourly_cap=400, hourly_cap_carriers=1000)
+        mailer.save_settings("", "", 500, 0)
+        s = mailer.load_settings()
+        self.assertEqual((s["hourly_cap"], s["hourly_cap_carriers"]), (400, 1000))
+        plan = self.plan()
+        self.assertEqual((plan["lane"], plan["hourly_cap"]), ("carriers", 1000))
+        self.assertRaises(mailer.UserError, mailer.save_settings, "", "", 500, 0, hourly_cap_carriers=10)
+        mailer.save_settings("", "", 500, 0, hourly_cap=0, hourly_cap_carriers=0)
 
     def test_the_send_waits_for_the_hourly_limit_and_carries_on(self):
         waits, events = [3, 3, 0] + [0] * 50, []
-        real, mailer.hour_wait = mailer.hour_wait, lambda n, cap: 0.3 if waits.pop(0) else 0
+        real, mailer.hour_wait = mailer.hour_wait, lambda n, cap, lane: 0.3 if waits.pop(0) else 0
         try:
             res = mailer.send_batch(self.plan(limit=4), box, on_event=lambda kind, msg, n=1: events.append(kind))
         finally:

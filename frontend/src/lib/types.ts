@@ -16,14 +16,14 @@ export interface Job {
   resumable: boolean; interrupted?: boolean;
   message: string; error: string; from: string; started: string; finished: string;
   bcc_size?: number; importance?: Importance;
-  gap?: number; // seconds between two emails of this send
+  gap?: number; hourly_cap?: number; // seconds between two emails of this send, and its limit of people an hour
   closed?: boolean; // set here when the program itself does not answer
 }
 export type Jobs = Partial<Record<Lane, Job>>;
 
 export interface Settings {
   provider: string; client_id: string; tenant_id: string; google_client_id: string; google_client_secret: string;
-  daily_cap: number | string; delay_seconds: number | string; hourly_cap: number | string;
+  daily_cap: number | string; delay_seconds: number | string; hourly_cap: number | string; hourly_cap_carriers: number | string;
   opt_out_line: boolean; postal_address: string;
 }
 

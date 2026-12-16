@@ -324,9 +324,11 @@ email, and sends only after you say yes.
   limit is 10,000 recipients a day and 30 messages a minute, but a mailbox that
   suddenly emails hundreds of outside addresses can be blocked from sending.
   Start low and raise the cap slowly.
-- **Hourly limit:** `hourly_cap` in `settings.ini`, or *Most people per hour* on
-  the Settings page (400 to start with; 0 = none). Everyone in a BCC email counts,
-  and all sends share it. The time between emails gets longer where needed, so a
+- **Hourly limits:** `hourly_cap_carriers` and `hourly_cap` (customers) in
+  `settings.ini`, or *Carriers per hour* and *Customers per hour* on the Settings
+  page (400 to start with; 0 = none). Everyone in a BCC email counts. The carriers'
+  limit counts every email of the last hour, the customers' limit only those to
+  customers. A change applies to sends started after it. The time between emails gets longer where needed, so a
   BCC email to 20 carriers is followed by a wait of 3 minutes instead of 8 seconds.
   Microsoft advises at most 400 to 500 outside people an hour and 1,000 a day.
 - **Small print:** every email that does not say how to opt out yet gets "If you

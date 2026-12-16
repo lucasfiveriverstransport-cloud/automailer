@@ -43,7 +43,7 @@ const SLOW = 20; // seconds between two emails from which the wait needs explain
 function usePace(job: Job, done: number, going: boolean) {
   const { st } = useApp();
   const per = job.bcc_size || 1;
-  const cap = Number(st?.settings.hourly_cap) || 0;
+  const cap = job.hourly_cap ?? (Number(job.lane === "carriers" ? st?.settings.hourly_cap_carriers : st?.settings.hourly_cap) || 0);
   const gap = job.gap ?? Math.max(Number(st?.settings.delay_seconds) || 0, cap ? (per * 3600) / cap : 0);
   const slow = going && done < job.total && gap >= SLOW;
   const last = useRef<{ id: string; done: number; at: number } | null>(null); // at: 0 = not seen yet
