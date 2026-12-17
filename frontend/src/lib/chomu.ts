@@ -7,6 +7,8 @@ export type ChomuAction =
   | { do: "preview" } | { do: "send" } | { do: "test" }
   | { do: "pause" | "stop" | "continue"; lane: Lane | null }
   | { do: "unsub"; email: string }
+  | { do: "add_carrier"; email: string; port: string }
+  | { do: "add_customer"; email: string; group: string }
   | { do: "check_bounces" }
   | { do: "template"; name: string };
 

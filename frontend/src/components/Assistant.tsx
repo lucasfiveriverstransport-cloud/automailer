@@ -1,5 +1,6 @@
-// Chomu, the assistant: a round button at the bottom right of every page. Type or talk to him (press the
-// microphone, or say "Chomu" when "Answer when I say Chomu" is on); he answers out loud, searches the web for company
+// Chomu, the assistant: a round button at the bottom right of every page. He is always on: say "Chomu" and what you
+// need from any page (or type, or press the microphone in his window). He answers out loud and in a small bubble above
+// his button, so his chat window does not have to be open. He searches the web for company
 // information, opens Google in your browser, opens pages and reads out numbers. He only ever speaks to answer you.
 // He also takes commands ("send the rate request to carriers in Houston", "pause the send"): the pages carry them out
 // with their own buttons (lib/chomu.ts), so a send, continuing or stopping one, a test email and the do-not-email list
@@ -26,6 +27,22 @@ const YES = ["Yes?", "I'm here!", "Yes, what can I do?", "Hi! What do you need?"
 const stored = (k: string) => localStorage.getItem(k) === "1";
 const store = (k: string, on: boolean) => localStorage.setItem(k, on ? "1" : "0");
 
+// Always on (the user asked for it): the first time this version runs, listening for his name is switched on, whatever
+// it was before. Switching it off after that is remembered.
+function wakeAtStart() {
+  try {
+    if (localStorage.getItem("cm.assistant.always") !== "1") {
+      localStorage.setItem("cm.assistant.always", "1");
+      store("cm.assistant.wake", true);
+      return { on: true, first: true };
+    }
+    return { on: stored("cm.assistant.wake"), first: false };
+  } catch { return { on: false, first: false }; }
+}
+
+/** what the bubble above his button shows while his window is closed */
+interface Bubble { mode: "listening" | "thinking" | "reply"; text: string; question?: string; n: number }
+
 const MIC_PROBLEMS: Record<string, string> = {
   "not-allowed": "Carrier Mailer may not use the microphone. Click the microphone icon at the right of the address bar (or the lock), choose Allow, then try again.",
   "service-not-allowed": "Edge's speech service is switched off on this computer, so the assistant cannot listen. You can still type.",
@@ -36,7 +53,7 @@ const MIC_PROBLEMS: Record<string, string> = {
 };
 
 export default function Assistant() {
-  const { showTab, scrollToId, toast, jobs, setJobs, st, openTemplate, setBad } = useApp();
+  const { showTab, scrollToId, toast, jobs, setJobs, st, openTemplate, setBad, bump, refresh } = useApp();
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Message[]>([{ id: 0, who: "me", text: HELLO }]);
   const [text, setText] = useState("");
@@ -45,7 +62,11 @@ export default function Assistant() {
   const [talking, setTalking] = useState(false);
   const [handsFree, setHandsFree] = useState(() => stored("cm.assistant.handsfree"));
   const [mute, setMute] = useState(() => stored("cm.assistant.mute"));
-  const [wakeOn, setWakeOn] = useState(() => stored("cm.assistant.wake"));
+  const [wakeStart] = useState(wakeAtStart);
+  const [wakeOn, setWakeOn] = useState(wakeStart.on);
+  const [bubble, setBubbleNow] = useState<Bubble | null>(null);
+  const bubbleN = useRef(0);
+  const setBubble = (b: Omit<Bubble, "n"> | null) => setBubbleNow(b && { ...b, n: ++bubbleN.current });
   const wakeHandler = useRef<(rest: string) => void>(() => {});
   const stopMic = useRef<(() => void) | null>(null);
   const userStopped = useRef(false);
@@ -62,6 +83,16 @@ export default function Assistant() {
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [msgs, busy]);
   useEffect(() => { if (open) box.current?.focus(); else { hush(); stopMic.current?.(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { speech.current.turn++; stopSpeaking(); stopMic.current?.(); }, []);
+  useEffect(() => {
+    if (wakeStart.first) toast("Chomu is always on now: say \"Chomu\" and what you need, on any page. To switch it off, " +
+      "click his round button and turn off \"Answer when I say Chomu\".");
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // his answer stays in the bubble a little while after he has finished saying it
+  useEffect(() => {
+    if (!bubble || bubble.mode !== "reply" || talking) return undefined;
+    const t = setTimeout(() => setBubbleNow((b) => (b && b.n === bubble.n ? null : b)), 8000 + Math.min(bubble.text.length, 400) * 30);
+    return () => clearTimeout(t);
+  }, [bubble, talking]);
 
   const add = (m: Omit<Message, "id">) => setMsgs((list) => [...list.slice(-40), { ...m, id: nextId.current++ }]);
 
@@ -79,7 +110,7 @@ export default function Assistant() {
   };
   const hush = () => { speech.current.turn++; stopSpeaking(); setTalking(false); };
 
-  const tell = (words: string) => { add({ who: "me", text: words }); say(words); };
+  const tell = (words: string) => { add({ who: "me", text: words }); setBubble({ mode: "reply", text: words }); say(words); };
 
   // the sends a command is about: the one named, else those it can apply to
   const lanesFor = (lane: Lane | null, fits: (j: NonNullable<Jobs[Lane]>) => boolean) =>
@@ -128,6 +159,19 @@ export default function Assistant() {
         const res = await post<{ added: string[] }>("/api/unsubscribes", { text: a.email });
         return res.added.length ? `Added ${a.email} to the do-not-email list.` : `${a.email} was already on the do-not-email list.`;
       }
+      if (a.do === "add_carrier" || a.do === "add_customer") {
+        const carrier = a.do === "add_carrier";
+        const where = carrier ? a.port : a.group;
+        tell(`Press "Add it" on the screen to add ${a.email} to ${where}.`);
+        if (!(await confirm({ title: `Add ${a.email} to the ${carrier ? "carrier" : "customer"} list?`, yes: "Add it", no: "Not now",
+          text: carrier ? `As a carrier at ${where}. They will get your next send to that port.`
+            : `In the customer group ${where}. They will get your next send to that group.` }))) return "Okay, I didn't add it.";
+        const res = carrier ? await post<{ message: string }>("/api/list/add-one", { email: a.email, port: a.port })
+          : await post<{ message: string }>("/api/customers/add-one", { email: a.email, group: a.group });
+        bump(carrier ? "list" : "customers");
+        await refresh();
+        return res.message || `Added ${a.email} to ${where}.`;
+      }
       if (a.do === "check_bounces") {
         const res = await post<BadEmails>("/api/bad-emails/check");
         setBad(res);
@@ -149,6 +193,7 @@ export default function Assistant() {
     hush();
     setText("");
     add({ who: "you", text: question });
+    setBubble({ mode: "thinking", text: question });
     setBusy(true);
     let r: AskReply;
     try {
@@ -156,11 +201,12 @@ export default function Assistant() {
     } catch (e) {
       r = { say: errorText(e), kind: "problem" };
     } finally { setBusy(false); }
-    if (r.kind === "quiet") return;
+    if (r.kind === "quiet") { setBubble(null); return; }
     if (r.topic) lastQuestion.current = r.topic;
     if (r.go) showTab(r.go);
     add({ who: "me", text: r.say, results: r.results, needKey: r.need_key === "tavily",
       question: r.kind === "search" ? question : undefined });
+    setBubble({ mode: "reply", text: r.say, question: r.kind === "search" ? question : undefined });
     const talk = say(spokenPart(r));
     if (r.action) {
       const after = await doAction(r.action);
@@ -168,7 +214,7 @@ export default function Assistant() {
     }
     await talk;
     await speech.current.chain;
-    if (spoken && handsFree && openRef.current && r.kind !== "problem") startListening(true);
+    if (spoken && handsFree && r.kind !== "problem") startListening(true);
   };
 
   /** auto: started by "Keep talking" after an answer, so silence just ends it */
@@ -177,23 +223,26 @@ export default function Assistant() {
     if (!canListen()) { toast(MIC_PROBLEMS.unsupported, true); return; }
     setListening(true);
     setText("");
+    setBubble({ mode: "listening", text: "" });
     userStopped.current = false;
-    stopMic.current = listen((words) => setText(words), (said, problem) => {
+    stopMic.current = listen((words) => { setText(words); setBubble({ mode: "listening", text: words }); }, (said, problem) => {
       setListening(false);
       stopMic.current = null;
       if (said) { ask(said, true); return; }
+      setBubble(null);
       if (problem && MIC_PROBLEMS[problem]) toast(MIC_PROBLEMS[problem], true);
       else if (!auto && !userStopped.current) toast("I didn't catch that. Press the microphone and speak a little closer to it, or type your question.");
     });
   };
 
-  // "Chomu, …": open, and answer the rest; just "Chomu": say yes and listen for the question
+  // "Chomu, …": answer the rest; just "Chomu": say yes and listen for the question. His window stays as it is:
+  // the bubble above his button shows what he heard and his answer.
   wakeHandler.current = (rest: string) => {
     if (busy || listening) return;
-    setOpen(true);
     if (rest.replace(/[^a-z0-9]/gi, "").length >= 2) { ask(rest, true); return; }
     const yes = YES[Math.floor(Math.random() * YES.length)];
     add({ who: "me", text: yes });
+    setBubble({ mode: "reply", text: yes });
     say(yes).then(() => startListening(false));
   };
   useEffect(() => {
@@ -211,7 +260,8 @@ export default function Assistant() {
   const switchWake = (on: boolean) => {
     setWakeOn(on);
     store("cm.assistant.wake", on);
-    if (on) toast("Chomu is listening for his name. Say \"Chomu\", then your question.");
+    if (on) toast("Chomu is listening for his name. Say \"Chomu\", then what you need.");
+    else toast("Chomu no longer listens for his name. Press the microphone in his window to talk to him.");
   };
 
   const submit = (e: FormEvent) => { e.preventDefault(); ask(text, false); };
@@ -224,9 +274,34 @@ export default function Assistant() {
         title={wakeOn ? "Chomu is listening for his name" : "Chomu, the assistant"}
         onClick={() => setOpen((o) => !o)}
         className="fixed right-5 bottom-5 z-40 grid size-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform outline-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50">
-        {open ? <X className="size-6" /> : <Sparkles className="size-6" />}
+        {open ? <X className="size-6" /> : listening ? <Mic className="size-6 animate-pulse" /> : <Sparkles className="size-6" />}
         {wakeOn && <span id="assistantWakeDot" aria-hidden className="absolute -top-0.5 -right-0.5 size-3.5 animate-pulse rounded-full border-2 border-card bg-emerald-500" />}
       </button>
+
+      {!open && bubble && (
+        <div id="chomuBubble" role="status" aria-live="polite" data-mode={bubble.mode}
+          className="animate-page-in fixed right-5 bottom-23 z-40 w-[340px] max-w-[calc(100vw-2.5rem)] rounded-xl border bg-card p-3 text-[13.5px] shadow-xl">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground">
+              {bubble.mode === "listening" ? <><Mic className="size-3.5 animate-pulse text-destructive" />Chomu is listening…</>
+                : bubble.mode === "thinking" ? <><LoaderCircle className="size-3.5 animate-spin" />Chomu</> : <><Sparkles className="size-3.5" />Chomu</>}
+            </span>
+            <span className="flex gap-1">
+              {(listening || talking) && (
+                <Button type="button" size="xs" variant="ghost" onClick={() => { if (listening) { userStopped.current = true; stopMic.current?.(); } hush(); }}>
+                  <Square />Stop</Button>
+              )}
+              <Button type="button" size="xs" variant="ghost" onClick={() => setOpen(true)}>Open chat</Button>
+              <Button type="button" size="icon-xs" variant="ghost" aria-label="Hide" onClick={() => setBubble(null)}><X /></Button>
+            </span>
+          </div>
+          <p className={cn("line-clamp-5 whitespace-pre-wrap", bubble.mode !== "reply" && "text-muted-foreground italic")}>
+            {bubble.text || (bubble.mode === "listening" ? "Speak now…" : "")}</p>
+          {bubble.mode === "reply" && bubble.question && (
+            <Button type="button" size="xs" variant="outline" className="mt-2" onClick={() => google(bubble.question!)}><Search />Search on Google</Button>
+          )}
+        </div>
+      )}
 
       {open && (
         <section id="assistantPanel" role="dialog" aria-label="Chomu, the assistant"
@@ -313,7 +388,8 @@ export default function Assistant() {
             <p className="text-[11px] leading-snug text-muted-foreground">
               Chomu never sends an email without your click in a box on the screen. Web searches go to Tavily; Google opens in
               your browser; when you talk, your voice goes to Microsoft's speech service.
-              {wakeOn && " While \"Answer when I say Chomu\" is on, the microphone stays on while Carrier Mailer is open, so Microsoft's speech service hears what is said near it; only sentences with his name are used."}
+              {wakeOn ? " While \"Answer when I say Chomu\" is on, the microphone stays on while Carrier Mailer is open, so Microsoft's speech service hears what is said near it; only sentences with his name are used."
+                : " He is not listening for his name now: press the microphone to talk to him."}
             </p>
           </footer>
         </section>

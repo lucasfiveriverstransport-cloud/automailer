@@ -677,12 +677,17 @@ class Assistant(Base):
                         "add john at abc dot com to the do not email list": {"do": "unsub", "email": "john@abc.com"},
                         "unsubscribe jim@xyz.example": {"do": "unsub", "email": "jim@xyz.example"},
                         "check for bounces": {"do": "check_bounces"},
+                        "add carrier john at abc dot com to savannah": {"do": "add_carrier", "email": "john@abc.com", "port": "Savannah, GA"},
+                        "add jim@xyz.example as a customer in the importers group":
+                            {"do": "add_customer", "email": "jim@xyz.example", "group": "Importers"},
                         "edit the rate request template": {"do": "template", "name": "rate_request"}}.items():
             with self.subTest(q):
                 self.assertEqual(act(q), want)
         # what it cannot match is said, not guessed
         self.assertIn("couldn't find a port called mars", assistant.answer("send it to carriers in Mars", Facts())["say"])
         self.assertIn("template called banana", assistant.answer("send the banana email to carriers in Savannah", Facts())["say"])
+        self.assertIn("couldn't find a port called mars", assistant.answer("add carrier a@b.example to Mars", Facts())["say"])
+        self.assertEqual(assistant.answer("add customer to Importers", Facts())["kind"], "chat")  # no address: he asks
         self.assertIn("customer group called abc logistics",
                       assistant.answer("send email to customer ABC Logistics", Facts())["say"])  # never "all customers"
         self.assertEqual(box.outbox, [])

@@ -35,7 +35,7 @@ A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
 | **Bounced & do-not-email** | The list of addresses that failed or bounced (taken off the carrier list automatically), **Put back** if one was a mistake; paste addresses that must never be emailed (unsubscribes) |
 | **Carrier list** | Drag in an Excel or CSV file of carriers, check what was found, then **add** it to your list or **replace** the list (addresses that failed or bounced before are left out). Add one carrier by hand, download the list to edit in Excel, undo the last change |
 | **Settings** | Choose Microsoft 365 or Google Workspace, its one-time app setup, sign in or out, daily limit, the assistant's keys and voice |
-| **Chomu, the assistant** (round button, bottom right of every page) | Ask about any company by typing or talking; he searches the web and answers out loud. See **Chomu, the assistant** below |
+| **Chomu, the assistant** (round button, bottom right of every page) | Always on: say "Chomu" and ask about a company or give him a job (set up a send, pause it, add a carrier...). Sends still wait for your click. See **Chomu, the assistant** below |
 
 The first time, the **Getting ready** box at the top lists what is still needed.
 The rest of this file covers the same setup in more detail, plus the command-line
@@ -53,7 +53,7 @@ version for people who prefer typing.
 | `web_app.py`, `ui\index.html` | The screen (a small local web server and its page). `ui\index.html` is built from `frontend\`: do not edit it by hand |
 | `frontend\` | The screen's source code (React and TypeScript). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
-| `assistant.py` | Chomu, the assistant: web search (Tavily) and simple spoken commands |
+| `assistant.py` | Chomu, the assistant: web search (Tavily), Google, and spoken commands (carried out by the page, `frontend/src/lib/chomu.ts`) |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |
@@ -134,8 +134,11 @@ The round button at the bottom right of every page. Chomu only speaks to answer 
    The first time, Edge asks whether Carrier Mailer may use the microphone: choose **Allow**.
 3. He answers on screen and out loud. Or just type the question and press Enter.
 
-**Calling him by name:** switch on **Answer when I say "Chomu"** in his window. A green dot on the round button
-shows he is listening. Then say "Chomu, who owns ABC Trucking?", or just "Chomu", wait for "Yes?", and ask.
+**Chomu is always on.** Whenever Carrier Mailer is open he listens for his name (a green dot on his round button shows
+it), on any page. Say "Chomu, who owns ABC Trucking?", or just "Chomu", wait for "Yes?", and ask. His answer is said
+out loud and shown in a small bubble above his round button, so his chat window does not need to be open (**Open chat**
+in the bubble shows everything said so far). To switch listening off, click his round button and turn off
+**Answer when I say "Chomu"**; that is remembered.
 If he does not answer to his name, **Settings > Chomu > Check he hears his name** shows what Edge heard, and
 **Answer to this too** teaches him that. While this is on, the microphone stays on whenever Carrier Mailer is open
 and Microsoft's speech service hears what is said near it (only sentences with his name are used), so switch it
@@ -164,6 +167,7 @@ off when you don't need it.
 | "pause the send" | Pauses straight away (nothing goes out while paused). |
 | "continue sending", "stop the send" | Shows the **Continue sending** / **Stop for good** box. |
 | "add john@abc.com to the do-not-email list" | Shows a box to confirm. |
+| "add carrier john@abc.com to Houston", "add customer jane@xyz.com to Importers" | Shows a box to confirm. Only to a port or group you already have, so a misheard name never makes a new one. |
 | "check for bounces", "edit the rate request template" | Does it. |
 
 **No email ever goes out on his word alone.** A send, continuing a send, stopping one, a test email and adding to the

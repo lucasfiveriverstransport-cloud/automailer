@@ -233,7 +233,8 @@ HELP = ("I'm Chomu. Say \"Chomu\" and then what you want, or press the microphon
         "and I open normal Google results in your browser.\n\n"
         "Tell me what to do: \"send the rate request to carriers in Houston\", \"email all customers\", \"follow up "
         "on the last send\", \"send me a test\", \"pause the send\", \"continue sending\", \"stop the send\", "
-        "\"add john@abc.com to the do-not-email list\", \"check for bounces\", \"open the carrier list\".\n\n"
+        "\"add john@abc.com to the do-not-email list\", \"add carrier john@abc.com to Houston\", \"add customer "
+        "jane@xyz.com to Importers\", \"check for bounces\", \"open the carrier list\".\n\n"
         "I fill everything in and show you the numbers. Before any email goes out, a box on the screen asks you, "
         "and only your click starts it. Pausing happens straight away.")
 ACTION_RE = re.compile(r"^(?:send|resend|start sending|start the send|pause|unpause|resume|continue sending"
@@ -424,6 +425,10 @@ CONTINUE_RE = re.compile(r"^(?:continue|resume|unpause|carry on)(?:\s+(?:the|my|
                          r"carriers?|customers?|carrier|customer|with|to|it))*$")
 UNSUB_RE = re.compile(r"^(?:add|put)\s+(?P<a>.+?)\s+(?:to|on)\s+(?:the\s+)?do.?not.?(?:e-?mail|contact)(?:\s+list)?$"
                       r"|^unsubscribe\s+(?P<b>.+)$|^(?:never|don't|do not)\s+(?:e-?mail|contact)\s+(?P<c>.+?)(?:\s+again)?$")
+ADD_RE = re.compile(r"^add\s+(?:a\s+|the\s+|new\s+|one\s+)*(?P<who>carrier|customer)\s+(?P<e>.+?)\s+(?:to|in|into|for)\s+"
+                    r"(?:the\s+)?(?P<w>.+?)(?:\s+(?:port|group|list))?$"
+                    r"|^add\s+(?P<e2>.+?)\s+(?:as\s+)?(?:a\s+|the\s+|new\s+)*(?P<who2>carrier|customer)\s+(?:to|in|into|for)\s+"
+                    r"(?:the\s+)?(?P<w2>.+?)(?:\s+(?:port|group|list))?$")
 TEMPLATE_RE = re.compile(r"^(?:edit|open|change|show(?: me)?)\s+(?:the\s+|my\s+)?(?P<t>.+?)\s+template$")
 BOUNCE_RE = re.compile(r"^(?:check|look)\s+(?:for\s+|the\s+|my\s+)*(?:bounces|bounced emails|bounce notices|replies|bounced)\b")
 LAST_RE = re.compile(r"\s*,?\s*(?:with|using|use)\s+(?:the\s+)?(?:last|same|previous)\s+(?:shipment|details|shipment details)"
@@ -485,6 +490,12 @@ def _command(plain, low, facts):
         if not email:
             return {"say": "Which email address? Say or type it, like john@abc.com.", "kind": "chat"}
         return {"say": "Okay.", "kind": "do", "action": {"do": "unsub", "email": email}}
+    m = ADD_RE.match(low)
+    if m:
+        return _add_one(m.group("who") or m.group("who2"), m.group("e") or m.group("e2"), m.group("w") or m.group("w2"), facts)
+    if re.match(r"^add\s+(?:a\s+|the\s+|new\s+|one\s+)*(?:carrier|customer)s?\b", low):
+        return {"say": "Tell me the email address and where it goes, like \"add carrier john at abc dot com to Houston\".",
+                "kind": "chat"}
     if PAUSE_RE.match(low):
         return {"say": "Okay, pausing.", "kind": "do", "action": {"do": "pause", "lane": _lane(low)}}
     if STOP_RE.match(low):
@@ -507,6 +518,26 @@ def _command(plain, low, facts):
         return {"say": "Okay! Setting up a follow-up of your last send.",
                 "kind": "do", "action": {"do": "setup", "audience": "follow_up", "send": True}, "go": "send"}
     return _setup(plain, low, facts)
+
+
+def _add_one(who, said_email, where, facts):
+    """ "add carrier john@abc.com to Houston", "add customer john at abc dot com to Importers": only to a port or
+    group that already exists, so a misheard name never makes a new one. The page asks you before it is added."""
+    email = _spoken_email(said_email)
+    if not email:
+        return {"say": "Which email address? Say it like john at abc dot com, or type it.", "kind": "chat"}
+    items = facts.ports() if who == "carrier" else facts.groups()
+    kind = "port" if who == "carrier" else "customer group"
+    hits = _pick(where, items)
+    if not hits:
+        return {"say": f"I couldn't find a {kind} called {where}. To start a new one, add it on the "
+                       f"{'Carrier' if who == 'carrier' else 'Customer'} list page.", "kind": "chat"}
+    if len(hits) > 1:
+        return {"say": f"Which {kind}: {', '.join(h['name'] for h in hits[:5])}?", "kind": "chat"}
+    name = hits[0]["name"]
+    action = {"do": "add_carrier", "email": email, "port": name} if who == "carrier" else \
+        {"do": "add_customer", "email": email, "group": name}
+    return {"say": "Okay.", "kind": "do", "action": action}
 
 
 def _setup(plain, low, facts):
