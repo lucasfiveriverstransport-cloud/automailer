@@ -1,8 +1,11 @@
-"""Chomu, Carrier Mailer's assistant: answers what you type or say and searches the web (Tavily). His voice is one of
-the free natural voices built into Edge, played by the page itself, so nothing he says is sent anywhere.
+"""Chomu, Carrier Mailer's assistant: answers what you type or say, searches the web (Tavily, read out loud) and
+opens normal Google searches in your browser. His voice is one of the free natural voices built into Edge, played by
+the page itself, so nothing he says is sent anywhere.
 
-It can open pages and read out numbers, but it can never send, pause, continue or stop emails: there is no code
-path from here to sending. Those stay on the buttons, behind their confirmation.
+He also takes commands ("send the rate request to carriers in Houston", "pause the send"). Nothing here sends:
+answer() only works out what was asked, and the page then does it with its own buttons. A send, continuing one,
+stopping one, a test email and the do-not-email list each ask you on the screen first, and the program itself
+refuses a send that was not confirmed there (confirm_count). Only pausing happens straight away.
 
 The Tavily key is kept outside the Carrier Mailer folder (next to the sign-in file), so it is never copied with the
 program or uploaded to GitHub, and the page is only ever told whether it is saved and its last 4 letters.
@@ -15,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 from collections import deque
 from pathlib import Path
 
@@ -222,21 +226,33 @@ NAME = "Chomu"
 FILLER_RE = re.compile(r"^(?:(?:(?:hey|hi|hello|ok|okay|yo)\s+)?(?:assistant|carrier mailer|chomu)\b[,.!]?\s*|please\s+|can you\s+"
                        r"|could you\s+"
                        r"|would you\s+|will you\s+|i want to\s+|i'd like to\s+|let's\s+)+", re.I)
-HELP = ("I'm Chomu. Say \"Chomu\" and then your question, or press the microphone. You can ask me about any company, and I'll search the web, for example: \"Who is the owner of ABC "
-        "Trucking?\" or \"What's the MC number of XYZ Logistics?\". I can also open a page, like \"open the "
-        "carrier list\", and tell you how many emails went out today, how a send is going, or how many carriers "
-        "a port has. I never send or stop emails myself: that stays on the buttons.")
+HELP_SHORT = ("Ask me about any company, or tell me what to do, like: send the rate request to carriers in Houston. "
+              "I set it up, and you press Send on the screen.")
+HELP = ("I'm Chomu. Say \"Chomu\" and then what you want, or press the microphone.\n\n"
+        "Ask about any company and I'll search the web: \"Who owns ABC Trucking?\". Say \"google ABC Trucking\" "
+        "and I open normal Google results in your browser.\n\n"
+        "Tell me what to do: \"send the rate request to carriers in Houston\", \"email all customers\", \"follow up "
+        "on the last send\", \"send me a test\", \"pause the send\", \"continue sending\", \"stop the send\", "
+        "\"add john@abc.com to the do-not-email list\", \"check for bounces\", \"open the carrier list\".\n\n"
+        "I fill everything in and show you the numbers. Before any email goes out, a box on the screen asks you, "
+        "and only your click starts it. Pausing happens straight away.")
 ACTION_RE = re.compile(r"^(?:send|resend|start sending|start the send|pause|unpause|resume|continue sending"
                        r"|continue the send|stop sending|stop the send|cancel the send|delete|remove|unsubscribe"
                        r"|add .* to the do.not.email"
                        r"|(?:e-?mail|mail|blast|message)(?! (?:address|addresses|id|ids|of|for|contact|format|domain)\b))\b",
                        re.I)
 QUIET_RE = re.compile(r"^(?:stop|stop talking|be quiet|quiet|shut up|never mind|nevermind|cancel|enough|ok stop|"
+                      r"hold on|wait|wait a (?:moment|minute|second|sec)|one (?:moment|minute|second|sec)|just a (?:moment|minute|second|sec)|"
                       r"that's all|that is all|thanks that's all)$", re.I)
 
 
 def _norm(s):
     return re.sub(r"[^a-z0-9 ]+", " ", s.lower()).split()
+
+
+LOOKUP_RE = re.compile(r"\b(?:who|what|where|when|which|why|how|is|are|does|do|can|find|search|look|tell|info|information|"
+                       r"details?|mc|dot|phone|number|address|owner|website|contact|reviews?|rates?|price|weather)\b"
+                       r"|\b(?:inc|llc|ltd|corp|co|logistics|trucking|transport|freight|shipping|lines|express)\b")
 
 
 def _page_for(words):
@@ -251,10 +267,13 @@ def _count_words(n, one, many):
     return f"{n:,} {one if n == 1 else many}"
 
 
-def answer(text, facts):
-    """What to say back, and maybe a page to open: {"say", "kind", "go"?, "answer"?, "results"?, "need_key"?}.
+def answer(text, facts, last="", spoken=False):
+    """What to say back, and maybe something for the page to do: {"say", "kind", "speak"?, "go"?, "action"?,
+    "answer"?, "results"?, "google"?, "need_key"?}. kind "do" carries an action for the page to carry out with its
+    own buttons and confirmations (nothing here sends). last: the question before, for "google it". spoken: heard
+    through the microphone, where a word or two is usually chatter rather than something to look up.
     facts: an object with first_name(), today() -> (sent, cap), jobs() -> {lane: job}, ports() -> [{name, count}],
-    total() -> carrier addresses."""
+    total() -> carrier addresses, groups() -> [{name, count}], templates() -> [names]."""
     try:
         q = clean_question(text)
     except AssistantError as e:
@@ -267,8 +286,8 @@ def answer(text, facts):
     if not words:  # just "Chomu"
         return {"say": "Yes? What would you like to know?", "kind": "chat"}
     if re.search(r"\b(?:what(?:'s| is) your name|who are you|what are you|your name)\b", low):
-        return {"say": "I'm Chomu, your Carrier Mailer helper! Ask me about any company and I'll look it up for you.",
-                "kind": "chat"}
+        return {"say": "I'm Chomu, your Carrier Mailer helper! Ask me about any company, or tell me what to do, like "
+                       "\"send the rate request to carriers in Houston\".", "kind": "chat"}
     if re.match(r"^(?:hi|hello|hey|hiya|good (?:morning|afternoon|evening))\b", low) and len(words) <= 4:
         name = facts.first_name()
         return {"say": f"Hi{' ' + name if name else ''}! I'm Chomu. What would you like to know? You can ask me "
@@ -276,19 +295,26 @@ def answer(text, facts):
     if re.match(r"^(?:thanks|thank you|thx|cheers|great thanks)\b", low) and len(words) <= 5:
         return {"say": "You're welcome. Just ask if you need anything else.", "kind": "chat"}
     if re.search(r"\b(?:help|what can you do|what can i (?:say|ask)|how do i use you)\b", low):
-        return {"say": HELP, "kind": "help"}
+        return {"say": HELP, "kind": "help", "speak": HELP_SHORT}
 
     stats = _stats(low, words, facts)
     if stats:
         return stats
 
-    if re.match(r"^(?:delete|remove|unsubscribe|add .* to the do.not.email)\b", low):
-        return {"say": "I don't delete or change anything myself, so nothing is lost by accident. Do it on the page "
-                       "itself: say \"open the carrier list\", for example.", "kind": "refused"}
+    g = _google_command(plain, low, last)
+    if g:
+        return g
+
+    cmd = _command(plain, low, facts)
+    if cmd:
+        return cmd
+
+    if re.match(r"^(?:delete|remove|erase|wipe|clear)\b", low):
+        return {"say": "I don't delete anything, so nothing is lost by accident. Do that on the page itself: say "
+                       "\"open the carrier list\", for example.", "kind": "refused"}
     if ACTION_RE.match(low) or re.search(r"\b(?:send|email) (?:it|them|this|that|the email|an email|emails) to\b", low):
-        return {"say": "I don't send, pause or stop emails myself, so nothing can go out by accident. I've opened the "
-                       "Send emails page for you: choose who gets it, press Preview, then send from there.",
-                "kind": "refused", "go": "send"}
+        return {"say": "I can set that up for you. Say, for example: \"send the rate request to carriers in Houston\", "
+                       "\"email all customers\" or \"follow up on the last send\".", "kind": "chat"}
 
     m = re.match(r"^(?:open|go to|go back to|show|show me|take me to|switch to|bring up|let me see)\s+(.+)$", low)
     if m:
@@ -296,12 +322,12 @@ def answer(text, facts):
         if tab:
             return {"say": f"Here's the {PAGE_NAMES[tab]} page.", "kind": "go", "go": tab}
 
+    if spoken and len(words) < 3 and not LOOKUP_RE.search(low):  # "okay then", "yes": not something to look up
+        return {"say": "Sorry, I didn't get that. Ask about a company, or say \"help\" to hear what I can do.", "kind": "chat"}
     try:
         found = search(plain)
-    except NeedsKey as e:
-        return {"say": str(e), "kind": "problem", "need_key": "tavily"}
-    except AssistantError as e:
-        return {"say": str(e), "kind": "problem"}
+    except AssistantError as e:  # no key, used up, busy...: open Google instead
+        return _google_instead(plain, str(e), need_key=isinstance(e, NeedsKey))
     except Exception as e:  # noqa: BLE001 - no internet and the like: say so in plain words
         problem = mailer.network_problem(e)
         if not problem:
@@ -313,8 +339,239 @@ def answer(text, facts):
         first = found["results"][0]
         say = f"Here's what I found on {first['site']}: {first['text'] or first['title']}"
     else:
-        say = "I couldn't find anything on that. Try asking another way."
-    return {"say": say, "kind": "search", "answer": found["answer"], "results": found["results"]}
+        say = "I couldn't find anything on that. Try asking another way, or say \"google it\"."
+    return {"say": say, "kind": "search", "answer": found["answer"], "results": found["results"],
+            "google": google_link(plain), "topic": plain}
+
+
+# ------------------------------------------------------------------ Google
+# Normal Google search: the results page opens in your browser, like typing it into Google yourself. Google offers
+# no search service for new users any more (its search API closes on 1 January 2027), so Chomu cannot read
+# Google's results out loud; spoken answers come from Tavily.
+GOOGLE_URL = "https://www.google.com/search?q="
+_google_rate = _Rate(10)
+
+
+def google_link(question):
+    return GOOGLE_URL + urllib.parse.quote_plus(" ".join(str(question).split())[:MAX_QUESTION])
+
+
+def open_url(url):
+    """Opens a Google results page in your normal browser. Only ever given google_link() addresses."""
+    webbrowser.open(url, new=2)
+
+
+def google(question):
+    q = clean_question(question)
+    if not _google_rate.take():
+        raise AssistantError("That is a lot of Google searches in one minute. Wait a moment and ask again.")
+    url = google_link(q)
+    assert url.startswith(GOOGLE_URL)
+    open_url(url)
+    return url
+
+
+def _google_instead(question, why, need_key=False):
+    try:
+        url = google(question)
+    except AssistantError as e:
+        return {"say": str(e), "kind": "problem"}
+    tip = (" For answers I can read out to you, add the free Tavily key in Settings, under Chomu." if need_key
+           else f" ({why})")
+    return {"say": "I've opened Google for that in your browser." + tip, "speak": "I've opened Google for that.",
+            "kind": "google", "google": url, "topic": question, **({"need_key": "tavily"} if need_key else {})}
+
+
+GOOGLE_RE = re.compile(r"^(?:google(?:\s+search)?(?:\s+for)?|(?:search|look)\s+(?:on\s+|in\s+|with\s+)?google\s*(?:for)?"
+                       r"|open\s+google\s+(?:for|with)|google\s+it|google\s+that)(?:\s+(?P<q>.*))?$"
+                       r"|^(?:search(?:\s+for)?|look\s+up|find|check)\s+(?P<q2>.+?)\s+(?:on|in|with|using)\s+google$")
+
+
+def _google_command(plain, low, last):
+    m = GOOGLE_RE.match(low)
+    if not m:
+        return None
+    start = m.start("q") if m.group("q") is not None else m.start("q2") if m.group("q2") is not None else -1
+    what = plain[start:start + len(m.group("q") or m.group("q2") or "")].strip() if start >= 0 else ""
+    if what.lower() in ("", "it", "that", "this", "them"):
+        what = FILLER_RE.sub("", " ".join(str(last or "").split())).rstrip("?!.")
+    if len(what) < 2:
+        return {"say": "What should I search Google for? Say, for example, \"google ABC Trucking\".", "kind": "chat"}
+    try:
+        url = google(what)
+    except AssistantError as e:
+        return {"say": str(e), "kind": "problem"}
+    return {"say": f"I've opened Google for \"{what}\" in your browser.", "speak": "Okay! I've opened Google for that.",
+            "kind": "google", "google": url}
+
+
+# ------------------------------------------------------------------ doing things in Carrier Mailer
+# Chomu only works out what you asked for. The page then does it with its own buttons, so the same checks apply as
+# when you click: a send, continuing one, stopping one, a test email and the do-not-email list each ask you on the
+# screen first, and the program refuses a send that was not confirmed there.
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+VERB_RE = re.compile(r"^(?P<verb>send|e-?mail|mail|set up|setup|prepare|get ready|start|make|create|do)\b\s*"
+                     r"(?:(?:a|an|the|my|new|out)\s+)*(?P<rest>.*)$")
+PREVIEW_RE = re.compile(r"^(?:preview|show (?:me )?(?:the )?preview|check (?:it|the send|the email)|let me see (?:it|the preview)"
+                        r"|(?:show|open) (?:me )?the email)$")
+SEND_NOW_RE = re.compile(r"^(?:send(?: it| this| that| them| the emails?| now| it now| the send| it out)?"
+                         r"|go ahead(?: and send(?: it)?)?|start (?:the )?(?:send|sending)|ok send it|yes send it)$")
+TEST_RE = re.compile(r"^(?:(?:send|e-?mail|mail)\s+(?:me\s+)?(?:a\s+)?test\b.*|(?:do|run)\s+(?:a\s+)?test(?: send| email)?)$")
+PAUSE_RE = re.compile(r"^pause\b(?!.*\b(?:music|video)\b)|^put (?:the |my )?(?:\w+ )?(?:send|sending|emails?)\b.* on hold")
+STOP_RE = re.compile(r"^(?:stop|cancel|end|abort)\s+(?:(?:the|my|all|this|that)\s+)*(?:(?:carriers?|customers?)\s+)?"
+                     r"(?:send|sending|emails?|emailing|campaign|mailing)\b")
+CONTINUE_RE = re.compile(r"^(?:continue|resume|unpause|carry on)(?:\s+(?:the|my|sending|send|emails?|emailing|"
+                         r"carriers?|customers?|carrier|customer|with|to|it))*$")
+UNSUB_RE = re.compile(r"^(?:add|put)\s+(?P<a>.+?)\s+(?:to|on)\s+(?:the\s+)?do.?not.?(?:e-?mail|contact)(?:\s+list)?$"
+                      r"|^unsubscribe\s+(?P<b>.+)$|^(?:never|don't|do not)\s+(?:e-?mail|contact)\s+(?P<c>.+?)(?:\s+again)?$")
+TEMPLATE_RE = re.compile(r"^(?:edit|open|change|show(?: me)?)\s+(?:the\s+|my\s+)?(?P<t>.+?)\s+template$")
+BOUNCE_RE = re.compile(r"^(?:check|look)\s+(?:for\s+|the\s+|my\s+)*(?:bounces|bounced emails|bounce notices|replies|bounced)\b")
+LAST_RE = re.compile(r"\s*,?\s*(?:with|using|use)\s+(?:the\s+)?(?:last|same|previous)\s+(?:shipment|details|shipment details)"
+                     r"(?:\s+(?:as\s+)?(?:last time|again|before))?")
+WHEN_WORDS_RE = re.compile(r"\s+(?:today|now|please|right now|for me|again)$")
+
+
+def _lane(low):
+    c, u = bool(re.search(r"\bcarriers?\b", low)), bool(re.search(r"\bcustomers?\b", low))
+    return "carriers" if c and not u else "customers" if u and not c else None
+
+
+def _spoken_email(s):
+    s = re.sub(r"\s+(?:at)\s+", "@", " " + s.strip() + " ")
+    s = re.sub(r"\s+(?:dot)\s+", ".", s)
+    s = re.sub(r"\s*([@.])\s*", r"\1", s)
+    m = EMAIL_RE.search(s)
+    return m.group(0).lower() if m else ""
+
+
+def _template_for(phrase, names):
+    want = " ".join(w for w in _norm(phrase) if w not in ("email", "emails", "template", "mail", "message", "the", "it",
+                                                          "this", "that", "them", "one", "same"))
+    if not want:
+        return None, ""
+    exact = [n for n in names if " ".join(_norm(n.replace("_", " "))) == want]
+    if exact:
+        return exact[0], want
+    near = [n for n in names if want in " ".join(_norm(n.replace("_", " ")))]
+    return (near[0] if len(near) == 1 else None), want
+
+
+def _pick(where, items):
+    """Ports or customer groups whose name fits what was said: the exact one, else all that contain it."""
+    want = " ".join(_norm(re.sub(r"\s+port$", "", where)))
+    if not want:
+        return []
+    names = [(" ".join(_norm(i["name"])), i) for i in items]
+    exact = [i for n, i in names if n == want or n.split(" ")[0] == want and len(want) > 2]
+    if len(exact) == 1:
+        return exact
+    return [i for n, i in names if want in n]
+
+
+def _label(name):
+    return name.replace("_", " ").capitalize()
+
+
+def _command(plain, low, facts):
+    if PREVIEW_RE.match(low):
+        return {"say": "Here's the preview. Nothing is sent yet.", "kind": "do", "action": {"do": "preview"}, "go": "send"}
+    if SEND_NOW_RE.match(low):
+        return {"say": "Okay, let me check it first.", "kind": "do", "action": {"do": "send"}, "go": "send"}
+    if TEST_RE.match(low):
+        return {"say": "Okay, a test email to you.", "kind": "do", "action": {"do": "test"}, "go": "send"}
+    m = UNSUB_RE.match(low)
+    if m:
+        email = _spoken_email(m.group("a") or m.group("b") or m.group("c") or "")
+        if not email:
+            return {"say": "Which email address? Say or type it, like john@abc.com.", "kind": "chat"}
+        return {"say": "Okay.", "kind": "do", "action": {"do": "unsub", "email": email}}
+    if PAUSE_RE.match(low):
+        return {"say": "Okay, pausing.", "kind": "do", "action": {"do": "pause", "lane": _lane(low)}}
+    if STOP_RE.match(low):
+        return {"say": "Okay.", "kind": "do", "action": {"do": "stop", "lane": _lane(low)}}
+    if CONTINUE_RE.match(low):
+        return {"say": "Okay.", "kind": "do", "action": {"do": "continue", "lane": _lane(low)}}
+    if BOUNCE_RE.match(low):
+        return {"say": "Checking your mailbox for bounces and replies.", "kind": "do", "action": {"do": "check_bounces"},
+                "go": "unsub"}
+    m = TEMPLATE_RE.match(low)
+    if m:
+        name, want = _template_for(m.group("t"), facts.templates())
+        if name:
+            return {"say": f"Here's the {_label(name)} template.", "kind": "do", "action": {"do": "template", "name": name},
+                    "go": "templates"}
+        if want:
+            return {"say": f"I couldn't find a template called {want}. Your templates: "
+                           f"{', '.join(_label(n) for n in facts.templates())}.", "kind": "chat"}
+    if re.match(r"^(?:send |do |make |set up |start )?(?:a )?follow.?up\b", low):
+        return {"say": "Okay! Setting up a follow-up of your last send.",
+                "kind": "do", "action": {"do": "setup", "audience": "follow_up", "send": True}, "go": "send"}
+    return _setup(plain, low, facts)
+
+
+def _setup(plain, low, facts):
+    """ "send the rate request to carriers in Houston", "email all customers", "prepare the customer intro for the
+    Companies customers"... -> fill in the Send page, preview, and (for "send") ask you on the screen."""
+    last = bool(LAST_RE.search(low))
+    m = VERB_RE.match(WHEN_WORDS_RE.sub("", LAST_RE.sub("", low)).strip())
+    if not m:
+        return None
+    rest = m.group("rest")
+    auds = list(re.finditer(r"\b(?P<a>carriers?|customers?)\b", rest))  # the last one: "the customer intro to customers"
+    if not auds:
+        return None
+    aud = auds[-1]
+    send = m.group("verb") not in ("set up", "setup", "prepare", "get ready", "make", "create")
+    audience = "carriers" if aud.group("a").startswith("carrier") else "customers"
+    before, after = rest[:aud.start()], rest[aud.end():]
+    # the template: what comes before "to"/"for" ahead of the audience ("the rate request to ...")
+    split = re.search(r"\b(?:to|for)\b(?!.*\b(?:to|for)\b)", before)
+    tpl_part = before[:split.start()] if split else ""
+    near = (before[split.end():] if split else before).strip()  # "Houston" in "to Houston carriers"
+    template = None
+    if tpl_part.strip():
+        template, want = _template_for(tpl_part, facts.templates())
+        if not template and want:
+            return {"say": f"I couldn't find a template called {want}. Your templates: "
+                           f"{', '.join(_label(n) for n in facts.templates())}.", "kind": "chat"}
+    w = re.search(r"\b(?:in|at|for|from|near|of)\s+(?:the\s+)?(?:port\s+of\s+)?(?P<w>.+)$", after)
+    # anything else after it must be a port or group too ("customers ABC Logistics" is not one, and is not "all")
+    where = (w.group("w") if w else after).strip()
+    if not where:
+        where = re.sub(r"^(?:all|the|my|every)\s+|\b(?:all|the|my)\b", "", near).strip()
+    what = f"the {_label(template)} email" if template else "the email"
+    if audience == "carriers":
+        ports = facts.ports()
+        if not where:
+            return {"say": "Which port should it go to? Say, for example: send the rate request to carriers in Houston.",
+                    "kind": "do", "action": {"do": "setup", "audience": "carriers", "template": template, "send": False},
+                    "go": "send"}
+        hits = _pick(where, ports)
+        if not hits:
+            return {"say": f"I couldn't find a port called {where} in your carrier list.", "kind": "chat"}
+        if len(hits) > 1:
+            return {"say": f"Which port: {', '.join(p['name'] for p in hits[:5])}?", "kind": "chat"}
+        port = hits[0]["name"]
+        return {"say": f"Okay! Setting up {what} to carriers at {port}.",
+                "kind": "do", "go": "send",
+                "action": {"do": "setup", "audience": "carriers", "port": port, "template": template, "send": send,
+                       "last": last}}
+    groups = facts.groups()
+    if not groups:
+        return {"say": "You have no customers yet. Add them on the Customer list page.", "kind": "chat", "go": "customers"}
+    if not where or re.fullmatch(r"(?:all|every(?:one|body)?|all groups|all of them)", where):
+        chosen = [g["name"] for g in groups]
+    else:
+        hits = _pick(where, groups)
+        if not hits:
+            return {"say": f"I couldn't find a customer group called {where}. Your groups: "
+                           f"{', '.join(g['name'] for g in groups[:8])}.", "kind": "chat"}
+        chosen = [g["name"] for g in hits]
+    who = "all your customers" if len(chosen) == len(groups) else f"customers in {', '.join(chosen)}"
+    return {"say": f"Okay! Setting up {what} to {who}.",
+            "kind": "do", "go": "send",
+            "action": {"do": "setup", "audience": "customers", "groups": chosen, "template": template, "send": send,
+                       "last": last}}
 
 
 def _stats(low, words, facts):

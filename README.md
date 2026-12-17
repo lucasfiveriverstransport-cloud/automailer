@@ -143,13 +143,32 @@ off when you don't need it.
 
 - **Ask about any company**: "Who owns ABC Trucking?", "What's the MC number of XYZ Logistics?", "Where is
   XYZ Logistics' office?" It searches the web and shows the answer with links to where it came from.
+- **Google**: "google ABC Trucking", "search Google for XYZ Logistics MC number", or "google it" after a question.
+  Normal Google results open in your browser (no Google account needed). Every answer also has a
+  **Search on Google** button. Without a Tavily key, company questions open Google too.
 - **Open a page**: "open the carrier list", "go to settings".
 - **Numbers from Carrier Mailer**: "how many emails went out today?", "how's the send going?", "how many
   carriers in Savannah?"
 - **Keep talking**: switch it on and he listens again after each answer, like a conversation. Say "stop" to end.
 
-He never sends, pauses, stops or deletes anything. Ask it to send and it opens the **Send emails** page, where
-sending stays behind Preview and the confirmation.
+**Giving him jobs to do.** Chomu fills everything in; the page then does it with its own buttons and checks.
+
+| Say | What happens |
+|---|---|
+| "send the rate request to carriers in Houston" | Fills in the Send page (port, template), previews it, then shows the **Send to 312 carriers?** box. Missing shipment details: he asks for them first. |
+| "...with the last shipment" (added to the above) | Fills in the shipment details from your last send. |
+| "prepare the hot load for carriers in Savannah" | The same, but stops at the preview. |
+| "email all customers", "send the customer intro to the Importers customers" | The same for customer groups. |
+| "follow up on the last send" | Sets up a follow-up of your most recent send. |
+| "send it", "preview", "send me a test" | Works on what is on the Send page now. |
+| "pause the send" | Pauses straight away (nothing goes out while paused). |
+| "continue sending", "stop the send" | Shows the **Continue sending** / **Stop for good** box. |
+| "add john@abc.com to the do-not-email list" | Shows a box to confirm. |
+| "check for bounces", "edit the rate request template" | Does it. |
+
+**No email ever goes out on his word alone.** A send, continuing a send, stopping one, a test email and adding to the
+do-not-email list each show a box on the screen, and only your click on it does it. Carrier Mailer itself refuses a
+send that was not confirmed in that box. He does not delete anything.
 
 **Setting it up (once, about 2 minutes):**
 
@@ -162,7 +181,8 @@ sending stays behind Preview and the confirmation.
 You can choose another voice and press **Try** under **Settings > Chomu**. The voice is made by Edge itself, so
 it costs nothing and needs no account.
 
-**What leaves your computer:** your question goes to Tavily to be searched. When you talk, your voice goes to
+**What leaves your computer:** your question goes to Tavily to be searched; for Google, your browser opens Google
+with it, as if you had typed it there. When you talk, your voice goes to
 Microsoft's speech service (Edge's own) to be turned into words. Your lists, log and emails are never sent anywhere
 by Chomu.
 
@@ -174,7 +194,8 @@ by Chomu.
   and only `localhost` addresses accepted).
 - The key is sent only to `api.tavily.com`, and if it tries to redirect the request somewhere else, it is stopped,
   so the key cannot be passed on.
-- At most 20 searches a minute, so a stuck microphone cannot use up the free searches.
+- At most 20 searches a minute, so a stuck microphone cannot use up the free searches, and at most 10 Google pages a
+  minute. Only `https://www.google.com/search` pages are ever opened.
 - Text from the web is cleaned before it is shown: hidden characters are removed, and only normal `http`/`https`
   links are kept. It is shown as plain text, never run as code.
 

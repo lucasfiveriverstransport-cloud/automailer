@@ -1,4 +1,4 @@
-import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { ArrowLeft, CircleAlert, FlaskConical, Paperclip, Send, ShieldAlert, ShieldCheck } from "lucide-react";
 import { ask } from "../components/confirm";
@@ -8,7 +8,8 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { useApp } from "../context";
-import { LANES, duration, fmt, label, nounFor, plural, post, rememberValues, runningLanes } from "../lib/api";
+import { LANES, duration, errorText, fmt, label, nounFor, plural, post, rememberValues, runningLanes } from "../lib/api";
+import { onChomu, type ChomuHandler } from "../lib/chomu";
 import type { AppState, Jobs, Lane, PreviewData, SendRequest } from "../lib/types";
 
 // The sample email, kept apart from the page's own styles (a "shadow" box) so it looks as it will in Outlook.
@@ -44,11 +45,14 @@ function sendBlocker(p: PreviewData, st: AppState, jobs: Jobs) {
 // Step 2: the numbers, a sample email, a test to yourself, and the Send button.
 export default function PreviewCard({ preview, skipReplied, onSent, onBack, onChange }: {
   preview: { data: PreviewData; req: SendRequest }; skipReplied: boolean; onSent: (lane: Lane) => void; onBack: () => void;
-  onChange: (req: SendRequest) => Promise<void>;
+  onChange: (req: SendRequest) => Promise<unknown>;
 }) {
   const { st, jobs, setJobs, toast, openTemplate } = useApp();
   const { data: p, req } = preview;
   const [testTo, setTestTo] = useState(st?.user ? st.user.email : "");
+  // Chomu's "send it" and "send me a test" use this preview's own buttons, confirmation box included
+  const chomu = useRef<ChomuHandler | null>(null);
+  useEffect(() => onChomu(["send", "test"], (a, tell) => chomu.current ? chomu.current(a, tell) : Promise.resolve()), []);
   if (!st) return null;
   const who = (n: number) => nounFor(p.audience, n);
   const services = p.audience === "follow_up" ? "Follow-up" : p.audience === "customers" ? "Customers"
@@ -70,11 +74,32 @@ export default function PreviewCard({ preview, skipReplied, onSent, onBack, onCh
       : "Each one gets their own email.";
     const imp = p.importance === "high" ? " Marked High importance." : p.importance === "low" ? " Marked Low importance." : "";
     if (!(await ask({ title: `Send to ${fmt(p.to_send)} ${who(p.to_send)}?`, yes: `Send ${fmt(p.to_send)} now`, no: "Not yet",
-      text: `${p.port}, from ${from}. ${how}${imp}\n\nEmails cannot be taken back, but you can press Pause or Stop at any time.` }))) return;
+      text: `${p.port}, from ${from}. ${how}${imp}\n\nEmails cannot be taken back, but you can press Pause or Stop at any time.` }))) return false;
     const res = await post<{ jobs: Jobs; lane: Lane }>("/api/send", { ...req, confirm_count: p.to_send });
     rememberValues(req.values);
     setJobs(res.jobs);
     onSent(res.lane);
+    return true;
+  };
+  chomu.current = async (a, tell) => {
+    if (a.do === "test") {
+      const to = testTo.trim();
+      if (!st.user) return `Sign in to ${st.provider_name} first, in Settings. Then I can send you a test.`;
+      if (p.problems.some((x) => x.startsWith("Fill in"))) return "Fill in the shipment details first, then ask for the test again.";
+      if (!to) return "Type the address for the test under \"Send a test first\", then ask again.";
+      tell(`A test goes to ${to}. Press "Send the test" on the screen.`);
+      if (!(await ask({ title: `Send a test email to ${to}?`, yes: "Send the test", no: "Not now",
+        text: "One email with exactly this text goes to that address only. Nobody on your lists gets it." }))) return "Okay, no test was sent.";
+      try { await sendTest(); } catch (e) { return errorText(e); }
+      return `I sent the test to ${to}. Check your inbox.`;
+    }
+    if (blocker) return `I can't send this yet. ${blocker}`;
+    const n = `${fmt(p.to_send)} ${who(p.to_send)}`;
+    tell(`It goes to ${n}${bcc ? `, in ${inBcc}` : ""}. To start, press "Send ${fmt(p.to_send)} now" on the screen. Or press "Not yet".`);
+    try {
+      if (!(await send())) return "Okay, nothing was sent.";
+    } catch (e) { return errorText(e); }
+    return `Sending to ${n} now. Say "Chomu, pause the send" any time.`;
   };
 
   const rest: [string, number][] = [
@@ -163,7 +188,7 @@ export default function PreviewCard({ preview, skipReplied, onSent, onBack, onCh
 }
 
 // What could push this email into spam folders, and what to do about it. It never blocks a send.
-function SpamCheck({ p, onRest }: { p: PreviewData; onRest: (days: number) => Promise<void> }) {
+function SpamCheck({ p, onRest }: { p: PreviewData; onRest: (days: number) => Promise<unknown> }) {
   if (!p.to_send && !p.rested) return null;
   const n = p.spam_check.length;
   return (

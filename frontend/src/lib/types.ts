@@ -1,3 +1,4 @@
+import type { ChomuAction } from "./chomu";
 // What web_app.py sends to the screens. When something changes there, change it here too.
 
 export type Lane = "carriers" | "customers";
@@ -97,6 +98,14 @@ export interface CustomerCheckData {
 export interface AssistantKeys { tavily: { saved: boolean; end: string } }
 export interface SearchResult { title: string; url: string; site: string; text: string }
 export interface AskReply {
-  say: string; kind: "chat" | "help" | "go" | "stats" | "search" | "refused" | "problem" | "quiet";
+  say: string; kind: "chat" | "help" | "go" | "stats" | "search" | "google" | "do" | "refused" | "problem" | "quiet";
+  /** shorter words to say out loud than the text shown */
+  speak?: string;
   go?: TabName; answer?: string; results?: SearchResult[]; need_key?: "tavily";
+  /** the Google results page that was opened, or could be */
+  google?: string;
+  /** what was looked up, for "google it" next */
+  topic?: string;
+  /** a command for the page to carry out with its own buttons (see lib/chomu.ts) */
+  action?: ChomuAction;
 }

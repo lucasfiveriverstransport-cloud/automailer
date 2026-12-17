@@ -74,8 +74,8 @@ export default function AssistantSettings() {
           <Prose>
             <ul>
               <li>Your Tavily key is kept on this computer, outside the Carrier Mailer folder, so it is never copied with it or uploaded to GitHub. This page never shows it again: only its last 4 letters.</li>
-              <li>Chomu cannot send, pause or stop emails. Sending stays on the Send page, behind its confirmation.</li>
-              <li>What you ask goes to Tavily to be searched. When you talk, your voice goes to Microsoft's speech service to be turned into words. Chomu's own voice is made by Edge.</li>
+              <li>Chomu can set up a send and pause one, but no email goes out on his word alone: sending, continuing, stopping, a test email and the do-not-email list each show a box on the screen, and only your click does it.</li>
+              <li>What you ask goes to Tavily to be searched; "google …" opens Google in your browser. When you talk, your voice goes to Microsoft's speech service to be turned into words. Chomu's own voice is made by Edge.</li>
               <li>Your carrier and customer lists never leave this computer, unless you say an address or name in a question yourself.</li>
             </ul>
           </Prose>

@@ -34,7 +34,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "16"
+APP_VERSION = "17"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -1138,7 +1138,8 @@ def api_attachment_remove(h, q, b):
 
 
 class _Facts:
-    """What the assistant may read out loud. Reading only: nothing here can send, pause or stop a send."""
+    """What the assistant may read out loud or match a command against. Reading only: nothing here can send, pause or
+    stop a send (the page does those, with its own confirmations)."""
     def first_name(self):
         who = App.who or {}
         first = (who.get("name") or "").split(" ")[0]
@@ -1156,9 +1157,24 @@ class _Facts:
     def total(self):
         return mailer.list_info()["unique_emails"]
 
+    def groups(self):
+        try:
+            return mailer.port_counts(mailer.load_rows("customers"))
+        except mailer.UserError:
+            return []
+
+    def templates(self):
+        return mailer.list_templates()
+
 
 def api_assistant_ask(h, q, b):
-    return assistant.answer(b.get("text"), _Facts())
+    last = b.get("last") if isinstance(b.get("last"), str) else ""
+    return assistant.answer(b.get("text"), _Facts(), last=last[:assistant.MAX_QUESTION], spoken=b.get("spoken") is True)
+
+
+def api_assistant_google(h, q, b):
+    """The "Search on Google" button: opens Google's results for this question in your normal browser."""
+    return {"url": assistant.google(b.get("text"))}
 
 
 def api_assistant_keys(h, q, b):
@@ -1216,6 +1232,7 @@ ROUTES = {
     ("POST", "/api/attachment/remove"): api_attachment_remove,
     ("POST", "/api/assistant/ask"): api_assistant_ask,
     ("POST", "/api/assistant/keys"): api_assistant_keys,
+    ("POST", "/api/assistant/google"): api_assistant_google,
 }
 
 

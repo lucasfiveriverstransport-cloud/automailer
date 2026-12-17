@@ -1,22 +1,27 @@
 // Chomu, the assistant: a round button at the bottom right of every page. Type or talk to him (press the
 // microphone, or say "Chomu" when "Answer when I say Chomu" is on); he answers out loud, searches the web for company
-// information, opens pages and reads out numbers. He only ever speaks to answer you. He never sends, pauses or stops
-// emails (the program has no way for him to), so nothing can go out by accident.
+// information, opens Google in your browser, opens pages and reads out numbers. He only ever speaks to answer you.
+// He also takes commands ("send the rate request to carriers in Houston", "pause the send"): the pages carry them out
+// with their own buttons (lib/chomu.ts), so a send, continuing or stopping one, a test email and the do-not-email list
+// each wait for your click in a box on the screen. Only pausing happens straight away.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { cn } from "cn";
-import { ArrowUp, ExternalLink, LoaderCircle, Mic, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, ExternalLink, LoaderCircle, Mic, Search, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useApp } from "../context";
-import { errorText, post } from "../lib/api";
-import type { AskReply, SearchResult } from "../lib/types";
+import { errorText, fmt, nounFor, post } from "../lib/api";
+import { runChomu, type ChomuAction } from "../lib/chomu";
+import type { AskReply, BadEmails, Jobs, Lane, SearchResult } from "../lib/types";
+import { ask as confirm } from "./confirm";
 import { canListen, listen, speak, startWake, stopSpeaking, stopWake } from "../lib/voice";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
 
-interface Message { id: number; who: "you" | "me"; text: string; results?: SearchResult[]; needKey?: boolean }
+interface Message { id: number; who: "you" | "me"; text: string; results?: SearchResult[]; needKey?: boolean; question?: string }
 
-const HELLO = "Hi! I'm Chomu. Ask me about any company, like \"Who owns ABC Trucking?\". Press the microphone to talk " +
-  "to me, or switch on \"Answer when I say Chomu\" below and just call my name.";
+const HELLO = "Hi! I'm Chomu. Ask me about any company, like \"Who owns ABC Trucking?\", or say \"google ABC Trucking\". " +
+  "I can also do things for you, like \"send the rate request to carriers in Houston\" or \"pause the send\": " +
+  "before any email goes out, you press the button on the screen. Say \"help\" for more.";
 const YES = ["Yes?", "I'm here!", "Yes, what can I do?", "Hi! What do you need?"];
 const stored = (k: string) => localStorage.getItem(k) === "1";
 const store = (k: string, on: boolean) => localStorage.setItem(k, on ? "1" : "0");
@@ -31,7 +36,7 @@ const MIC_PROBLEMS: Record<string, string> = {
 };
 
 export default function Assistant() {
-  const { showTab, scrollToId, toast } = useApp();
+  const { showTab, scrollToId, toast, jobs, setJobs, st, openTemplate, setBad } = useApp();
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Message[]>([{ id: 0, who: "me", text: HELLO }]);
   const [text, setText] = useState("");
@@ -48,46 +53,127 @@ export default function Assistant() {
   const nextId = useRef(1);
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLInputElement>(null);
+  const lastQuestion = useRef("");                 // for "google it"
+  const jobsRef = useRef<Jobs>(jobs);
+  const speech = useRef<{ chain: Promise<void>; turn: number }>({ chain: Promise.resolve(), turn: 0 });
   openRef.current = open;
+  jobsRef.current = jobs;
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [msgs, busy]);
-  useEffect(() => { if (open) box.current?.focus(); else { stopSpeaking(); stopMic.current?.(); } }, [open]);
-  useEffect(() => () => { stopSpeaking(); stopMic.current?.(); }, []);
+  useEffect(() => { if (open) box.current?.focus(); else { hush(); stopMic.current?.(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { speech.current.turn++; stopSpeaking(); stopMic.current?.(); }, []);
 
   const add = (m: Omit<Message, "id">) => setMsgs((list) => [...list.slice(-40), { ...m, id: nextId.current++ }]);
 
-  const say = async (words: string) => {
-    if (mute || !words) return;
-    setTalking(true);
+  // one sentence after the other (a command can say something while it waits for your click, and again at the end)
+  const say = (words: string) => {
+    if (mute || !words) return Promise.resolve();
+    const turn = speech.current.turn;
+    const next = speech.current.chain.then(async () => {
+      if (turn !== speech.current.turn) return;
+      setTalking(true);
+      try { await speak(words); } finally { setTalking(false); }
+    });
+    speech.current.chain = next.catch(() => {});
+    return next;
+  };
+  const hush = () => { speech.current.turn++; stopSpeaking(); setTalking(false); };
+
+  const tell = (words: string) => { add({ who: "me", text: words }); say(words); };
+
+  // the sends a command is about: the one named, else those it can apply to
+  const lanesFor = (lane: Lane | null, fits: (j: NonNullable<Jobs[Lane]>) => boolean) =>
+    (["carriers", "customers"] as Lane[]).filter((l) => (!lane || l === lane) && jobsRef.current[l] && fits(jobsRef.current[l]!));
+
+  const doAction = async (a: ChomuAction): Promise<string | void> => {
     try {
-      await speak(words);
-    } finally { setTalking(false); }
+      if (a.do === "pause") {
+        const lanes = lanesFor(a.lane, (j) => j.running && !j.paused);
+        if (!lanes.length) return a.lane ? `The send to ${a.lane} is not sending right now.` : "Nothing is sending right now.";
+        for (const lane of lanes) setJobs((await post<{ jobs: Jobs }>("/api/pause", { lane })).jobs);
+        return `Paused the send to ${lanes.join(" and ")}. Nothing more goes out until you say "continue sending" or press Continue sending.`;
+      }
+      if (a.do === "continue") {
+        const lanes = lanesFor(a.lane, (j) => (j.running && j.paused) || (!j.running && j.resumable));
+        if (!lanes.length) return a.lane ? `There is nothing to continue for ${a.lane}.` : "There is no paused or unfinished send to continue.";
+        if (lanes.length > 1) return "Which send should I continue: carriers or customers?";
+        const lane = lanes[0], job = jobsRef.current[lane]!;
+        const left = job.running ? Math.max(0, job.total - job.sent - job.failed) : job.left || 0;
+        showTab("send");
+        tell(`Press "Continue sending" on the screen to carry on.`);
+        if (!(await confirm({ title: `Continue sending to ${lane}?`, yes: "Continue sending", no: "Not now",
+          text: `${fmt(left)} ${nounFor(job.audience || lane, left)} still to email, from ${job.from || st?.user?.email || "your mailbox"}. ` +
+            "Anyone already emailed is skipped. You can pause or stop it any time." }))) return "Okay, it stays paused.";
+        setJobs((await post<{ jobs: Jobs }>(job.running ? "/api/continue" : "/api/resume", { lane })).jobs);
+        return `Sending to ${lane} again.`;
+      }
+      if (a.do === "stop") {
+        const lanes = lanesFor(a.lane, (j) => j.running);
+        if (!lanes.length) return a.lane ? `The send to ${a.lane} is not running.` : "Nothing is sending right now.";
+        if (lanes.length > 1) return "Which send should I stop: carriers or customers? Or say \"pause\" to pause both.";
+        const lane = lanes[0];
+        showTab("send");
+        tell(`Press "Stop for good" on the screen to stop it, or "Keep it".`);
+        if (!(await confirm({ title: `Stop the send to ${lane}?`, yes: "Stop for good", no: "Keep it", danger: true,
+          text: "It ends for good. To carry on later, preview and send again (anyone already emailed is skipped).\n\n" +
+            "To take a break instead, use Pause." }))) return "Okay, it keeps going.";
+        await post("/api/stop", { lane });
+        return `Stopping the send to ${lane} after the current email.`;
+      }
+      if (a.do === "unsub") {
+        tell(`Press "Add it" on the screen to add ${a.email}.`);
+        if (!(await confirm({ title: `Add ${a.email} to the do-not-email list?`, yes: "Add it", no: "Not now",
+          text: "Carrier Mailer will never email this address again, in any send. You can take it off later on the " +
+            "Bounced & do-not-email page." }))) return "Okay, I didn't add it.";
+        const res = await post<{ added: string[] }>("/api/unsubscribes", { text: a.email });
+        return res.added.length ? `Added ${a.email} to the do-not-email list.` : `${a.email} was already on the do-not-email list.`;
+      }
+      if (a.do === "check_bounces") {
+        const res = await post<BadEmails>("/api/bad-emails/check");
+        setBad(res);
+        if (res.check.error) return res.check.error;
+        return `Done. ${fmt(res.rows.length)} bounced ${res.rows.length === 1 ? "address is" : "addresses are"} on the list.`;
+      }
+      if (a.do === "template") { openTemplate(a.name); return; }
+      return await runChomu(a, tell);
+    } catch (e) { return errorText(e); }
+  };
+
+  const google = async (question: string) => {
+    try { await post("/api/assistant/google", { text: question }); toast("Google opened in your browser."); } catch (e) { toast(errorText(e), true); }
   };
 
   const ask = async (question: string, spoken: boolean) => {
     question = question.trim();
     if (!question || busy) return;
-    stopSpeaking();
+    hush();
     setText("");
     add({ who: "you", text: question });
     setBusy(true);
     let r: AskReply;
     try {
-      r = await post<AskReply>("/api/assistant/ask", { text: question });
+      r = await post<AskReply>("/api/assistant/ask", { text: question, last: lastQuestion.current, spoken });
     } catch (e) {
       r = { say: errorText(e), kind: "problem" };
     } finally { setBusy(false); }
     if (r.kind === "quiet") return;
+    if (r.topic) lastQuestion.current = r.topic;
     if (r.go) showTab(r.go);
-    add({ who: "me", text: r.say, results: r.results, needKey: r.need_key === "tavily" });
-    await say(spokenPart(r));
+    add({ who: "me", text: r.say, results: r.results, needKey: r.need_key === "tavily",
+      question: r.kind === "search" ? question : undefined });
+    const talk = say(spokenPart(r));
+    if (r.action) {
+      const after = await doAction(r.action);
+      if (after) tell(after);
+    }
+    await talk;
+    await speech.current.chain;
     if (spoken && handsFree && openRef.current && r.kind !== "problem") startListening(true);
   };
 
   /** auto: started by "Keep talking" after an answer, so silence just ends it */
   const startListening = (auto = false) => {
-    stopSpeaking();
-    setTalking(false);
+    hush();
     if (!canListen()) { toast(MIC_PROBLEMS.unsupported, true); return; }
     setListening(true);
     setText("");
@@ -149,13 +235,13 @@ export default function Assistant() {
           <header className="flex items-start justify-between gap-3 border-b px-4 py-3">
             <div className="min-w-0">
               <h2 className="text-[15px] font-semibold">Chomu</h2>
-              <p className="text-[12px] text-muted-foreground">Your Carrier Mailer helper. Ask about any company. Type or talk.</p>
+              <p className="text-[12px] text-muted-foreground">Your Carrier Mailer helper. Ask about a company, or tell me what to do.</p>
             </div>
             <div className="flex shrink-0 gap-1">
               <Button type="button" variant="ghost" size="icon" aria-pressed={mute} id="assistantMute"
                 aria-label={mute ? "Answers are not read out. Click to hear them." : "Answers are read out. Click to stop that."}
                 title={mute ? "Read answers out loud" : "Don't read answers out loud"}
-                onClick={() => { const m = !mute; setMute(m); store("cm.assistant.mute", m); if (m) { stopSpeaking(); setTalking(false); } }}>
+                onClick={() => { const m = !mute; setMute(m); store("cm.assistant.mute", m); if (m) hush(); }}>
                 {mute ? <VolumeX /> : <Volume2 />}
               </Button>
               <Button type="button" variant="ghost" size="icon" aria-label="Close Chomu" onClick={() => setOpen(false)}><X /></Button>
@@ -168,6 +254,10 @@ export default function Assistant() {
                 <div className={cn("max-w-[88%] rounded-lg px-3 py-2 text-[13.5px] leading-relaxed break-words",
                   m.who === "you" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground")}>
                   <p className="whitespace-pre-wrap">{m.text}</p>
+                  {m.question && (
+                    <Button type="button" size="sm" variant="outline" className="mt-2 mr-2" onClick={() => google(m.question!)}>
+                      <Search />Search on Google</Button>
+                  )}
                   {m.needKey && (
                     <Button type="button" size="sm" variant="outline" className="mt-2"
                       onClick={() => { showTab("settings"); scrollToId("assistantSettings"); }}>Open Settings</Button>
@@ -197,7 +287,7 @@ export default function Assistant() {
           <footer className="space-y-2 border-t px-4 py-3">
             <form onSubmit={submit} className="flex items-center gap-2">
               <Input ref={box} id="assistantInput" value={text} maxLength={300} disabled={listening}
-                placeholder={listening ? "Listening… speak now" : "Ask about a company, or say \"help\""}
+                placeholder={listening ? "Listening… speak now" : "Ask, or tell me what to do (say \"help\")"}
                 aria-label="Your question" onChange={(e) => setText(e.target.value)} />
               <Button type="button" size="icon" id="assistantMic" variant={listening ? "destructive" : "outline"}
                 aria-pressed={listening} aria-label={listening ? "Stop listening" : "Talk: ask your question out loud"}
@@ -216,12 +306,13 @@ export default function Assistant() {
                 Keep talking (listen again after each answer)
               </label>
               {talking && (
-                <Button type="button" size="sm" variant="ghost" onClick={() => { stopSpeaking(); setTalking(false); }}>
+                <Button type="button" size="sm" variant="ghost" onClick={hush}>
                   <Square />Stop talking</Button>
               )}
             </div>
             <p className="text-[11px] leading-snug text-muted-foreground">
-              Chomu never sends emails. Web searches go to Tavily; when you talk, your voice goes to Microsoft's speech service.
+              Chomu never sends an email without your click in a box on the screen. Web searches go to Tavily; Google opens in
+              your browser; when you talk, your voice goes to Microsoft's speech service.
               {wakeOn && " While \"Answer when I say Chomu\" is on, the microphone stays on while Carrier Mailer is open, so Microsoft's speech service hears what is said near it; only sentences with his name are used."}
             </p>
           </footer>
@@ -233,6 +324,6 @@ export default function Assistant() {
 
 /** the answer to read out: the short answer only, not the list of sources */
 function spokenPart(r: AskReply) {
-  const t = r.say.replace(/https?:\/\/\S+/g, "").trim();
+  const t = (r.speak || r.say).replace(/https?:\/\/\S+/g, "").trim();
   return t.length > 600 ? t.slice(0, 600).replace(/[^.!?]*$/, "") || t.slice(0, 600) : t;
 }

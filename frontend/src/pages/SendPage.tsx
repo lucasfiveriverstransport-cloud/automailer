@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { useApp } from "../context";
 import { LANE_NAMES, api, errorText, fmt, label, lastValues, nounFor, plural, post, remember, remembered, uploadFile, when } from "../lib/api";
+import { chomuHandler, onChomu, runChomu, until, type ChomuAction, type ChomuHandler } from "../lib/chomu";
 import type { AppState, Attachment, Audience, Campaign, Count, Importance, Lane, PreviewData, SendRequest, TemplateInfo } from "../lib/types";
 import JobCard from "./JobCard";
 import PreviewCard from "./PreviewCard";
@@ -62,6 +63,16 @@ export default function SendPage() {
   const [hiddenJobs, setHiddenJobs] = useState<Partial<Record<Lane, string>>>({});
   const attachInput = useRef<HTMLInputElement>(null);
   const campaignsRef = useRef<Campaign[]>([]);                      // the same list, for the moment right after it was loaded
+  // Chomu's commands ("send the rate request to carriers in Houston"): he fills in this form, and the page then does the
+  // rest with its own Preview and Send, so the same checks and the same confirmation box apply as when you click
+  const [chomuJob, setChomuJob] = useState<{ a: SetupAction; done: (say: string) => void; tell: (t: string) => void; until: number } | null>(null);
+  const chomuNow = useRef<ChomuHandler | null>(null);
+  const chomuMine = useRef<ChomuHandler | null>(null);
+  useEffect(() => {
+    const fn: ChomuHandler = (a, tell) => chomuNow.current ? chomuNow.current(a, tell) : Promise.resolve();
+    chomuMine.current = fn;
+    return onChomu(["setup", "preview", "send", "test"], fn);
+  }, []);
 
   const templates = st ? st.templates : [];
   const ports = st ? st.ports : [];
@@ -196,8 +207,69 @@ export default function SendPage() {
     const data = await post<PreviewData>("/api/preview", req);
     setPreview({ data, req, n: Date.now() });
     window.scrollTo(0, 0);
+    return data;
   };
   const doPreview = () => previewOf(currentRequest());
+
+  // "send it" / "send me a test" with no preview open: make the preview, then hand over to its own buttons
+  const previewThen = async (a: ChomuAction, tell: (t: string) => void) => {
+    const data = await previewOf(currentRequest());
+    if (!(await until(() => chomuHandler(a.do) !== chomuMine.current))) return previewWords(data);
+    return runChomu(a, tell);
+  };
+  chomuNow.current = async (a, tell) => {
+    try {
+      if (a.do === "preview") return previewWords(preview ? preview.data : await doPreview());
+      if (a.do === "send" || a.do === "test") return await previewThen(a, tell);
+    } catch (e) { return `${errorText(e)} Tell me who should get it, like "send the rate request to carriers in Houston".`; }
+    if (a.do !== "setup") return;
+    return new Promise<string>((done) => {
+      setPreview(null);
+      (async () => {
+        await chooseAudience(a.audience);
+        if (a.template) setTemplate(a.template);
+        if (a.audience === "carriers" && a.port) setPort(a.port);
+        if (a.audience === "customers") setGroupsOn(new Set(a.groups || []));
+        if (a.last) { const last = lastValues(); setValues((v) => ({ ...v, ...last })); }
+        setChomuJob({ a, done, tell, until: Date.now() + 10000 });
+      })();
+    });
+  };
+
+  // the form is filled in once the port's services and the template's boxes have loaded: then preview, and maybe send
+  useEffect(() => {
+    if (!chomuJob) return undefined;
+    const { a, done, tell } = chomuJob;
+    const ready = audience === a.audience && (!a.template || template === a.template) && !!tplInfo && tplInfo.name === template
+      && (a.audience !== "carriers" || !a.port || (port === a.port && !!portInfo && portInfo.forPort === port))
+      && (a.audience !== "follow_up" || campaigns !== null);
+    if (!ready) {
+      const t = setTimeout(() => {
+        setChomuJob(null);
+        done("I couldn't finish setting that up. Have a look at the Send emails page.");
+      }, Math.max(0, chomuJob.until - Date.now()));
+      return () => clearTimeout(t);
+    }
+    setChomuJob(null);
+    if (a.audience === "carriers" && !a.port) { scrollToId("sendForm"); done(""); return undefined; }  // he asked which port
+    const missing = fields.filter((f) => !f.optional && !(values[f.name] || "").trim());
+    if (missing.length) {
+      scrollToId("fieldsBox");
+      setTimeout(() => document.querySelector<HTMLInputElement>(`[data-field="${missing[0].name}"]`)?.focus(), 400);
+      done(`Fill in the shipment details first: ${missing.map((f) => f.label).join(", ")}. Then say "Chomu, ${a.send ? "send it" : "preview"}", ` +
+        "or press Preview. Or say \"use the last shipment\" with your command.");
+      return undefined;
+    }
+    (async () => {
+      try {
+        const data = await previewOf(currentRequest());
+        if (!a.send) { done(previewWords(data)); return; }
+        if (!(await until(() => chomuHandler("send") !== chomuMine.current))) { done(previewWords(data)); return; }
+        done((await runChomu({ do: "send" }, tell)) || "");
+      } catch (e) { done(errorText(e)); }
+    })();
+    return undefined;
+  }, [chomuJob, audience, template, tplInfo, port, portInfo, campaigns, values]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addAttachments = guard(async (files: File[]) => {
     let list = attachments;
@@ -441,6 +513,16 @@ function ModeRow({ value, title, on, side, children }: { value: string; title: s
       {side}
     </div>
   );
+}
+
+type SetupAction = Extract<ChomuAction, { do: "setup" }>;
+
+/** what Chomu says about a preview */
+function previewWords(p: PreviewData) {
+  const who = nounFor(p.audience, p.to_send);
+  const head = p.to_send ? `${fmt(p.to_send)} ${who} would get it.` : "Nobody would get it right now.";
+  const problems = p.problems.length ? ` Before sending: ${p.problems.join(" ")}` : "";
+  return `${head}${problems} Nothing is sent yet.${p.to_send && !p.problems.length ? " Say \"Chomu, send it\" or press Send when you're ready." : ""}`;
 }
 
 function campaignDays(c: Campaign) {

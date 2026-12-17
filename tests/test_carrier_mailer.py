@@ -41,6 +41,8 @@ for place in (mailer.HERE, web_app.HERE, extract_emails.OUT_DIR, customers.DATA.
 outlook_graph.TOKEN_FILE = web_app.TOKEN_FILE = TMP / "token.json"
 assistant.KEYS_FILE = TMP / "assistant_keys.json"
 assert assistant.KEYS_FILE.parent == TMP
+OPENED = []  # Google pages Chomu would have opened: no browser window opens during the tests
+assistant.open_url = OPENED.append
 gmail_api.GOOGLE_TOKEN_FILE = TMP / "google_token.json"
 
 
@@ -451,10 +453,18 @@ class Page(Base):
         assistant.KEYS_FILE.unlink(missing_ok=True)
         status, out = self.ask("/api/assistant/ask", {"text": "open templates"})
         self.assertEqual((status, out["go"]), (200, "templates"))
-        status, out = self.ask("/api/assistant/ask", {"text": "send the email to all carriers"})
-        self.assertEqual((status, out["kind"]), (200, "refused"))
+        # a command only says what to do: the page does it, and the send still needs confirm_count from the box
+        status, out = self.ask("/api/assistant/ask", {"text": "send the rates email to carriers in Savannah"})
+        self.assertEqual((status, out["kind"], out.get("action", {}).get("do"), out.get("action", {}).get("port")),
+                         (200, "do", "setup", "Savannah, GA"), out)
+        for words in ("send it", "go ahead", "continue sending", "send me a test"):
+            self.assertEqual(self.ask("/api/assistant/ask", {"text": words})[1]["kind"], "do")
         self.assertFalse(self.job().get("running"))
         self.assertEqual(box.outbox, [])
+        OPENED.clear()
+        status, out = self.ask("/api/assistant/google", {"text": "ABC Trucking MC number"})
+        self.assertEqual((status, OPENED), (200, ["https://www.google.com/search?q=ABC+Trucking+MC+number"]))
+        self.assertEqual(self.ask("/api/assistant/google", {"text": ""})[0], 400)
         status, out = self.ask("/api/assistant/keys", {"tavily": "tvly-dev-abcdefghijklmnop1234"})
         self.assertEqual((status, out["assistant"]["tavily"]["end"]), (200, "1234"))
         self.assertNotIn("abcdefghijklmnop", json.dumps(self.ask("/api/state")[1]))
@@ -532,6 +542,12 @@ class Facts:
     def total(self):
         return mailer.list_info()["unique_emails"]
 
+    def groups(self):
+        return [{"name": "Companies", "count": 5}, {"name": "Importers", "count": 3}]
+
+    def templates(self):
+        return ["customer_follow_up", "customer_intro", "follow_up", "hot_load", "rate_request"]
+
 
 TAVILY_REPLY = json.dumps({
     "query": "q", "answer": "ABC Trucking is a carrier in Savannah, GA.",
@@ -549,6 +565,7 @@ class Assistant(Base):
         self.svc = FakeService()
         assistant.TAVILY_URL = self.svc.url + "/search"
         assistant._search_rate.times.clear()
+        assistant._google_rate.times.clear()
 
     def tearDown(self):
         self.svc.close()
@@ -588,8 +605,9 @@ class Assistant(Base):
         for status, words in ((401, "not accepted"), (432, "used up"), (429, "busy"), (500, "error 500")):
             with self.subTest(status):
                 self.svc.answers["/search"] = (status, "application/json", b'{"detail": {"error": "x"}}')
+                OPENED.clear()
                 r = assistant.answer("Who owns ABC Trucking?", Facts())
-                self.assertEqual(r["kind"], "problem")
+                self.assertEqual((r["kind"], len(OPENED)), ("google", 1))  # said, and Google opened instead
                 self.assertIn(words, r["say"])
 
     def test_a_redirect_cannot_carry_the_key_elsewhere(self):
@@ -598,7 +616,7 @@ class Assistant(Base):
             assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
             self.svc.answers["/search"] = (302, "text/plain", (other.url + "/steal").encode())
             r = assistant.answer("Who owns ABC Trucking?", Facts())
-            self.assertEqual(r["kind"], "problem")
+            self.assertEqual(r["kind"], "google")
             self.assertEqual(other.seen, [])
         finally:
             other.close()
@@ -610,15 +628,13 @@ class Assistant(Base):
         self.assertEqual(kinds.count("search"), assistant.SEARCHES_PER_MINUTE)
         self.assertEqual(len(self.svc.seen), assistant.SEARCHES_PER_MINUTE)
 
-    def test_commands_open_pages_and_read_numbers_but_never_send(self):
+    def test_commands_open_pages_and_read_numbers(self):
         cases = {
             "open the carrier list": ("go", "list"), "Please go to settings.": ("go", "settings"),
             "how many emails were sent today?": ("stats", None), "how many carriers in savannah": ("stats", None),
             "how many carriers are there": ("stats", None), "help": ("help", None), "hi": ("chat", None),
-            "stop": ("quiet", None),
-            "send the rate request to all carriers in Savannah": ("refused", "send"),
-            "email all carriers": ("refused", "send"), "pause the send": ("refused", "send"),
-            "stop the send": ("refused", "send"), "delete the carrier list": ("refused", None),
+            "stop": ("quiet", None), "hold on": ("quiet", None), "delete the carrier list": ("refused", None),
+            "remove abc@example.com": ("refused", None),
         }
         for q, (kind, go) in cases.items():
             with self.subTest(q):
@@ -629,15 +645,82 @@ class Assistant(Base):
         self.assertIn("Chomu", assistant.answer("what's your name?", Facts())["say"])
         self.assertIn("Chomu", assistant.answer("hi", Facts())["say"])
         self.assertEqual(assistant.answer("Chomu, open the carrier list", Facts()).get("go"), "list")
-        self.assertEqual(assistant.answer("Hey Chomu, send the email to all carriers", Facts())["kind"], "refused")
         self.assertIn("12 emails", assistant.answer("how many emails went out today", Facts())["say"])
         self.assertIn("12 carrier addresses", assistant.answer("how many carriers in Savannah", Facts())["say"])
         self.assertEqual(box.outbox, [])
         self.assertEqual(self.svc.seen, [])  # none of these went to the web
-        # questions that only look like commands go to the web search
+
+    def test_commands_become_actions_for_the_page(self):
+        def act(q):
+            r = assistant.answer(q, Facts())
+            self.assertEqual(r["kind"], "do", (q, r))
+            return {k: v for k, v in r["action"].items() if v not in (None, False)}
+        self.assertEqual(act("Chomu, send the rate request to carriers in Savannah now"),
+                         {"do": "setup", "audience": "carriers", "port": "Savannah, GA", "template": "rate_request", "send": True})
+        self.assertEqual(act("send rate request to Savannah carriers with the last shipment"),
+                         {"do": "setup", "audience": "carriers", "port": "Savannah, GA", "template": "rate_request", "send": True,
+                          "last": True})
+        self.assertEqual(act("prepare the hot load for carriers at the port of savannah"),
+                         {"do": "setup", "audience": "carriers", "port": "Savannah, GA", "template": "hot_load"})
+        self.assertEqual(act("email all customers"),
+                         {"do": "setup", "audience": "customers", "groups": ["Companies", "Importers"], "send": True})
+        self.assertEqual(act("send the customer intro to the Importers customers"),
+                         {"do": "setup", "audience": "customers", "groups": ["Importers"], "template": "customer_intro", "send": True})
+        self.assertEqual(act("follow up on the last send"), {"do": "setup", "audience": "follow_up", "send": True})
+        self.assertEqual(act("email all carriers"), {"do": "setup", "audience": "carriers"})  # and he asks which port
+        self.assertIn("Which port", assistant.answer("email all carriers", Facts())["say"])
+        for q, want in {"send it": {"do": "send"}, "go ahead": {"do": "send"}, "send me a test": {"do": "test"},
+                        "preview": {"do": "preview"}, "pause the send": {"do": "pause"},
+                        "pause the customers": {"do": "pause", "lane": "customers"}, "stop sending": {"do": "stop"},
+                        "stop the customer send": {"do": "stop", "lane": "customers"}, "continue sending": {"do": "continue"},
+                        "resume carriers": {"do": "continue", "lane": "carriers"},
+                        "add john at abc dot com to the do not email list": {"do": "unsub", "email": "john@abc.com"},
+                        "unsubscribe jim@xyz.example": {"do": "unsub", "email": "jim@xyz.example"},
+                        "check for bounces": {"do": "check_bounces"},
+                        "edit the rate request template": {"do": "template", "name": "rate_request"}}.items():
+            with self.subTest(q):
+                self.assertEqual(act(q), want)
+        # what it cannot match is said, not guessed
+        self.assertIn("couldn't find a port called mars", assistant.answer("send it to carriers in Mars", Facts())["say"])
+        self.assertIn("template called banana", assistant.answer("send the banana email to carriers in Savannah", Facts())["say"])
+        self.assertIn("customer group called abc logistics",
+                      assistant.answer("send email to customer ABC Logistics", Facts())["say"])  # never "all customers"
+        self.assertEqual(box.outbox, [])
+        self.assertEqual(self.svc.seen, [])
+
+    def test_google(self):
+        OPENED.clear()
+        for q, want in {"google ABC Trucking": "ABC+Trucking", "search google for XYZ Logistics MC number": "XYZ+Logistics+MC+number",
+                        "look up ABC Trucking on google": "ABC+Trucking", "Chomu, google it": "who+owns+ABC+Trucking"}.items():
+            with self.subTest(q):
+                r = assistant.answer(q, Facts(), last="who owns ABC Trucking")
+                self.assertEqual((r["kind"], r["google"]), ("google", "https://www.google.com/search?q=" + want))
+        self.assertEqual(len(OPENED), 4)
+        self.assertTrue(all(u.startswith("https://www.google.com/search?q=") for u in OPENED))
+        # with no Tavily key, company questions open Google instead
+        assistant.KEYS_FILE.unlink(missing_ok=True)
         for q in ("email address of XYZ Logistics", "what's the status of ABC Trucking's MC", "how many people work at XYZ Shipping"):
             with self.subTest(q):
-                self.assertEqual(assistant.answer(q, Facts()).get("need_key"), "tavily")
+                r = assistant.answer(q, Facts())
+                self.assertEqual((r["kind"], r.get("need_key")), ("google", "tavily"))
+        # a word or two heard by the microphone is chatter, not a search; typed, it is looked up
+        OPENED.clear()
+        self.assertEqual(assistant.answer("okay then", Facts(), spoken=True)["kind"], "chat")
+        self.assertEqual(OPENED, [])
+        self.assertEqual(assistant.answer("XYZ Shipping", Facts(), spoken=True)["kind"], "google")
+        self.assertEqual(assistant.answer("Zebra", Facts())["kind"], "google")
+        # a search that worked also offers Google
+        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
+        self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
+        r = assistant.answer("Who owns ABC Trucking?", Facts())
+        self.assertEqual((r["kind"], r["google"]), ("search", "https://www.google.com/search?q=Who+owns+ABC+Trucking"))
+        # never more than 10 Google pages a minute, and only Google
+        OPENED.clear()
+        assistant._google_rate.times.clear()
+        kinds = [assistant.answer(f"google company {i}", Facts())["kind"] for i in range(12)]
+        self.assertEqual((kinds.count("google"), kinds.count("problem"), len(OPENED)), (10, 2, 10))
+        with self.assertRaises(assistant.AssistantError):
+            assistant.google("x" * 400)
 
     def test_page_never_sees_the_keys(self):
         assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
