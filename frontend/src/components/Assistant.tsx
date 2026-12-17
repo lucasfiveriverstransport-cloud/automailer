@@ -1,20 +1,23 @@
-// The assistant: a round button at the bottom right of every page. Type or talk to it; it answers out loud,
-// searches the web for company information, opens pages and reads out numbers. It never sends, pauses or stops
-// emails (the program has no way for it to), so nothing can go out by accident.
+// Chomu, the assistant: a round button at the bottom right of every page. Type or talk to him (press the
+// microphone, or say "Chomu" when "Answer when I say Chomu" is on); he answers out loud, searches the web for company
+// information, opens pages and reads out numbers. He only ever speaks to answer you. He never sends, pauses or stops
+// emails (the program has no way for him to), so nothing can go out by accident.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { cn } from "cn";
 import { ArrowUp, ExternalLink, LoaderCircle, Mic, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useApp } from "../context";
 import { errorText, post } from "../lib/api";
 import type { AskReply, SearchResult } from "../lib/types";
-import { canListen, listen, speak, stopSpeaking } from "../lib/voice";
+import { canListen, listen, speak, startWake, stopSpeaking, stopWake } from "../lib/voice";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
 
 interface Message { id: number; who: "you" | "me"; text: string; results?: SearchResult[]; needKey?: boolean }
 
-const HELLO = "Hi! Ask me about any company, like \"Who owns ABC Trucking?\", or say \"help\" to hear what I can do.";
+const HELLO = "Hi! I'm Chomu. Ask me about any company, like \"Who owns ABC Trucking?\". Press the microphone to talk " +
+  "to me, or switch on \"Answer when I say Chomu\" below and just call my name.";
+const YES = ["Yes?", "I'm here!", "Yes, what can I do?", "Hi! What do you need?"];
 const stored = (k: string) => localStorage.getItem(k) === "1";
 const store = (k: string, on: boolean) => localStorage.setItem(k, on ? "1" : "0");
 
@@ -37,6 +40,8 @@ export default function Assistant() {
   const [talking, setTalking] = useState(false);
   const [handsFree, setHandsFree] = useState(() => stored("cm.assistant.handsfree"));
   const [mute, setMute] = useState(() => stored("cm.assistant.mute"));
+  const [wakeOn, setWakeOn] = useState(() => stored("cm.assistant.wake"));
+  const wakeHandler = useRef<(rest: string) => void>(() => {});
   const stopMic = useRef<(() => void) | null>(null);
   const userStopped = useRef(false);
   const openRef = useRef(open);
@@ -97,26 +102,55 @@ export default function Assistant() {
     });
   };
 
+  // "Chomu, …": open, and answer the rest; just "Chomu": say yes and listen for the question
+  wakeHandler.current = (rest: string) => {
+    if (busy || listening) return;
+    setOpen(true);
+    if (rest.replace(/[^a-z0-9]/gi, "").length >= 2) { ask(rest, true); return; }
+    const yes = YES[Math.floor(Math.random() * YES.length)];
+    add({ who: "me", text: yes });
+    say(yes).then(() => startListening(false));
+  };
+  useEffect(() => {
+    if (!wakeOn) return;
+    startWake({
+      onWake: (rest) => wakeHandler.current(rest),
+      onProblem: (problem) => {
+        setWakeOn(false);
+        store("cm.assistant.wake", false);
+        toast(`Chomu stopped listening for his name. ${MIC_PROBLEMS[problem] || "The microphone could not be used."}`, true);
+      },
+    });
+    return () => stopWake();
+  }, [wakeOn, toast]);
+  const switchWake = (on: boolean) => {
+    setWakeOn(on);
+    store("cm.assistant.wake", on);
+    if (on) toast("Chomu is listening for his name. Say \"Chomu\", then your question.");
+  };
+
   const submit = (e: FormEvent) => { e.preventDefault(); ask(text, false); };
   const toggleMic = () => { if (listening) { userStopped.current = true; stopMic.current?.(); } else startListening(false); };
 
   return (
     <>
       <button type="button" id="assistantButton" aria-expanded={open} aria-controls="assistantPanel"
-        aria-label={open ? "Close the assistant" : "Open the assistant: ask about a company, by typing or talking"}
+        aria-label={open ? "Close Chomu" : `Open Chomu, the assistant: ask about a company, by typing or talking${wakeOn ? ". He is listening for his name" : ""}`}
+        title={wakeOn ? "Chomu is listening for his name" : "Chomu, the assistant"}
         onClick={() => setOpen((o) => !o)}
         className="fixed right-5 bottom-5 z-40 grid size-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform outline-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50">
         {open ? <X className="size-6" /> : <Sparkles className="size-6" />}
+        {wakeOn && <span id="assistantWakeDot" aria-hidden className="absolute -top-0.5 -right-0.5 size-3.5 animate-pulse rounded-full border-2 border-card bg-emerald-500" />}
       </button>
 
       {open && (
-        <section id="assistantPanel" role="dialog" aria-label="Assistant"
+        <section id="assistantPanel" role="dialog" aria-label="Chomu, the assistant"
           onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
           className="animate-page-in fixed right-5 bottom-23 z-40 flex max-h-[min(640px,calc(100vh-7.5rem))] w-[400px] max-w-[calc(100vw-2.5rem)] flex-col rounded-xl border bg-card shadow-2xl">
           <header className="flex items-start justify-between gap-3 border-b px-4 py-3">
             <div className="min-w-0">
-              <h2 className="text-[15px] font-semibold">Assistant</h2>
-              <p className="text-[12px] text-muted-foreground">Ask about any company, or open a page. Type or talk.</p>
+              <h2 className="text-[15px] font-semibold">Chomu</h2>
+              <p className="text-[12px] text-muted-foreground">Your Carrier Mailer helper. Ask about any company. Type or talk.</p>
             </div>
             <div className="flex shrink-0 gap-1">
               <Button type="button" variant="ghost" size="icon" aria-pressed={mute} id="assistantMute"
@@ -125,7 +159,7 @@ export default function Assistant() {
                 onClick={() => { const m = !mute; setMute(m); store("cm.assistant.mute", m); if (m) { stopSpeaking(); setTalking(false); } }}>
                 {mute ? <VolumeX /> : <Volume2 />}
               </Button>
-              <Button type="button" variant="ghost" size="icon" aria-label="Close the assistant" onClick={() => setOpen(false)}><X /></Button>
+              <Button type="button" variant="ghost" size="icon" aria-label="Close Chomu" onClick={() => setOpen(false)}><X /></Button>
             </div>
           </header>
 
@@ -172,6 +206,10 @@ export default function Assistant() {
                 className={cn(listening && "animate-pulse")}><Mic /></Button>
               <Button type="submit" size="icon" aria-label="Ask" disabled={busy || !text.trim() || listening}><ArrowUp /></Button>
             </form>
+            <label className="flex items-center gap-2 text-[12px] font-medium">
+              <Switch checked={wakeOn} id="assistantWake" onCheckedChange={switchWake} />
+              Answer when I say "Chomu"
+            </label>
             <div className="flex items-center justify-between gap-3">
               <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
                 <Switch checked={handsFree} id="assistantHandsFree"
@@ -184,7 +222,8 @@ export default function Assistant() {
               )}
             </div>
             <p className="text-[11px] leading-snug text-muted-foreground">
-              It never sends emails. Web searches go to Tavily; when you talk, your voice goes to Microsoft's speech service.
+              Chomu never sends emails. Web searches go to Tavily; when you talk, your voice goes to Microsoft's speech service.
+              {wakeOn && " While \"Answer when I say Chomu\" is on, the microphone stays on while Carrier Mailer is open, so Microsoft's speech service hears what is said near it; only sentences with his name are used."}
             </p>
           </footer>
         </section>

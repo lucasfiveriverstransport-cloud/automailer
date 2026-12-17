@@ -1,4 +1,4 @@
-"""Carrier Mailer's assistant: answers what you type or say, searches the web (Tavily) and, if you add a key,
+"""Chomu, Carrier Mailer's assistant: answers what you type or say, searches the web (Tavily) and, if you add a key,
 talks with an ElevenLabs voice. Without that key the page uses the free natural voices built into Edge.
 
 It can open pages and read out numbers, but it can never send, pause, continue or stop emails: there is no code
@@ -154,7 +154,7 @@ def _call(service, url, body=None, headers=None, limit=MAX_REPLY_BYTES):
 def _http_problem(service, code):
     name = SERVICES[service]
     if code in (401, 403):
-        return f"Your {name} key was not accepted. Check it in Settings, under Assistant."
+        return f"Your {name} key was not accepted. Check it in Settings, under Chomu."
     if code in (402, 432, 433):
         what = "searches" if service == "tavily" else "voice letters"
         return f"Your {name} {what} for this month are used up. It starts again next month."
@@ -194,7 +194,7 @@ def search(question):
     q = clean_question(question)
     key = load_keys().get("tavily")
     if not key:
-        raise NeedsKey("To search the web I need your free Tavily key. Add it in Settings, under Assistant.")
+        raise NeedsKey("To search the web I need your free Tavily key. Add it in Settings, under Chomu.")
     if not _search_rate.take():
         raise AssistantError("That is a lot of searches in one minute. Wait a moment and ask again.")
     _, raw = _call("tavily", TAVILY_URL, {"query": q, "search_depth": "basic", "include_answer": "basic",
@@ -273,9 +273,11 @@ PAGES = {  # words you might use -> page
 PAGE_NAMES = {"send": "Send emails", "history": "History", "templates": "Templates & signature",
               "list": "Carrier list", "customers": "Customer list", "unsub": "Bounced & do-not-email",
               "settings": "Settings"}
-FILLER_RE = re.compile(r"^(?:(?:hey|ok|okay)\s+(?:assistant|carrier mailer)[,.]?\s*|please\s+|can you\s+|could you\s+"
+NAME = "Chomu"
+FILLER_RE = re.compile(r"^(?:(?:(?:hey|hi|hello|ok|okay|yo)\s+)?(?:assistant|carrier mailer|chomu)\b[,.!]?\s*|please\s+|can you\s+"
+                       r"|could you\s+"
                        r"|would you\s+|will you\s+|i want to\s+|i'd like to\s+|let's\s+)+", re.I)
-HELP = ("You can ask me about any company, and I'll search the web, for example: \"Who is the owner of ABC "
+HELP = ("I'm Chomu. Say \"Chomu\" and then your question, or press the microphone. You can ask me about any company, and I'll search the web, for example: \"Who is the owner of ABC "
         "Trucking?\" or \"What's the MC number of XYZ Logistics?\". I can also open a page, like \"open the "
         "carrier list\", and tell you how many emails went out today, how a send is going, or how many carriers "
         "a port has. I never send or stop emails myself: that stays on the buttons.")
@@ -317,10 +319,15 @@ def answer(text, facts):
     words = _norm(plain)
     if QUIET_RE.match(low):
         return {"say": "", "kind": "quiet"}
+    if not words:  # just "Chomu"
+        return {"say": "Yes? What would you like to know?", "kind": "chat"}
+    if re.search(r"\b(?:what(?:'s| is) your name|who are you|what are you|your name)\b", low):
+        return {"say": "I'm Chomu, your Carrier Mailer helper! Ask me about any company and I'll look it up for you.",
+                "kind": "chat"}
     if re.match(r"^(?:hi|hello|hey|hiya|good (?:morning|afternoon|evening))\b", low) and len(words) <= 4:
         name = facts.first_name()
-        return {"say": f"Hi{' ' + name if name else ''}! What would you like to know? You can ask me about any "
-                       "company.", "kind": "chat"}
+        return {"say": f"Hi{' ' + name if name else ''}! I'm Chomu. What would you like to know? You can ask me "
+                       "about any company.", "kind": "chat"}
     if re.match(r"^(?:thanks|thank you|thx|cheers|great thanks)\b", low) and len(words) <= 5:
         return {"say": "You're welcome. Just ask if you need anything else.", "kind": "chat"}
     if re.search(r"\b(?:help|what can you do|what can i (?:say|ask)|how do i use you)\b", low):

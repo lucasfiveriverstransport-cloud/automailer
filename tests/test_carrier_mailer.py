@@ -568,7 +568,7 @@ class Assistant(Base):
     def test_search_sends_the_key_only_in_its_header_and_cleans_what_comes_back(self):
         assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
         self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
-        r = assistant.answer("Who owns ABC Trucking?", Facts())
+        r = assistant.answer("Chomu, who owns ABC Trucking?", Facts())
         self.assertEqual(r["kind"], "search")
         self.assertEqual(r["say"], "ABC Trucking is a carrier in Savannah, GA.")
         self.assertEqual([x["url"] for x in r["results"]], ["https://www.abc-trucking.example/"])  # bad links dropped
@@ -578,7 +578,7 @@ class Assistant(Base):
         method, path, headers, body = self.svc.seen[-1]
         self.assertEqual(headers.get("Authorization"), "Bearer tvly-dev-abcdefghijklmnop1234")
         sent = json.loads(body)
-        self.assertEqual(sent["query"], "Who owns ABC Trucking")
+        self.assertEqual(sent["query"], "who owns ABC Trucking")  # "Chomu, " taken off
         self.assertNotIn("tvly", body.decode())
 
     def test_search_problems_are_said_in_plain_words(self):
@@ -623,6 +623,12 @@ class Assistant(Base):
             with self.subTest(q):
                 r = assistant.answer(q, Facts())
                 self.assertEqual((r["kind"], r.get("go")), (kind, go), r)
+        # calling him by his name
+        self.assertEqual(assistant.answer("Chomu", Facts())["kind"], "chat")
+        self.assertIn("Chomu", assistant.answer("what's your name?", Facts())["say"])
+        self.assertIn("Chomu", assistant.answer("hi", Facts())["say"])
+        self.assertEqual(assistant.answer("Chomu, open the carrier list", Facts()).get("go"), "list")
+        self.assertEqual(assistant.answer("Hey Chomu, send the email to all carriers", Facts())["kind"], "refused")
         self.assertIn("12 emails", assistant.answer("how many emails went out today", Facts())["say"])
         self.assertIn("12 carrier addresses", assistant.answer("how many carriers in Savannah", Facts())["say"])
         self.assertEqual(box.outbox, [])

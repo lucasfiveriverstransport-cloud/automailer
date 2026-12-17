@@ -35,7 +35,7 @@ A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
 | **Bounced & do-not-email** | The list of addresses that failed or bounced (taken off the carrier list automatically), **Put back** if one was a mistake; paste addresses that must never be emailed (unsubscribes) |
 | **Carrier list** | Drag in an Excel or CSV file of carriers, check what was found, then **add** it to your list or **replace** the list (addresses that failed or bounced before are left out). Add one carrier by hand, download the list to edit in Excel, undo the last change |
 | **Settings** | Choose Microsoft 365 or Google Workspace, its one-time app setup, sign in or out, daily limit, the assistant's keys and voice |
-| **Assistant** (round button, bottom right of every page) | Ask about any company by typing or talking; it searches the web and answers out loud. See **The assistant** below |
+| **Chomu, the assistant** (round button, bottom right of every page) | Ask about any company by typing or talking; he searches the web and answers out loud. See **Chomu, the assistant** below |
 
 The first time, the **Getting ready** box at the top lists what is still needed.
 The rest of this file covers the same setup in more detail, plus the command-line
@@ -53,7 +53,7 @@ version for people who prefer typing.
 | `web_app.py`, `ui\index.html` | The screen (a small local web server and its page). `ui\index.html` is built from `frontend\`: do not edit it by hand |
 | `frontend\` | The screen's source code (React and TypeScript). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
-| `assistant.py` | The assistant: web search (Tavily), the optional ElevenLabs voice, and simple spoken commands |
+| `assistant.py` | Chomu, the assistant: web search (Tavily), the optional ElevenLabs voice, and simple spoken commands |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |
@@ -123,30 +123,43 @@ To set it up on another computer after downloading the code:
    and sign in.
 3. **Templates & signature** page: set up **My signature** again.
 
-## The assistant
+## Chomu, the assistant
 
-The round button at the bottom right of every page. Type a question, or press the microphone and say it.
-It answers on screen and out loud.
+The round button at the bottom right of every page. Chomu only speaks to answer you; he never talks on his own.
+
+**Talking to Chomu:**
+
+1. Click the round button at the bottom right. Chomu's window opens.
+2. Press the **microphone** button next to the question box and ask, for example "Who owns ABC Trucking?".
+   The first time, Edge asks whether Carrier Mailer may use the microphone: choose **Allow**.
+3. He answers on screen and out loud. Or just type the question and press Enter.
+
+**Calling him by name:** switch on **Answer when I say "Chomu"** in his window. A green dot on the round button
+shows he is listening. Then say "Chomu, who owns ABC Trucking?", or just "Chomu", wait for "Yes?", and ask.
+If he does not answer to his name, **Settings > Chomu > Check he hears his name** shows what Edge heard, and
+**Answer to this too** teaches him that. While this is on, the microphone stays on whenever Carrier Mailer is open
+and Microsoft's speech service hears what is said near it (only sentences with his name are used), so switch it
+off when you don't need it.
 
 - **Ask about any company**: "Who owns ABC Trucking?", "What's the MC number of XYZ Logistics?", "Where is
   XYZ Logistics' office?" It searches the web and shows the answer with links to where it came from.
 - **Open a page**: "open the carrier list", "go to settings".
 - **Numbers from Carrier Mailer**: "how many emails went out today?", "how's the send going?", "how many
   carriers in Savannah?"
-- **Keep talking**: switch it on and it listens again after each answer, like a conversation. Say "stop" to end.
+- **Keep talking**: switch it on and he listens again after each answer, like a conversation. Say "stop" to end.
 
-It never sends, pauses, stops or deletes anything. Ask it to send and it opens the **Send emails** page, where
+He never sends, pauses, stops or deletes anything. Ask it to send and it opens the **Send emails** page, where
 sending stays behind Preview and the confirmation.
 
 **Setting it up (once, about 2 minutes):**
 
 1. Go to `app.tavily.com` and sign up (free, no credit card: 1,000 searches a month).
 2. Copy your API key from the dashboard (it starts with `tvly-`).
-3. In Carrier Mailer: **Settings > Assistant**, paste it into **Tavily key**, click **Save**.
+3. In Carrier Mailer: **Settings > Chomu**, paste it into **Tavily key**, click **Save**.
 4. The first time you press the microphone, Edge asks whether Carrier Mailer may use it: choose **Allow**.
 
-**The voice:** Edge's free "Natural" voices are used, and they sound like a person. Choose one and press **Try** under
-**Settings > Assistant**. An ElevenLabs voice is optional: sign up at `elevenlabs.io`, create an API key
+**The voice:** Chomu has a child's voice: Ana, one of Edge's free "Natural" voices, which sound like a real person.
+You can choose another voice and press **Try** under **Settings > Chomu**. An ElevenLabs voice is optional: sign up at `elevenlabs.io`, create an API key
 (Text to Speech, and reading Voices), paste it into **ElevenLabs key**, then choose **ElevenLabs** as the voice.
 Its free plan (about 10,000 letters a month) is for non-commercial use and asks you to credit ElevenLabs; for
 business use their cheapest paid plan includes a commercial licence.

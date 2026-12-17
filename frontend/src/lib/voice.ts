@@ -1,22 +1,32 @@
-// Talking and listening for the assistant.
-// Speaking: Edge's own "Natural" voices (free, no account), or ElevenLabs when you chose it in Settings and saved
-// its key. Listening: Edge's speech recognition, which sends what you say to Microsoft's speech service.
+// Talking and listening for Chomu, the assistant.
+// Speaking: Edge's own "Natural" voices (free, no account), a child's voice (Ana) unless you chose another, or
+// ElevenLabs when you chose it in Settings and saved its key. Listening: Edge's speech recognition, which sends what
+// you say to Microsoft's speech service. Chomu only ever speaks to answer you: nothing here talks on its own.
 import { errorText, post } from "./api";
+import { findWake, learnedNames } from "./wake";
 
-const VOICE_KEY = "cm.assistant.voice"; // "" = the best Edge voice, "elevenlabs", or one Edge voice's name
+const VOICE_KEY = "cm.assistant.voice"; // "" = Chomu's own voice, "elevenlabs", or one Edge voice's name
 export const ELEVEN = "elevenlabs";
 export const getVoiceChoice = () => localStorage.getItem(VOICE_KEY) || "";
 export const setVoiceChoice = (v: string) => localStorage.setItem(VOICE_KEY, v);
 
 const canSpeak = () => "speechSynthesis" in window;
 
-/** English voices of this browser, the natural-sounding ones first */
+const CHILD_RE = /\b(?:ana|maisie)\b/i; // Edge's two natural children's voices (American, British)
+
+/** English voices of this browser: the children's voices first, then the natural-sounding ones */
 export function browserVoices(): SpeechSynthesisVoice[] {
   if (!canSpeak()) return [];
-  const score = (v: SpeechSynthesisVoice) =>
+  const score = (v: SpeechSynthesisVoice) => (CHILD_RE.test(v.name) && /natural/i.test(v.name) ? 20 : 0) +
     (/natural/i.test(v.name) ? 10 : 0) + (/^en-us$/i.test(v.lang) ? 3 : 0) + (/online/i.test(v.name) ? 1 : 0);
   return speechSynthesis.getVoices().filter((v) => /^en(-|$)/i.test(v.lang))
     .sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
+}
+
+/** Chomu's own voice: Ana, a child's voice, when Edge has it */
+export function chomuVoice() {
+  const v = browserVoices()[0];
+  return v && CHILD_RE.test(v.name) ? v : undefined;
 }
 
 /** the browser lists its voices a moment after the page opens */
@@ -44,6 +54,15 @@ export async function speak(text: string, opts: { eleven: boolean; onFallback?: 
   const mine = turn;
   text = text.trim();
   if (!text) return;
+  pauseWake(); // so Chomu does not hear himself say his own name
+  try {
+    await speakNow(text, mine, opts);
+  } finally {
+    resumeWake();
+  }
+}
+
+async function speakNow(text: string, mine: number, opts: { eleven: boolean; onFallback?: (why: string) => void }) {
   if (opts.eleven && getVoiceChoice() === ELEVEN) {
     try {
       const r = await post<{ audio: string; type: string }>("/api/assistant/speak", { text });
@@ -82,6 +101,8 @@ async function speakWithBrowser(text: string, mine: number) {
   if (mine !== turn) return;
   const voices = browserVoices();
   const voice = voices.find((v) => v.name === getVoiceChoice()) || voices[0];
+  const child = !!voice && CHILD_RE.test(voice.name);
+  const own = !getVoiceChoice() || getVoiceChoice() === ELEVEN; // Chomu's own voice, not one you picked
   // Edge stops a long sentence after about 15 seconds, so it is said in short pieces
   const parts: string[] = [];
   for (const s of text.match(/[^.!?;:]+[.!?;:]*\s*/g) || [text]) {
@@ -95,6 +116,8 @@ async function speakWithBrowser(text: string, mine: number) {
     parts.forEach((p, i) => {
       const u = new SpeechSynthesisUtterance(p.trim());
       if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = "en-US";
+      if (own && !child) u.pitch = 1.35; // no child's voice on this computer: a younger-sounding grown-up one
+      u.rate = 1.02;
       if (i === parts.length - 1) u.onend = finish;
       u.onerror = finish; // stopped, or the voice is not available
       speechSynthesis.speak(u);
@@ -103,7 +126,7 @@ async function speakWithBrowser(text: string, mine: number) {
 }
 
 // ------------------------------------------------------------------ listening
-interface RecognitionResult { isFinal: boolean; 0: { transcript: string } }
+interface RecognitionResult { isFinal: boolean; length: number; [alt: number]: { transcript: string } }
 interface Recognition {
   lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number;
   start(): void; stop(): void; abort(): void;
@@ -124,6 +147,7 @@ export const canListen = () => !!Recognizer();
 export function listen(onText: (words: string) => void, onEnd: (said: string, problem?: string) => void) {
   const R = Recognizer();
   if (!R) { onEnd("", "unsupported"); return () => {}; }
+  pauseWake(); // one microphone listener at a time
   const rec = new R();
   rec.lang = "en-US";
   rec.interimResults = true;
@@ -140,7 +164,83 @@ export function listen(onText: (words: string) => void, onEnd: (said: string, pr
     onText((final + interim).trim());
   };
   rec.onerror = (e) => { problem = e.error; };
-  rec.onend = () => onEnd(said, problem === "aborted" ? undefined : problem);
-  try { rec.start(); } catch { onEnd("", "busy"); return () => {}; }
+  rec.onend = () => { resumeWake(); onEnd(said, problem === "aborted" ? undefined : problem); };
+  try { rec.start(); } catch { resumeWake(); onEnd("", "busy"); return () => {}; }
   return () => { try { rec.stop(); } catch { /* already stopped */ } };
+}
+
+// ------------------------------------------------------------------ waiting for "Chomu"
+// Only while you switched on "Answer when I say Chomu": the microphone stays on and Edge's speech service writes
+// down what it hears; everything without his name is thrown away at once, here in the page. Paused while Chomu
+// talks or listens to a question.
+interface WakeHandler { onWake: (rest: string) => void; onProblem: (problem: string) => void }
+let wake: WakeHandler | null = null;
+let wakeRec: Recognition | null = null;
+let paused = 0;
+let restartTimer = 0;
+let quickEnds = 0;
+const FATAL = new Set(["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"]);
+
+export function startWake(h: WakeHandler) {
+  wake = h;
+  quickEnds = 0;
+  if (!Recognizer()) { wake = null; h.onProblem("unsupported"); return; }
+  scheduleWake(0);
+}
+export function stopWake() {
+  wake = null;
+  clearTimeout(restartTimer);
+  dropWakeRec();
+}
+
+function dropWakeRec() {
+  const r = wakeRec;
+  wakeRec = null;
+  if (!r) return;
+  r.onresult = r.onerror = r.onend = null;
+  try { r.abort(); } catch { /* already stopped */ }
+}
+function pauseWake() { paused++; clearTimeout(restartTimer); dropWakeRec(); }
+function resumeWake() { paused = Math.max(0, paused - 1); if (!paused) scheduleWake(700); }
+function scheduleWake(ms: number) {
+  clearTimeout(restartTimer);
+  if (wake && !paused) restartTimer = window.setTimeout(runWake, ms);
+}
+
+function runWake() {
+  const R = Recognizer();
+  if (!wake || paused || wakeRec || !R) return;
+  const rec = new R();
+  wakeRec = rec;
+  rec.lang = "en-US";
+  rec.continuous = true;
+  rec.interimResults = false;
+  rec.maxAlternatives = 3;
+  const began = Date.now();
+  let problem = "";
+  rec.onresult = (e) => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (!r.isFinal) continue;
+      for (let a = 0; a < r.length; a++) {
+        const hit = findWake(r[a].transcript, learnedNames());
+        if (!hit || !wake) continue;
+        const h = wake;
+        dropWakeRec();
+        scheduleWake(1500); // if nothing follows (no reply to speak, no question to hear), keep waiting for his name
+        h.onWake(hit.rest);
+        return;
+      }
+    }
+  };
+  rec.onerror = (e) => { problem = e.error; };
+  rec.onend = () => {
+    if (wakeRec !== rec) return;
+    wakeRec = null;
+    if (FATAL.has(problem)) { const h = wake; stopWake(); h?.onProblem(problem); return; }
+    // Edge ends a long listen now and then: start again. If it keeps ending at once (no internet), wait longer.
+    quickEnds = Date.now() - began < 3000 ? quickEnds + 1 : 0;
+    scheduleWake(quickEnds ? Math.min(60000, 1000 * 2 ** quickEnds) : 250);
+  };
+  try { rec.start(); } catch { wakeRec = null; scheduleWake(2000); }
 }
