@@ -34,7 +34,8 @@ A plain step-by-step version for everyday users is in **`HOW TO START.txt`**.
 | **Customer list** | Drag in an Excel or CSV file of customers (messy is fine). Every sheet with email addresses becomes a group; tick the sheets to keep, rename them, then **add** or **replace**. Rows marked DND go on the do-not-email list. Add one customer by hand, download, undo |
 | **Bounced & do-not-email** | The list of addresses that failed or bounced (taken off the carrier list automatically), **Put back** if one was a mistake; paste addresses that must never be emailed (unsubscribes) |
 | **Carrier list** | Drag in an Excel or CSV file of carriers, check what was found, then **add** it to your list or **replace** the list (addresses that failed or bounced before are left out). Add one carrier by hand, download the list to edit in Excel, undo the last change |
-| **Settings** | Choose Microsoft 365 or Google Workspace, its one-time app setup, sign in or out, daily limit |
+| **Settings** | Choose Microsoft 365 or Google Workspace, its one-time app setup, sign in or out, daily limit, the assistant's keys and voice |
+| **Assistant** (round button, bottom right of every page) | Ask about any company by typing or talking; it searches the web and answers out loud. See **The assistant** below |
 
 The first time, the **Getting ready** box at the top lists what is still needed.
 The rest of this file covers the same setup in more detail, plus the command-line
@@ -52,6 +53,7 @@ version for people who prefer typing.
 | `web_app.py`, `ui\index.html` | The screen (a small local web server and its page). `ui\index.html` is built from `frontend\`: do not edit it by hand |
 | `frontend\` | The screen's source code (React and TypeScript). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
+| `assistant.py` | The assistant: web search (Tavily), the optional ElevenLabs voice, and simple spoken commands |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |
@@ -111,7 +113,8 @@ The GitHub copy has only the program. These stay private, listed in
 `bounce_check.json`, `customer_emails.csv`, `replies.json`, `settings.ini`
 (Microsoft and Google app codes), `signature.html`, `backup\`, files attached to templates,
 `unfinished_sends\`, `errors.log` and `customer_link.json` (where your linked customer
-Excel file is saved).
+Excel file is saved). The assistant's keys are not in the folder at all: they are kept in
+`%LOCALAPPDATA%\carrier-mailer\assistant_keys.json`, next to the sign-in file.
 
 To set it up on another computer after downloading the code:
 
@@ -119,6 +122,53 @@ To set it up on another computer after downloading the code:
 2. **Carrier list** page: add the carrier Excel or CSV file. **Settings** page: choose Microsoft or Google, paste its two codes,
    and sign in.
 3. **Templates & signature** page: set up **My signature** again.
+
+## The assistant
+
+The round button at the bottom right of every page. Type a question, or press the microphone and say it.
+It answers on screen and out loud.
+
+- **Ask about any company**: "Who owns ABC Trucking?", "What's the MC number of XYZ Logistics?", "Where is
+  XYZ Logistics' office?" It searches the web and shows the answer with links to where it came from.
+- **Open a page**: "open the carrier list", "go to settings".
+- **Numbers from Carrier Mailer**: "how many emails went out today?", "how's the send going?", "how many
+  carriers in Savannah?"
+- **Keep talking**: switch it on and it listens again after each answer, like a conversation. Say "stop" to end.
+
+It never sends, pauses, stops or deletes anything. Ask it to send and it opens the **Send emails** page, where
+sending stays behind Preview and the confirmation.
+
+**Setting it up (once, about 2 minutes):**
+
+1. Go to `app.tavily.com` and sign up (free, no credit card: 1,000 searches a month).
+2. Copy your API key from the dashboard (it starts with `tvly-`).
+3. In Carrier Mailer: **Settings > Assistant**, paste it into **Tavily key**, click **Save**.
+4. The first time you press the microphone, Edge asks whether Carrier Mailer may use it: choose **Allow**.
+
+**The voice:** Edge's free "Natural" voices are used, and they sound like a person. Choose one and press **Try** under
+**Settings > Assistant**. An ElevenLabs voice is optional: sign up at `elevenlabs.io`, create an API key
+(Text to Speech, and reading Voices), paste it into **ElevenLabs key**, then choose **ElevenLabs** as the voice.
+Its free plan (about 10,000 letters a month) is for non-commercial use and asks you to credit ElevenLabs; for
+business use their cheapest paid plan includes a commercial licence.
+
+**What leaves your computer:** your question goes to Tavily to be searched. When you talk, your voice goes to
+Microsoft's speech service (Edge's own) to be turned into words. With the ElevenLabs voice, the answer's text goes
+to ElevenLabs. Your lists, log and emails are never sent anywhere by the assistant.
+
+**How it is kept safe:**
+
+- The keys are saved outside the Carrier Mailer folder, so they are never copied with it or uploaded to GitHub.
+  The page is only ever told whether a key is saved and its last 4 letters, and a saved key is never shown again.
+- Only this computer can use it: the same protection as the rest of the screen (a private code on every request,
+  and only `localhost` addresses accepted).
+- Keys are sent only to `api.tavily.com` and `api.elevenlabs.io`, and if either one tries to redirect the request
+  somewhere else, it is stopped, so a key cannot be passed on.
+- At most 20 searches and 30 spoken answers a minute, so a stuck microphone cannot use up the free searches.
+- Text from the web is cleaned before it is shown: hidden characters are removed, and only normal `http`/`https`
+  links are kept. It is shown as plain text, never run as code.
+
+Web answers come from websites and can be wrong or out of date: check anything important (MC numbers, insurance)
+at the source, such as FMCSA.
 
 ## Carrier list files
 

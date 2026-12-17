@@ -26,6 +26,7 @@ shutil.copy2(SRC / "ui" / "index.html", TMP / "ui" / "index.html")
 sys.path.insert(0, str(TMP))
 sys.dont_write_bytecode = True
 
+import assistant  # noqa: E402
 import customer_link  # noqa: E402
 import customers  # noqa: E402
 import extract_emails  # noqa: E402
@@ -38,6 +39,8 @@ import web_app  # noqa: E402
 for place in (mailer.HERE, web_app.HERE, extract_emails.OUT_DIR, customers.DATA.parent, customer_link.HERE):
     assert Path(place).resolve() == TMP, f"not a test copy: {place}"
 outlook_graph.TOKEN_FILE = web_app.TOKEN_FILE = TMP / "token.json"
+assistant.KEYS_FILE = TMP / "assistant_keys.json"
+assert assistant.KEYS_FILE.parent == TMP
 gmail_api.GOOGLE_TOKEN_FILE = TMP / "google_token.json"
 
 
@@ -442,6 +445,219 @@ class Page(Base):
         self.assertTrue(until(lambda: not self.job()["running"]))
         self.assertEqual(Counter(box.people()), Counter(e for e in ALL[:8] if e != ALL[3]))
         self.assertFalse(self.job()["resumable"])
+
+
+    def test_asking_through_the_page(self):
+        assistant.KEYS_FILE.unlink(missing_ok=True)
+        status, out = self.ask("/api/assistant/ask", {"text": "open templates"})
+        self.assertEqual((status, out["go"]), (200, "templates"))
+        status, out = self.ask("/api/assistant/ask", {"text": "send the email to all carriers"})
+        self.assertEqual((status, out["kind"]), (200, "refused"))
+        self.assertFalse(self.job().get("running"))
+        self.assertEqual(box.outbox, [])
+        status, out = self.ask("/api/assistant/keys", {"tavily": "tvly-dev-abcdefghijklmnop1234"})
+        self.assertEqual((status, out["assistant"]["tavily"]["end"]), (200, "1234"))
+        self.assertNotIn("abcdefghijklmnop", json.dumps(self.ask("/api/state")[1]))
+        self.assertEqual(self.ask("/api/assistant/ask", {"text": "x" * 400})[1]["kind"], "problem")
+        self.assertEqual(self.ask("/api/assistant/speak", {"text": "hi"})[0], 400)  # no ElevenLabs key
+        self.assertEqual(self.ask("/api/assistant/ask", {"text": "open templates"}, key="wrong")[0], 403)
+
+    def test_page_may_play_sound_it_made_but_nothing_else(self):
+        c = http.client.HTTPConnection(self.host, timeout=20)
+        c.request("GET", "/", headers={"Host": self.host})
+        csp = c.getresponse().getheader("Content-Security-Policy")
+        c.close()
+        self.assertIn("media-src blob:", csp)
+        self.assertIn("connect-src 'self'", csp)
+
+
+class FakeService:
+    """Stands in for Tavily or ElevenLabs on this computer. answers: {path start: (status, content type, body)}.
+    seen: [(method, path, headers, body)]."""
+    def __init__(self):
+        import http.server
+        svc = self
+        self.answers, self.seen = {}, []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def handle_one(self, method):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n) if n else b""
+                svc.seen.append((method, self.path, dict(self.headers), body))
+                status, ctype, data = next((v for k, v in svc.answers.items() if self.path.startswith(k)),
+                                           (404, "application/json", b"{}"))
+                self.send_response(status)
+                if status in (301, 302):
+                    self.send_header("Location", data.decode())
+                    data = b""
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self.handle_one("GET")
+
+            def do_POST(self):
+                self.handle_one("POST")
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Facts:
+    def first_name(self):
+        return "Sam"
+
+    def today(self):
+        return 12, 300
+
+    def jobs(self):
+        return {}
+
+    def ports(self):
+        return mailer.port_counts(mailer.load_rows())
+
+    def total(self):
+        return mailer.list_info()["unique_emails"]
+
+
+TAVILY_REPLY = json.dumps({
+    "query": "q", "answer": "ABC Trucking is a carrier in Savannah, GA.",
+    "results": [
+        {"title": "ABC Trucking - Home", "url": "https://www.abc-trucking.example/", "content": "Drayage ‮ and OTR. " * 60},
+        {"title": "Bad link", "url": "javascript:alert(1)", "content": "x"},
+        {"title": "No scheme", "url": "abc.example/x", "content": "y"},
+    ]}).encode()
+
+
+class Assistant(Base):
+    def setUp(self):
+        super().setUp()
+        assistant.KEYS_FILE.unlink(missing_ok=True)
+        self.svc = FakeService()
+        assistant.TAVILY_URL = self.svc.url + "/search"
+        assistant.ELEVEN_URL = self.svc.url
+        assistant._search_rate.times.clear()
+        assistant._speech_rate.times.clear()
+
+    def tearDown(self):
+        self.svc.close()
+
+    def test_keys_are_kept_apart_and_never_given_back(self):
+        out = assistant.save_keys({"tavily": " tvly-dev-abcdefghijklmnop1234 "})
+        self.assertEqual(out["tavily"], {"saved": True, "end": "1234"})
+        self.assertEqual(out["elevenlabs"], {"saved": False, "end": ""})
+        self.assertEqual(assistant.load_keys()["tavily"], "tvly-dev-abcdefghijklmnop1234")
+        self.assertNotEqual(assistant.KEYS_FILE.parent, Path(web_app.__file__).parent / "templates")
+        for bad in ("tvly-abc def ghi jkl mno pqr", "short", "tvly-abcdefghijklmnop\r\nX-Evil: 1", 42):
+            with self.subTest(bad), self.assertRaises(assistant.AssistantError):
+                assistant.save_keys({"tavily": bad})
+        self.assertEqual(assistant.load_keys()["tavily"], "tvly-dev-abcdefghijklmnop1234")  # a bad one changes nothing
+        assistant.save_keys({"tavily": ""})
+        self.assertNotIn("tavily", assistant.load_keys())
+
+    def test_search_sends_the_key_only_in_its_header_and_cleans_what_comes_back(self):
+        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
+        self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
+        r = assistant.answer("Who owns ABC Trucking?", Facts())
+        self.assertEqual(r["kind"], "search")
+        self.assertEqual(r["say"], "ABC Trucking is a carrier in Savannah, GA.")
+        self.assertEqual([x["url"] for x in r["results"]], ["https://www.abc-trucking.example/"])  # bad links dropped
+        self.assertEqual(r["results"][0]["site"], "abc-trucking.example")
+        self.assertLessEqual(len(r["results"][0]["text"]), 400)
+        self.assertNotIn("‮", r["results"][0]["text"])
+        method, path, headers, body = self.svc.seen[-1]
+        self.assertEqual(headers.get("Authorization"), "Bearer tvly-dev-abcdefghijklmnop1234")
+        sent = json.loads(body)
+        self.assertEqual(sent["query"], "Who owns ABC Trucking")
+        self.assertNotIn("tvly", body.decode())
+
+    def test_search_problems_are_said_in_plain_words(self):
+        self.assertEqual(assistant.answer("Who owns ABC Trucking?", Facts())["need_key"], "tavily")  # no key yet
+        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
+        for status, words in ((401, "not accepted"), (432, "used up"), (429, "busy"), (500, "error 500")):
+            with self.subTest(status):
+                self.svc.answers["/search"] = (status, "application/json", b'{"detail": {"error": "x"}}')
+                r = assistant.answer("Who owns ABC Trucking?", Facts())
+                self.assertEqual(r["kind"], "problem")
+                self.assertIn(words, r["say"])
+
+    def test_a_redirect_cannot_carry_the_key_elsewhere(self):
+        other = FakeService()
+        try:
+            assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
+            self.svc.answers["/search"] = (302, "text/plain", (other.url + "/steal").encode())
+            r = assistant.answer("Who owns ABC Trucking?", Facts())
+            self.assertEqual(r["kind"], "problem")
+            self.assertEqual(other.seen, [])
+        finally:
+            other.close()
+
+    def test_too_many_searches_in_a_minute(self):
+        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
+        self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
+        kinds = [assistant.answer(f"Who owns company {i}?", Facts())["kind"] for i in range(assistant.SEARCHES_PER_MINUTE + 2)]
+        self.assertEqual(kinds.count("search"), assistant.SEARCHES_PER_MINUTE)
+        self.assertEqual(len(self.svc.seen), assistant.SEARCHES_PER_MINUTE)
+
+    def test_commands_open_pages_and_read_numbers_but_never_send(self):
+        cases = {
+            "open the carrier list": ("go", "list"), "Please go to settings.": ("go", "settings"),
+            "how many emails were sent today?": ("stats", None), "how many carriers in savannah": ("stats", None),
+            "how many carriers are there": ("stats", None), "help": ("help", None), "hi": ("chat", None),
+            "stop": ("quiet", None),
+            "send the rate request to all carriers in Savannah": ("refused", "send"),
+            "email all carriers": ("refused", "send"), "pause the send": ("refused", "send"),
+            "stop the send": ("refused", "send"), "delete the carrier list": ("refused", None),
+        }
+        for q, (kind, go) in cases.items():
+            with self.subTest(q):
+                r = assistant.answer(q, Facts())
+                self.assertEqual((r["kind"], r.get("go")), (kind, go), r)
+        self.assertIn("12 emails", assistant.answer("how many emails went out today", Facts())["say"])
+        self.assertIn("12 carrier addresses", assistant.answer("how many carriers in Savannah", Facts())["say"])
+        self.assertEqual(box.outbox, [])
+        self.assertEqual(self.svc.seen, [])  # none of these went to the web
+        # questions that only look like commands go to the web search
+        for q in ("email address of XYZ Logistics", "what's the status of ABC Trucking's MC", "how many people work at XYZ Shipping"):
+            with self.subTest(q):
+                self.assertEqual(assistant.answer(q, Facts()).get("need_key"), "tavily")
+
+    def test_elevenlabs_voice(self):
+        with self.assertRaises(assistant.NeedsKey):
+            assistant.speak("Hello")
+        assistant.save_keys({"elevenlabs": "sk_abcdefghijklmnopqrstuvwx"})
+        self.svc.answers["/v2/voices"] = (200, "application/json",
+                                          json.dumps({"voices": [{"voice_id": "../../etc"}, {"voice_id": "Voice1234567"}]}).encode())
+        self.svc.answers["/v1/text-to-speech/"] = (200, "audio/mpeg", b"ID3fakeaudio")
+        import base64
+        self.assertEqual(base64.b64decode(assistant.speak("Hello there. " * 200)), b"ID3fakeaudio")
+        self.assertEqual(assistant.load_keys()["voice_id"], "Voice1234567")
+        method, path, headers, body = self.svc.seen[-1]
+        self.assertTrue(path.startswith("/v1/text-to-speech/Voice1234567?"))
+        self.assertEqual({k.lower(): v for k, v in headers.items()}.get("xi-api-key"), "sk_abcdefghijklmnopqrstuvwx")
+        self.assertLessEqual(len(json.loads(body)["text"]), assistant.MAX_SPOKEN)
+        self.svc.answers["/v1/text-to-speech/"] = (401, "application/json", b"{}")
+        with self.assertRaisesRegex(assistant.AssistantError, "not accepted"):
+            assistant.speak("Hello")
+        self.svc.answers["/v1/text-to-speech/"] = (200, "text/html", b"<html>")
+        with self.assertRaisesRegex(assistant.AssistantError, "did not send back sound"):
+            assistant.speak("Hello")
+
+    def test_page_never_sees_the_keys(self):
+        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234", "elevenlabs": "sk_abcdefghijklmnopqrstuvwx"})
+        state = web_app.api_state(None, {}, None)
+        self.assertEqual(state["assistant"]["tavily"], {"saved": True, "end": "1234"})
+        self.assertNotIn("abcdefghijklmnop", json.dumps(state))
 
 
 def tearDownModule():

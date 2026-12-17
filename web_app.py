@@ -24,6 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import assistant  # noqa: E402
 import customer_link  # noqa: E402
 import customers  # noqa: E402
 import extract_emails  # noqa: E402
@@ -33,7 +34,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "15"
+APP_VERSION = "16"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -43,7 +44,7 @@ MAX_UPLOAD = 30 * 1024 * 1024
 RAW_BODY_PATHS = {"/api/list/upload", "/api/customers/upload", "/api/attachment", "/api/template-file"}
 MAX_KEPT_ATTACHMENTS = 40
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
-       "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "img-src data:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 CHECK_MINUTES = 20  # how often failed sends and bounces are checked while the program is open
 # Two sends can run at the same time: one to carriers and one to customers (a follow-up goes with
 # the people it is for). Each has its own progress and Pause/Continue/Stop buttons; today's limit is shared.
@@ -505,6 +506,7 @@ def api_state(h, q, b):
         "can_undo_customers": customers.latest_backup() is not None,
         "customer_link": customer_link.status(),
         "replies_checked": App.checked_ok if mail_reader_ok(s) else "",
+        "assistant": assistant.keys_public(),
     }
     if out["user"]:
         out["can_read_mail"] = mailer.make_client(s).can_read_mail()
@@ -1135,6 +1137,38 @@ def api_attachment_remove(h, q, b):
     return {"ok": True}
 
 
+class _Facts:
+    """What the assistant may read out loud. Reading only: nothing here can send, pause or stop a send."""
+    def first_name(self):
+        who = App.who or {}
+        first = (who.get("name") or "").split(" ")[0]
+        return first if len(first) > 1 and first.isalpha() else ""
+
+    def today(self):
+        return mailer.sent_today(), mailer.load_settings()["daily_cap"]
+
+    def jobs(self):
+        return jobs_public()
+
+    def ports(self):
+        return mailer.port_counts(mailer.load_rows())
+
+    def total(self):
+        return mailer.list_info()["unique_emails"]
+
+
+def api_assistant_ask(h, q, b):
+    return assistant.answer(b.get("text"), _Facts())
+
+
+def api_assistant_speak(h, q, b):
+    return {"audio": assistant.speak(b.get("text")), "type": "audio/mpeg"}
+
+
+def api_assistant_keys(h, q, b):
+    return {"assistant": assistant.save_keys({k: b[k] for k in ("tavily", "elevenlabs") if k in b})}
+
+
 ROUTES = {
     ("GET", "/api/state"): api_state,
     ("GET", "/api/services"): api_services,
@@ -1184,6 +1218,9 @@ ROUTES = {
     ("GET", "/api/campaigns"): api_campaigns,
     ("POST", "/api/attachment"): api_attachment,
     ("POST", "/api/attachment/remove"): api_attachment_remove,
+    ("POST", "/api/assistant/ask"): api_assistant_ask,
+    ("POST", "/api/assistant/speak"): api_assistant_speak,
+    ("POST", "/api/assistant/keys"): api_assistant_keys,
 }
 
 

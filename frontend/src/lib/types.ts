@@ -41,6 +41,7 @@ export interface AppState {
   can_undo_list: boolean; services_all: string[];
   customers: { unique_emails: number; groups: number; updated: string } | null; customer_groups: Count[];
   customers_error: string; can_undo_customers: boolean; customer_link: CustomerLink | null; replies_checked: string;
+  assistant: AssistantKeys;
 }
 
 export interface TemplateInfo {
@@ -90,4 +91,12 @@ export interface CustomerSheet {
 export interface CustomerCheckData {
   id: string; filename: string; current: number; sheets: CustomerSheet[]; skipped: string[];
   link_choices?: { sheet: string; group?: string; on?: boolean }[]; link_add_dnd?: boolean;
+}
+
+/** whether each assistant key is saved, and its last 4 letters (the key itself never comes to the page) */
+export interface AssistantKeys { tavily: { saved: boolean; end: string }; elevenlabs: { saved: boolean; end: string } }
+export interface SearchResult { title: string; url: string; site: string; text: string }
+export interface AskReply {
+  say: string; kind: "chat" | "help" | "go" | "stats" | "search" | "refused" | "problem" | "quiet";
+  go?: TabName; answer?: string; results?: SearchResult[]; need_key?: "tavily";
 }

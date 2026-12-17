@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import { cn } from "cn";
 import { Check, LogIn, LogOut } from "lucide-react";
+import AssistantSettings from "../components/AssistantSettings";
 import { BusyButton, Hint, More, Notice, PageHeader, Panel, Prose, SwitchRow, TextField } from "../components/shared";
 import { Button } from "../components/ui/button";
 import { useApp } from "../context";
@@ -18,7 +19,7 @@ export default function SettingsPage() {
   const [dirty, setDirty] = useState(false);
   // the boxes follow the saved settings until you type in one
   useEffect(() => { if (st && !dirty) setForm(st.settings); }, [st, dirty]);
-  const head = <PageHeader title="Settings" sub="Your mailbox, sign-in and sending limits." />;
+  const head = <PageHeader title="Settings" sub="Your mailbox, sign-in, sending limits and the assistant." />;
   if (!st || !form) return head;
 
   const g = st.provider === "google", name = st.provider_name;
@@ -114,6 +115,8 @@ export default function SettingsPage() {
           {high && <Notice kind="warn" className="mt-4">{`${fmt(form.daily_cap)} a day is a lot for one mailbox: ${name} may block it from sending.`}</Notice>}
           <BusyButton className="mt-5" busyText="Saving…" onClick={save}>Save limits</BusyButton>
         </Panel>
+
+        <AssistantSettings />
 
         <Panel title="Small print under every email" sub="Helps your emails reach the Inbox, and US law asks for both.">
           <SwitchRow id="optOutLine" title="Opt-out line" checked={form.opt_out_line} onChange={(on) => { setForm({ ...form, opt_out_line: on }); setDirty(true); }}

@@ -3,6 +3,7 @@ import { toast as popup } from "sonner";
 import { AppContext, type AppShared, type Signal } from "./context";
 import { APP_VERSION, LANE_NAMES, api, errorText, fmt, onConnection, post, runningLanes, type Connection } from "./lib/api";
 import type { AppState, BadEmails, Job, Jobs, TabName } from "./lib/types";
+import Assistant from "./components/Assistant";
 import { ConfirmHost } from "./components/confirm";
 import { Notice } from "./components/shared";
 import SetupChecklist from "./components/SetupChecklist";
@@ -213,6 +214,7 @@ export default function App() {
           </main>
         </div>
         <ConfirmHost />
+        {st && <Assistant />}
         <Toaster position="top-center" closeButton visibleToasts={4} />
       </TooltipProvider>
     </AppContext.Provider>
