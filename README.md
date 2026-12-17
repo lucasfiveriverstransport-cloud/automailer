@@ -54,6 +54,7 @@ version for people who prefer typing.
 | `frontend\` | The screen's source code (React and TypeScript). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
 | `assistant.py` | Chomu, the assistant: web search (Tavily), Google, and spoken commands (carried out by the page, `frontend/src/lib/chomu.ts`) |
+| `chomu_lang.py` | Chomu in Hindi and Punjabi: understands both (and Hinglish) and translates his replies |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |
@@ -143,6 +144,15 @@ If he does not answer to his name, **Settings > Chomu > Check he hears his name*
 **Answer to this too** teaches him that. While this is on, the microphone stays on whenever Carrier Mailer is open
 and Microsoft's speech service hears what is said near it (only sentences with his name are used), so switch it
 off when you don't need it.
+
+**Hindi and Punjabi.** Pick **Language** in his window (or in **Settings > Chomu**): English, हिंदी or ਪੰਜਾਬੀ. He then
+listens in that language (English words mixed in are understood too), answers to "चोमू" / "ਚੋਮੂ", and replies in it:
+"चोमू, सवाना के कैरियर्स को रेट रिक्वेस्ट भेजो", "आज कितने ईमेल गए", "ਸੈਂਡ ਰੋਕ ਦਿਓ", "ਅੱਜ ਕਿੰਨੀਆਂ ਈਮੇਲਾਂ ਗਈਆਂ".
+You can also say "speak Hindi", "पंजाबी में बात करो" or "English में बात करो". Port, group and template names are
+matched by how they sound, and only when one clearly fits; otherwise he asks, as in English. He speaks Hindi with
+Edge's free Hindi voice (Swara, or Madhur in Settings); Edge has no Punjabi voice, so Punjabi is read by the Hindi
+voice. Answers found on the web stay in the language the web gives them. Every command keeps the same on-screen
+confirmation as in English (`chomu_lang.py` turns Hindi and Punjabi into the English commands).
 
 - **Ask about any company**: "Who owns ABC Trucking?", "What's the MC number of XYZ Logistics?", "Where is
   XYZ Logistics' office?" It searches the web and shows the answer with links to where it came from.

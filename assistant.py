@@ -22,6 +22,7 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 
+import chomu_lang
 import mailer
 
 KEYS_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "carrier-mailer" / "assistant_keys.json"
@@ -268,17 +269,39 @@ def _count_words(n, one, many):
     return f"{n:,} {one if n == 1 else many}"
 
 
-def answer(text, facts, last="", spoken=False):
+def answer(text, facts, last="", spoken=False, lang="en"):
     """What to say back, and maybe something for the page to do: {"say", "kind", "speak"?, "go"?, "action"?,
-    "answer"?, "results"?, "google"?, "need_key"?}. kind "do" carries an action for the page to carry out with its
-    own buttons and confirmations (nothing here sends). last: the question before, for "google it". spoken: heard
-    through the microphone, where a word or two is usually chatter rather than something to look up.
+    "answer"?, "results"?, "google"?, "need_key"?, "lang"}. kind "do" carries an action for the page to carry out
+    with its own buttons and confirmations (nothing here sends). last: the question before, for "google it".
+    spoken: heard through the microphone, where a word or two is usually chatter rather than something to look up.
+    lang: the language Chomu speaks, "en", "hi" (Hindi) or "pa" (Punjabi); Hindi or Punjabi words are understood
+    whatever it is, and the reply comes in the language you used.
     facts: an object with first_name(), today() -> (sent, cap), jobs() -> {lane: job}, ports() -> [{name, count}],
     total() -> carrier addresses, groups() -> [{name, count}], templates() -> [names]."""
+    lang = lang if lang in chomu_lang.LANGS else "en"
     try:
         q = clean_question(text)
     except AssistantError as e:
-        return {"say": str(e), "kind": "problem"}
+        return chomu_lang.translate_reply({"say": str(e), "kind": "problem"}, chomu_lang.reply_language(str(text or ""), lang))
+    reply_lang = chomu_lang.reply_language(q, lang)
+    switch = chomu_lang.language_switch(q)
+    if switch:
+        return chomu_lang.translate_reply({"say": chomu_lang.SWITCHED[switch], "kind": "do",
+                                           "action": {"do": "language", "lang": switch}}, switch)
+    if reply_lang == "en" and not chomu_lang.has_indic(q):  # English, or Hindi typed in English letters
+        english = chomu_lang.to_english(q, facts) if chomu_lang.ROMAN_HINT_RE.search(q) else None
+        return {**_answer(english or q, facts, last, spoken and not english), "lang": "en"}
+    english = chomu_lang.to_english(q, facts) if chomu_lang.worth_translating(q) else None
+    if english is not None:
+        r = _answer(english or "chomu", facts, last, False)
+    elif chomu_lang.has_indic(q):  # not a command: a question to look up, in the words you used
+        r = _look_up(q, spoken and len(q.split()) < 2)
+    else:
+        r = _answer(q, facts, last, spoken)
+    return chomu_lang.translate_reply(r, reply_lang)
+
+
+def _answer(q, facts, last, spoken):
     plain = FILLER_RE.sub("", q.strip().rstrip("?!.").strip())
     low = plain.lower()
     words = _norm(plain)
@@ -323,7 +346,12 @@ def answer(text, facts, last="", spoken=False):
         if tab:
             return {"say": f"Here's the {PAGE_NAMES[tab]} page.", "kind": "go", "go": tab}
 
-    if spoken and len(words) < 3 and not LOOKUP_RE.search(low):  # "okay then", "yes": not something to look up
+    return _look_up(plain, spoken and len(words) < 3 and not LOOKUP_RE.search(low))
+
+
+def _look_up(plain, chatter=False):
+    """A question for the web search; chatter: heard by the microphone, and too short to be one."""
+    if chatter:  # "okay then", "yes": not something to look up
         return {"say": "Sorry, I didn't get that. Ask about a company, or say \"help\" to hear what I can do.", "kind": "chat"}
     try:
         found = search(plain)

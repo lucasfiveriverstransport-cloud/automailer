@@ -1,5 +1,6 @@
 // Chomu's commands reach the pages through here, so each one is carried out by the page's own code: the same
 // checks, and the same "Are you sure?" boxes as when you click. Chomu himself has no way to send an email.
+import type { Lang } from "./lang";
 import type { Audience, Lane } from "./types";
 
 export type ChomuAction =
@@ -10,7 +11,8 @@ export type ChomuAction =
   | { do: "add_carrier"; email: string; port: string }
   | { do: "add_customer"; email: string; group: string }
   | { do: "check_bounces" }
-  | { do: "template"; name: string };
+  | { do: "template"; name: string }
+  | { do: "language"; lang: Lang };
 
 /** tell: says something while the command is still going (e.g. before a confirmation box). Returns what to say at the end. */
 export type ChomuHandler = (a: ChomuAction, tell: (text: string) => void) => Promise<string | void>;

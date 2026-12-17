@@ -27,6 +27,7 @@ sys.path.insert(0, str(TMP))
 sys.dont_write_bytecode = True
 
 import assistant  # noqa: E402
+import chomu_lang  # noqa: E402
 import customer_link  # noqa: E402
 import customers  # noqa: E402
 import extract_emails  # noqa: E402
@@ -692,6 +693,71 @@ class Assistant(Base):
                       assistant.answer("send email to customer ABC Logistics", Facts())["say"])  # never "all customers"
         self.assertEqual(box.outbox, [])
         self.assertEqual(self.svc.seen, [])
+
+    def test_hindi_and_punjabi(self):
+        def act(q, lang="hi"):
+            r = assistant.answer(q, Facts(), spoken=True, lang=lang)
+            self.assertEqual(r["kind"], "do", (q, r))
+            return {k: v for k, v in r["action"].items() if v not in (None, False)}
+        rates = {"do": "setup", "audience": "carriers", "port": "Savannah, GA", "template": "rate_request", "send": True}
+        for q, lang in (("चोमू, सवाना के कैरियर्स को रेट रिक्वेस्ट भेजो", "hi"), ("सेंड द रेट रिक्वेस्ट टू कैरियर्स इन सवाना", "hi"),
+                        ("savannah ke carriers ko rate request bhejo", "hi"), ("ਸਵਾਨਾ ਦੇ ਕੈਰੀਅਰਾਂ ਨੂੰ ਰੇਟ ਰਿਕਵੈਸਟ ਭੇਜੋ", "pa"),
+                        ("सवाना के कैरियर्स को रेट रिक्वेस्ट भेजो", "en")):
+            with self.subTest(q):
+                self.assertEqual(act(q, lang), rates)
+        for q, want in {"भेज दो": {"do": "send"}, "सेंड रोक दो": {"do": "pause"}, "ਸੈਂਡ ਰੋਕ ਦਿਓ": {"do": "pause"},
+                        "कस्टमर्स की सेंड जारी रखो": {"do": "continue", "lane": "customers"}, "ਸੈਂਡ ਜਾਰੀ ਰੱਖੋ": {"do": "continue"},
+                        "सेंड बंद करो": {"do": "stop"}, "मुझे टेस्ट भेजो": {"do": "test"}, "ਮੈਨੂੰ ਟੈਸਟ ਭੇਜੋ": {"do": "test"},
+                        "बाउंस चेक करो": {"do": "check_bounces"}, "पिछली सेंड का फॉलो अप भेजो": {"do": "setup", "audience": "follow_up", "send": True},
+                        "john at abc dot com को डू नॉट ईमेल लिस्ट में डालो": {"do": "unsub", "email": "john@abc.com"},
+                        "कैरियर john@abc.com को सवाना में जोड़ो": {"do": "add_carrier", "email": "john@abc.com", "port": "Savannah, GA"},
+                        "सभी कस्टमर्स को ईमेल भेजो": {"do": "setup", "audience": "customers", "groups": ["Companies", "Importers"], "send": True},
+                        "इंपोर्टर्स के कस्टमर्स को कस्टमर इंट्रो भेजो":
+                            {"do": "setup", "audience": "customers", "groups": ["Importers"], "template": "customer_intro", "send": True},
+                        "कस्टमर्स को कस्टमर फॉलो अप भेजो":
+                            {"do": "setup", "audience": "customers", "groups": ["Companies", "Importers"], "template": "customer_follow_up",
+                             "send": True},
+                        "पंजाबी में बात करो": {"do": "language", "lang": "pa"}, "ਹਿੰਦੀ ਵਿੱਚ ਗੱਲ ਕਰੋ": {"do": "language", "lang": "hi"},
+                        "speak English": {"do": "language", "lang": "en"}}.items():
+            with self.subTest(q):
+                self.assertEqual(act(q, "pa" if re.search("[\u0a00-\u0a7f]", q) else "hi"), want)
+        self.assertEqual(act("speak hindi", "en"), {"do": "language", "lang": "hi"})
+        # replies come in the language used
+        r = assistant.answer("चोमू आज कितने ईमेल गए", Facts(), spoken=True, lang="hi")
+        self.assertEqual((r["say"], r["lang"]), ("आज 12 ईमेल गए, आपकी रोज़ की सीमा 300 है।", "hi"))
+        r = assistant.answer("ਅੱਜ ਕਿੰਨੀਆਂ ਈਮੇਲਾਂ ਗਈਆਂ", Facts(), spoken=True, lang="pa")
+        self.assertEqual((r["say"], r["lang"]), ("ਅੱਜ 12 ਈਮੇਲਾਂ ਗਈਆਂ, ਤੁਹਾਡੀ ਰੋਜ਼ ਦੀ ਹੱਦ 300 ਹੈ।", "pa"))
+        self.assertEqual(assistant.answer("आज कितने ईमेल गए", Facts(), lang="en")["lang"], "hi")  # typed in Hindi: Hindi
+        self.assertEqual(assistant.answer("aaj kitne email gaye", Facts(), lang="en")["say"], "12 emails went out today, out of your daily limit of 300.")
+        # a name that is not on the lists is said back, never guessed
+        r = assistant.answer("मार्स के कैरियर्स को रेट रिक्वेस्ट भेजो", Facts(), lang="hi")
+        self.assertEqual(r["kind"], "chat")
+        self.assertIn("मार्स नाम का कोई पोर्ट नहीं मिला", r["say"])
+        # every sentence of his own comes translated
+        for q in ("Chomu", "help", "what's your name", "hi", "thanks", "send it", "send me a test", "preview", "pause the send",
+                  "stop sending", "continue sending", "check for bounces", "open the carrier list", "follow up on the last send",
+                  "send the rate request to carriers in Savannah", "email all customers", "email all carriers",
+                  "add carrier john at abc dot com to savannah", "how many carriers in Savannah", "how many carriers",
+                  "how many emails went out today", "how's the send going", "send it to carriers in Mars", "delete everything",
+                  "edit the rate request template", "google ABC Trucking"):
+            for lang in ("hi", "pa"):
+                with self.subTest(q, lang=lang):
+                    r = assistant.answer(q, Facts(), lang=lang)
+                    self.assertEqual(r["lang"], lang)
+                    self.assertTrue(chomu_lang.has_indic(r["say"]), r["say"])
+                    if lang == "pa":
+                        self.assertRegex(r["say"], "[\u0a00-\u0a7f]")
+        # a question in Hindi is looked up in the words used; the web's answer stays as the web gave it
+        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
+        self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
+        r = assistant.answer("ABC ट्रकिंग का मालिक कौन है", Facts(), spoken=True, lang="hi")
+        self.assertEqual((r["kind"], r["say"]), ("search", "ABC Trucking is a carrier in Savannah, GA."))
+        self.assertEqual(json.loads(self.svc.seen[-1][3])["query"], "ABC ट्रकिंग का मालिक कौन है")
+        OPENED.clear()
+        self.assertEqual(assistant.answer("गूगल पर ABC Trucking", Facts(), lang="hi")["kind"], "google")
+        self.assertTrue(OPENED[-1].endswith("ABC+Trucking"), OPENED)
+        self.assertEqual(chomu_lang.gurmukhi_to_devanagari("ਚੋਮੂ, ਰੱਖੋ"), "चोमू, रख्खो")
+        self.assertEqual(box.outbox, [])
 
     def test_google(self):
         OPENED.clear()

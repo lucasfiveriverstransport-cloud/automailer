@@ -108,4 +108,6 @@ export interface AskReply {
   topic?: string;
   /** a command for the page to carry out with its own buttons (see lib/chomu.ts) */
   action?: ChomuAction;
+  /** the language of the reply: English, Hindi or Punjabi */
+  lang?: "en" | "hi" | "pa";
 }

@@ -1,11 +1,13 @@
-// Settings > Chomu: the web search key (Tavily), which of Edge's free voices he uses, and teaching him how Edge
-// writes his name when you say it. The key is saved by the program outside its folder; the page only ever learns
+// Settings > Chomu: the web search key (Tavily), which of Edge's free voices he uses (English, and Hindi for Hindi and
+// Punjabi), his language, and teaching him how Edge writes his name when you say it. The key is saved by the program outside its folder; the page only ever learns
 // whether it is saved and its last 4 letters.
 import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import { useApp } from "../context";
 import { post } from "../lib/api";
-import { browserVoices, canListen, chomuVoice, getVoiceChoice, listen, onVoicesChanged, setVoiceChoice, speak } from "../lib/voice";
+import { getLang, LANGS, onLangChange, setLang, type Lang } from "../lib/lang";
+import { browserVoices, canListen, chomuVoice, getHindiVoiceChoice, getVoiceChoice, hindiVoices, listen, onVoicesChanged,
+  setHindiVoiceChoice, setVoiceChoice, speak, voiceLabel } from "../lib/voice";
 import { findWake, forgetNames, learnedNames, learnName } from "../lib/wake";
 import { BusyButton, Field, Hint, More, Panel, Prose } from "./shared";
 import { Button } from "./ui/button";
@@ -15,14 +17,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 type KeyName = "tavily";
 const AUTO = "auto"; // Chomu's own voice: a child's voice when Edge has one
 const TRY = "Hi! I'm Chomu, your Carrier Mailer helper. Ask me about any company, and I'll look it up for you!";
+const TRY_HI = "नमस्ते! मैं चोमू हूँ, आपका Carrier Mailer सहायक। किसी भी कंपनी के बारे में पूछिए!";
+const TRY_PA = "ਸਤ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਚੋਮੂ ਹਾਂ, ਤੁਹਾਡਾ Carrier Mailer ਸਹਾਇਕ। ਕਿਸੇ ਵੀ ਕੰਪਨੀ ਬਾਰੇ ਪੁੱਛੋ!";
 
 export default function AssistantSettings() {
   const { st } = useApp();
   const [voices, setVoices] = useState(browserVoices);
   const [voice, setVoice] = useState(() => getVoiceChoice() || AUTO);
-  useEffect(() => onVoicesChanged(() => setVoices(browserVoices())), []);
+  const [hindi, setHindi] = useState(hindiVoices);
+  const [hindiVoice, setHindiVoice] = useState(() => getHindiVoiceChoice() || AUTO);
+  const [lang, setLangNow] = useState<Lang>(getLang);
+  useEffect(() => onVoicesChanged(() => { setVoices(browserVoices()); setHindi(hindiVoices()); }), []);
+  useEffect(() => onLangChange(() => setLangNow(getLang())), []); // changed in Chomu's window, or by voice
   if (!st) return null;
   const choose = (v: string) => { setVoice(v); setVoiceChoice(v === AUTO ? "" : v); };
+  const chooseHindi = (v: string) => { setHindiVoice(v); setHindiVoiceChoice(v === AUTO ? "" : v); };
   const kid = chomuVoice();
 
   return (
@@ -47,6 +56,31 @@ export default function AssistantSettings() {
                 </SelectContent>
               </Select>
               <Button type="button" variant="outline" onClick={() => speak(TRY)}>
+                <Play />Try</Button>
+            </div>
+          )}
+        </Field>
+        <Field title="Chomu's language" hint={"What he listens for and speaks. Hindi and Punjabi also catch English words mixed in. " +
+          "Chomu's window has the same choice, and you can say \"speak Hindi\", \"पंजाबी में बात करो\" or \"English में बात करो\"."}>
+          {(id) => (
+            <Select value={lang} onValueChange={(v) => setLang(v as Lang)}>
+              <SelectTrigger id={id}><SelectValue /></SelectTrigger>
+              <SelectContent>{LANGS.map((l) => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
+            </Select>
+          )}
+        </Field>
+        <Field title="Hindi and Punjabi voice" hint={hindi.length ? "Free voices built into Edge. Edge has no Punjabi voice, so Punjabi is read by the Hindi voice."
+          : "Edge's Hindi voices are not available here (they need the internet)."}>
+          {(id) => (
+            <div className="flex gap-2">
+              <Select value={hindiVoice} onValueChange={chooseHindi}>
+                <SelectTrigger id={id} className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={AUTO}>Chomu's own Hindi voice ({hindi[0] ? voiceLabel(hindi[0].name) : "Swara"}, free)</SelectItem>
+                  {hindi.map((v) => <SelectItem key={v.name} value={v.name}>{voiceLabel(v.name)} ({v.lang})</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Button type="button" variant="outline" onClick={() => speak(lang === "pa" ? TRY_PA : TRY_HI)}>
                 <Play />Try</Button>
             </div>
           )}

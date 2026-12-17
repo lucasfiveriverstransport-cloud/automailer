@@ -11,6 +11,7 @@ import { ArrowUp, ExternalLink, LoaderCircle, Mic, Search, Sparkles, Square, Vol
 import { useApp } from "../context";
 import { errorText, fmt, nounFor, post } from "../lib/api";
 import { runChomu, type ChomuAction } from "../lib/chomu";
+import { getLang, HELLO_IN, LANGS, letterCount, onLangChange, setLang, tr, YES, type Lang } from "../lib/lang";
 import type { AskReply, BadEmails, Jobs, Lane, SearchResult } from "../lib/types";
 import { ask as confirm } from "./confirm";
 import { canListen, listen, speak, startWake, stopSpeaking, stopWake } from "../lib/voice";
@@ -23,7 +24,10 @@ interface Message { id: number; who: "you" | "me"; text: string; results?: Searc
 const HELLO = "Hi! I'm Chomu. Ask me about any company, like \"Who owns ABC Trucking?\", or say \"google ABC Trucking\". " +
   "I can also do things for you, like \"send the rate request to carriers in Houston\" or \"pause the send\": " +
   "before any email goes out, you press the button on the screen. Say \"help\" for more.";
-const YES = ["Yes?", "I'm here!", "Yes, what can I do?", "Hi! What do you need?"];
+const hello = (l: Lang) => (l === "en" ? HELLO : HELLO_IN[l]);
+const LANG_SET: Record<Lang, string> = { en: "Okay, I'll speak English now. Say \"Chomu\" and what you need.",
+  hi: "ठीक है, अब मैं हिंदी में बात करूँगा। \"चोमू\" बोलिए और अपना काम बताइए।",
+  pa: "ਠੀਕ ਹੈ, ਹੁਣ ਮੈਂ ਪੰਜਾਬੀ ਵਿੱਚ ਗੱਲ ਕਰਾਂਗਾ। \"ਚੋਮੂ\" ਬੋਲੋ ਤੇ ਆਪਣਾ ਕੰਮ ਦੱਸੋ।" };
 const stored = (k: string) => localStorage.getItem(k) === "1";
 const store = (k: string, on: boolean) => localStorage.setItem(k, on ? "1" : "0");
 
@@ -50,12 +54,18 @@ const MIC_PROBLEMS: Record<string, string> = {
   network: "Listening needs the internet, and it cannot be reached right now. You can still type.",
   unsupported: "This window cannot listen. Open Carrier Mailer from its desktop icon (it uses Microsoft Edge), or type your question.",
   busy: "The microphone is busy. Try again in a moment.",
+  "language-not-supported": "Edge's speech service cannot listen in this language here. Choose another language in Chomu's window.",
 };
 
 export default function Assistant() {
   const { showTab, scrollToId, toast, jobs, setJobs, st, openTemplate, setBad, bump, refresh } = useApp();
   const [open, setOpen] = useState(false);
-  const [msgs, setMsgs] = useState<Message[]>([{ id: 0, who: "me", text: HELLO }]);
+  const [lang, setLangNow] = useState<Lang>(getLang);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const changeLang = (l: Lang) => { langRef.current = l; setLangNow(l); setLang(l); };
+  useEffect(() => onLangChange(() => { langRef.current = getLang(); setLangNow(getLang()); }), []); // chosen in Settings
+  const [msgs, setMsgs] = useState<Message[]>(() => [{ id: 0, who: "me", text: hello(getLang()) }]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
@@ -110,7 +120,10 @@ export default function Assistant() {
   };
   const hush = () => { speech.current.turn++; stopSpeaking(); setTalking(false); };
 
-  const tell = (words: string) => { add({ who: "me", text: words }); setBubble({ mode: "reply", text: words }); say(words); };
+  const tell = (english: string) => {
+    const words = tr(english, langRef.current); // the page's own sentences, in Chomu's language
+    add({ who: "me", text: words }); setBubble({ mode: "reply", text: words }); say(words);
+  };
 
   // the sends a command is about: the one named, else those it can apply to
   const lanesFor = (lane: Lane | null, fits: (j: NonNullable<Jobs[Lane]>) => boolean) =>
@@ -179,6 +192,7 @@ export default function Assistant() {
         return `Done. ${fmt(res.rows.length)} bounced ${res.rows.length === 1 ? "address is" : "addresses are"} on the list.`;
       }
       if (a.do === "template") { openTemplate(a.name); return; }
+      if (a.do === "language") { changeLang(a.lang); return; }
       return await runChomu(a, tell);
     } catch (e) { return errorText(e); }
   };
@@ -197,7 +211,7 @@ export default function Assistant() {
     setBusy(true);
     let r: AskReply;
     try {
-      r = await post<AskReply>("/api/assistant/ask", { text: question, last: lastQuestion.current, spoken });
+      r = await post<AskReply>("/api/assistant/ask", { text: question, last: lastQuestion.current, spoken, lang: langRef.current });
     } catch (e) {
       r = { say: errorText(e), kind: "problem" };
     } finally { setBusy(false); }
@@ -239,8 +253,9 @@ export default function Assistant() {
   // the bubble above his button shows what he heard and his answer.
   wakeHandler.current = (rest: string) => {
     if (busy || listening) return;
-    if (rest.replace(/[^a-z0-9]/gi, "").length >= 2) { ask(rest, true); return; }
-    const yes = YES[Math.floor(Math.random() * YES.length)];
+    if (letterCount(rest) >= 2) { ask(rest, true); return; }
+    const yeses = YES[langRef.current];
+    const yes = yeses[Math.floor(Math.random() * yeses.length)];
     add({ who: "me", text: yes });
     setBubble({ mode: "reply", text: yes });
     say(yes).then(() => startListening(false));
@@ -256,7 +271,7 @@ export default function Assistant() {
       },
     });
     return () => stopWake();
-  }, [wakeOn, toast]);
+  }, [wakeOn, lang, toast]); // a new language: listen again, in that language
   const switchWake = (on: boolean) => {
     setWakeOn(on);
     store("cm.assistant.wake", on);
@@ -370,10 +385,21 @@ export default function Assistant() {
                 className={cn(listening && "animate-pulse")}><Mic /></Button>
               <Button type="submit" size="icon" aria-label="Ask" disabled={busy || !text.trim() || listening}><ArrowUp /></Button>
             </form>
-            <label className="flex items-center gap-2 text-[12px] font-medium">
-              <Switch checked={wakeOn} id="assistantWake" onCheckedChange={switchWake} />
-              Answer when I say "Chomu"
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-[12px] font-medium">
+                <Switch checked={wakeOn} id="assistantWake" onCheckedChange={switchWake} />
+                Answer when I say "Chomu"
+              </label>
+              <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                Language
+                <select id="assistantLang" value={lang} aria-label="Chomu's language: what he listens for and speaks"
+                  title={LANGS.find((l) => l.id === lang)?.hint}
+                  onChange={(e) => { const l = e.target.value as Lang; changeLang(l); hush(); tell(LANG_SET[l]); }}
+                  className="h-7 rounded-md border bg-card px-1.5 text-[12px] text-foreground">
+                  {LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </select>
+              </label>
+            </div>
             <div className="flex items-center justify-between gap-3">
               <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
                 <Switch checked={handsFree} id="assistantHandsFree"

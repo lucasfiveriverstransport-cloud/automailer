@@ -1,12 +1,18 @@
 // Hearing Chomu's name. Speech recognition writes an unusual name in many ways ("Chomu", "Cho Mu", "Chomo",
-// "Show Moo", "Shamu"…), so those all count, plus any way of writing it that you taught it in Settings.
+// "Show Moo", "Shamu"…; in Hindi "चोमू", "चौमू", "चमू"; in Punjabi "ਚੋਮੂ"…), so those all count, plus any way of writing
+// it that you taught it in Settings.
 // No imports, so it can be checked on its own.
 
 // ch/sh/j + o/u/a (+w) + optional space or dash + m + oo/ou/ew/u/o. Not "show me", "show more" or "chum".
-const NAME_RE = /(?:^|[^a-z])((?:ch|sh|j)[aou]{1,2}w?[ -]?m(?:oo|ou|ew|ue|u|o)h?)(?![a-z])/i;
+const NAME_RE = /(?:^|[^a-z\u0900-\u097f\u0a00-\u0a7f])((?:ch|sh|j)[aou]{1,2}w?[ -]?m(?:oo|ou|ew|ue|u|o)h?)(?![a-z])/i;
+// The same in Hindi letters: च/छ/श/ज with o/au/u/oo (च and छ also without), then म (once or twice) with oo/u/o
+const HINDI_NAME_RE = /(?:^|[^\u0900-\u097f])((?:[चछशज][ोौॉुू]|[चछ])\s?(?:म्)?म[ूुो]ं?)(?![\u0900-\u097f])/;
+// ...and in Punjabi letters
+const PUNJABI_NAME_RE = /(?:^|[^\u0a00-\u0a7f])((?:[ਚਛਜ][ੋੌੁੂ]|(?:ਸ਼|ਸ\u0a3c)[ੋੌੁੂ]|[ਚਛ])\s?ੱ?ਮ[ੂੁੋ]ੰ?)(?![\u0a00-\u0a7f])/;
 const LEARNED_KEY = "cm.assistant.wakeWords";
+const LETTER = "a-z\u0900-\u097f\u0a00-\u0a7f";
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z' \u0900-\u097f\u0a00-\u0a7f]+/g, " ").replace(/\s+/g, " ").trim();
 
 export function learnedNames(): string[] {
   try {
@@ -25,15 +31,17 @@ export const forgetNames = () => localStorage.removeItem(LEARNED_KEY);
 /** If the name was said, what came after it ("" if nothing); otherwise null. */
 export function findWake(text: string, learned: string[] = []): { rest: string } | null {
   let end = -1;
-  const m = NAME_RE.exec(text);
-  if (m) end = m.index + m[0].length;
+  for (const re of [NAME_RE, HINDI_NAME_RE, PUNJABI_NAME_RE]) {
+    const m = re.exec(text);
+    if (m && (end < 0 || m.index + m[0].length < end)) end = m.index + m[0].length;
+  }
   const low = text.toLowerCase();
   for (const w of learned) {
     if (!w) continue;
-    const re = new RegExp(`(?:^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[^a-z]+")}(?![a-z])`);
+    const re = new RegExp(`(?:^|[^${LETTER}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, `[^${LETTER}]+`)}(?![${LETTER}])`);
     const hit = re.exec(low);
     if (hit && (end < 0 || hit.index + hit[0].length < end)) end = hit.index + hit[0].length;
   }
   if (end < 0) return null;
-  return { rest: text.slice(end).replace(/^[\s,.!?:;-]+/, "").trim() };
+  return { rest: text.slice(end).replace(/^[\s,.!?:;।-]+/, "").replace(/^(?:जी|ਜੀ)(?=\s|$)[\s,।]*/, "").trim() };
 }

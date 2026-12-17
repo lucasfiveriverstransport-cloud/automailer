@@ -1,7 +1,10 @@
 // Talking and listening for Chomu, the assistant.
-// Speaking: Edge's own "Natural" voices (free, no account), a child's voice (Ana) unless you chose another.
-// Listening: Edge's speech recognition, which sends what you say to Microsoft's speech service.
+// Speaking: Edge's own "Natural" voices (free, no account), a child's voice (Ana) unless you chose another; Hindi and
+// Punjabi with Edge's Hindi voice (Swara unless you chose Madhur). Edge has no Punjabi voice: Punjabi is read out in
+// Hindi letters, which a Hindi voice says well.
+// Listening: Edge's speech recognition, which sends what you say to Microsoft's speech service, in Chomu's language.
 // Chomu only ever speaks to answer you: nothing here talks on its own.
+import { getLang, gurmukhiToDevanagari, hasIndic, LISTEN_AS } from "./lang";
 import { findWake, learnedNames } from "./wake";
 
 const VOICE_KEY = "cm.assistant.voice"; // "" = Chomu's own voice, or one Edge voice's name
@@ -20,6 +23,22 @@ export function browserVoices(): SpeechSynthesisVoice[] {
   return speechSynthesis.getVoices().filter((v) => /^en(-|$)/i.test(v.lang))
     .sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
 }
+
+/** Edge's Hindi voices, the natural ones first, Swara (a young woman's voice) before Madhur */
+export function hindiVoices(): SpeechSynthesisVoice[] {
+  if (!canSpeak()) return [];
+  const score = (v: SpeechSynthesisVoice) => (/natural/i.test(v.name) ? 10 : 0) + (/स्वरा|swara/i.test(v.name) ? 5 : 0) +
+    (/online/i.test(v.name) ? 1 : 0);
+  return speechSynthesis.getVoices().filter((v) => /^hi(-|$)/i.test(v.lang)).sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
+}
+const HINDI_VOICE_KEY = "cm.assistant.voiceHi"; // "" = Swara, or one Edge Hindi voice's name
+export const getHindiVoiceChoice = () => localStorage.getItem(HINDI_VOICE_KEY) || "";
+export const setHindiVoiceChoice = (v: string) => localStorage.setItem(HINDI_VOICE_KEY, v);
+/** "Microsoft स्वरा Online (Natural) - Hindi (India)" -> "Swara" */
+export const voiceLabel = (name: string) => {
+  const short = name.replace(/^Microsoft /, "").replace(/ Online.*$| - .*$/, "");
+  return ({ "स्वरा": "Swara", "मधुर": "Madhur" } as Record<string, string>)[short] || short;
+};
 
 /** Chomu's own voice: Ana, a child's voice, when Edge has it */
 export function chomuVoice() {
@@ -69,13 +88,18 @@ async function speakWithBrowser(text: string, mine: number) {
   if (!canSpeak()) return;
   await voicesReady();
   if (mine !== turn) return;
-  const voices = browserVoices();
-  const voice = voices.find((v) => v.name === getVoiceChoice()) || voices[0];
+  // Hindi or Punjabi letters: a Hindi voice (Punjabi in Hindi letters); English: Chomu's English voice
+  const indic = hasIndic(text);
+  if (indic) text = gurmukhiToDevanagari(text);
+  const hindi = hindiVoices();
+  const english = browserVoices();
+  const voice = indic ? hindi.find((v) => v.name === getHindiVoiceChoice()) || hindi[0]
+    : english.find((v) => v.name === getVoiceChoice()) || english[0];
   const child = !!voice && CHILD_RE.test(voice.name);
-  const own = !getVoiceChoice(); // Chomu's own voice, not one you picked
+  const own = indic ? !getHindiVoiceChoice() : !getVoiceChoice(); // Chomu's own voice, not one you picked
   // Edge stops a long sentence after about 15 seconds, so it is said in short pieces
   const parts: string[] = [];
-  for (const s of text.match(/[^.!?;:]+[.!?;:]*\s*/g) || [text]) {
+  for (const s of text.match(/[^.!?;:।]+[.!?;:।]*\s*/g) || [text]) {
     if (parts.length && (parts[parts.length - 1] + s).length < 220) parts[parts.length - 1] += s;
     else parts.push(s);
   }
@@ -85,8 +109,8 @@ async function speakWithBrowser(text: string, mine: number) {
     const finish = () => { clearTimeout(t); resolve(); };
     parts.forEach((p, i) => {
       const u = new SpeechSynthesisUtterance(p.trim());
-      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = "en-US";
-      if (own && !child) u.pitch = 1.35; // no child's voice on this computer: a younger-sounding grown-up one
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = indic ? "hi-IN" : "en-US";
+      if (own && !child) u.pitch = indic ? 1.2 : 1.35; // no child's voice here: a younger-sounding grown-up one
       u.rate = 1.02;
       if (i === parts.length - 1) u.onend = finish;
       u.onerror = finish; // stopped, or the voice is not available
@@ -119,7 +143,7 @@ export function listen(onText: (words: string) => void, onEnd: (said: string, pr
   if (!R) { onEnd("", "unsupported"); return () => {}; }
   pauseWake(); // one microphone listener at a time
   const rec = new R();
-  rec.lang = "en-US";
+  rec.lang = LISTEN_AS[getLang()];
   rec.interimResults = true;
   rec.continuous = false;
   rec.maxAlternatives = 1;
@@ -182,7 +206,7 @@ function runWake() {
   if (!wake || paused || wakeRec || !R) return;
   const rec = new R();
   wakeRec = rec;
-  rec.lang = "en-US";
+  rec.lang = LISTEN_AS[getLang()];
   rec.continuous = true;
   rec.interimResults = false;
   rec.maxAlternatives = 3;

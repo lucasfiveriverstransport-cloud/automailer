@@ -34,7 +34,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "18"
+APP_VERSION = "19"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -1169,7 +1169,8 @@ class _Facts:
 
 def api_assistant_ask(h, q, b):
     last = b.get("last") if isinstance(b.get("last"), str) else ""
-    return assistant.answer(b.get("text"), _Facts(), last=last[:assistant.MAX_QUESTION], spoken=b.get("spoken") is True)
+    return assistant.answer(b.get("text"), _Facts(), last=last[:assistant.MAX_QUESTION], spoken=b.get("spoken") is True,
+                            lang=b.get("lang") if b.get("lang") in ("en", "hi", "pa") else "en")
 
 
 def api_assistant_google(h, q, b):
