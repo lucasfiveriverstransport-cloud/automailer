@@ -1,12 +1,10 @@
 // Talking and listening for Chomu, the assistant.
-// Speaking: Edge's own "Natural" voices (free, no account), a child's voice (Ana) unless you chose another, or
-// ElevenLabs when you chose it in Settings and saved its key. Listening: Edge's speech recognition, which sends what
-// you say to Microsoft's speech service. Chomu only ever speaks to answer you: nothing here talks on its own.
-import { errorText, post } from "./api";
+// Speaking: Edge's own "Natural" voices (free, no account), a child's voice (Ana) unless you chose another.
+// Listening: Edge's speech recognition, which sends what you say to Microsoft's speech service.
+// Chomu only ever speaks to answer you: nothing here talks on its own.
 import { findWake, learnedNames } from "./wake";
 
-const VOICE_KEY = "cm.assistant.voice"; // "" = Chomu's own voice, "elevenlabs", or one Edge voice's name
-export const ELEVEN = "elevenlabs";
+const VOICE_KEY = "cm.assistant.voice"; // "" = Chomu's own voice, or one Edge voice's name
 export const getVoiceChoice = () => localStorage.getItem(VOICE_KEY) || "";
 export const setVoiceChoice = (v: string) => localStorage.setItem(VOICE_KEY, v);
 
@@ -36,53 +34,25 @@ export function onVoicesChanged(fn: () => void) {
   return () => speechSynthesis.removeEventListener("voiceschanged", fn);
 }
 
-let audio: HTMLAudioElement | null = null;
-let audioUrl = "";
 let turn = 0; // a newer speak() or stopSpeaking() makes an older one give up
 
 export function stopSpeaking() {
   turn++;
   if (canSpeak()) speechSynthesis.cancel();
-  if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio = null; }
-  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = ""; }
 }
 
-/** Say text out loud; resolves when it has been said or was stopped. If ElevenLabs does not work, Edge's voice
- *  says it instead and onFallback is told why. */
-export async function speak(text: string, opts: { eleven: boolean; onFallback?: (why: string) => void } = { eleven: false }) {
+/** Say text out loud with Edge's voice; resolves when it has been said or was stopped */
+export async function speak(text: string) {
   stopSpeaking();
   const mine = turn;
   text = text.trim();
   if (!text) return;
   pauseWake(); // so Chomu does not hear himself say his own name
   try {
-    await speakNow(text, mine, opts);
+    await speakWithBrowser(text, mine);
   } finally {
     resumeWake();
   }
-}
-
-async function speakNow(text: string, mine: number, opts: { eleven: boolean; onFallback?: (why: string) => void }) {
-  if (opts.eleven && getVoiceChoice() === ELEVEN) {
-    try {
-      const r = await post<{ audio: string; type: string }>("/api/assistant/speak", { text });
-      if (mine !== turn) return;
-      const bytes = Uint8Array.from(atob(r.audio), (c) => c.charCodeAt(0));
-      audioUrl = URL.createObjectURL(new Blob([bytes], { type: r.type }));
-      const a = new Audio(audioUrl);
-      audio = a;
-      await new Promise<void>((resolve, reject) => {
-        a.onended = () => resolve();
-        a.onerror = () => reject(new Error("the sound could not be played"));
-        a.play().catch(reject);
-      });
-      return;
-    } catch (e) {
-      if (mine !== turn) return;
-      opts.onFallback?.(errorText(e));
-    }
-  }
-  await speakWithBrowser(text, mine);
 }
 
 /** Edge lists its natural voices a moment after the page opens: wait for them (at most 2 seconds) */
@@ -102,7 +72,7 @@ async function speakWithBrowser(text: string, mine: number) {
   const voices = browserVoices();
   const voice = voices.find((v) => v.name === getVoiceChoice()) || voices[0];
   const child = !!voice && CHILD_RE.test(voice.name);
-  const own = !getVoiceChoice() || getVoiceChoice() === ELEVEN; // Chomu's own voice, not one you picked
+  const own = !getVoiceChoice(); // Chomu's own voice, not one you picked
   // Edge stops a long sentence after about 15 seconds, so it is said in short pieces
   const parts: string[] = [];
   for (const s of text.match(/[^.!?;:]+[.!?;:]*\s*/g) || [text]) {

@@ -44,7 +44,7 @@ MAX_UPLOAD = 30 * 1024 * 1024
 RAW_BODY_PATHS = {"/api/list/upload", "/api/customers/upload", "/api/attachment", "/api/template-file"}
 MAX_KEPT_ATTACHMENTS = 40
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
-       "img-src data:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 CHECK_MINUTES = 20  # how often failed sends and bounces are checked while the program is open
 # Two sends can run at the same time: one to carriers and one to customers (a follow-up goes with
 # the people it is for). Each has its own progress and Pause/Continue/Stop buttons; today's limit is shared.
@@ -1161,12 +1161,8 @@ def api_assistant_ask(h, q, b):
     return assistant.answer(b.get("text"), _Facts())
 
 
-def api_assistant_speak(h, q, b):
-    return {"audio": assistant.speak(b.get("text")), "type": "audio/mpeg"}
-
-
 def api_assistant_keys(h, q, b):
-    return {"assistant": assistant.save_keys({k: b[k] for k in ("tavily", "elevenlabs") if k in b})}
+    return {"assistant": assistant.save_keys({k: b[k] for k in ("tavily",) if k in b})}
 
 
 ROUTES = {
@@ -1219,7 +1215,6 @@ ROUTES = {
     ("POST", "/api/attachment"): api_attachment,
     ("POST", "/api/attachment/remove"): api_attachment_remove,
     ("POST", "/api/assistant/ask"): api_assistant_ask,
-    ("POST", "/api/assistant/speak"): api_assistant_speak,
     ("POST", "/api/assistant/keys"): api_assistant_keys,
 }
 

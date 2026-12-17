@@ -31,7 +31,7 @@ const MIC_PROBLEMS: Record<string, string> = {
 };
 
 export default function Assistant() {
-  const { st, showTab, scrollToId, toast } = useApp();
+  const { showTab, scrollToId, toast } = useApp();
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Message[]>([{ id: 0, who: "me", text: HELLO }]);
   const [text, setText] = useState("");
@@ -60,8 +60,7 @@ export default function Assistant() {
     if (mute || !words) return;
     setTalking(true);
     try {
-      await speak(words, { eleven: !!st?.assistant?.elevenlabs.saved,
-        onFallback: (why) => toast(`The ElevenLabs voice did not work (${why}), so Edge's voice was used.`, true) });
+      await speak(words);
     } finally { setTalking(false); }
   };
 

@@ -1,13 +1,12 @@
-"""Chomu, Carrier Mailer's assistant: answers what you type or say, searches the web (Tavily) and, if you add a key,
-talks with an ElevenLabs voice. Without that key the page uses the free natural voices built into Edge.
+"""Chomu, Carrier Mailer's assistant: answers what you type or say and searches the web (Tavily). His voice is one of
+the free natural voices built into Edge, played by the page itself, so nothing he says is sent anywhere.
 
 It can open pages and read out numbers, but it can never send, pause, continue or stop emails: there is no code
 path from here to sending. Those stay on the buttons, behind their confirmation.
 
-Keys are kept outside the Carrier Mailer folder (next to the sign-in file), so they are never copied with the
-program or uploaded to GitHub, and the page is only ever told whether a key is saved and its last 4 letters.
+The Tavily key is kept outside the Carrier Mailer folder (next to the sign-in file), so it is never copied with the
+program or uploaded to GitHub, and the page is only ever told whether it is saved and its last 4 letters.
 """
-import base64
 import json
 import os
 import re
@@ -23,20 +22,14 @@ import mailer
 
 KEYS_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "carrier-mailer" / "assistant_keys.json"
 TAVILY_URL = "https://api.tavily.com/search"
-ELEVEN_URL = "https://api.elevenlabs.io"
-ELEVEN_MODEL = "eleven_flash_v2_5"  # fast, and costs fewer credits than the default model
 SEARCHES_PER_MINUTE = 20  # a stuck microphone or a loop cannot use up the free searches
-SPEECHES_PER_MINUTE = 30
 MAX_QUESTION = 300
-MAX_SPOKEN = 700          # letters sent to ElevenLabs at a time (its free plan counts letters)
 MAX_REPLY_BYTES = 2_000_000
-MAX_AUDIO_BYTES = 5_000_000
 TIMEOUT = 25
 
 KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{16,200}$")
-VOICE_ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")  # hidden and direction-flipping letters
-SERVICES = {"tavily": "Tavily", "elevenlabs": "ElevenLabs"}
+SERVICES = {"tavily": "Tavily"}
 
 
 class AssistantError(mailer.UserError):
@@ -58,7 +51,7 @@ def load_keys():
         return {}
     if not isinstance(data, dict):
         return {}
-    return {k: v for k, v in data.items() if k in ("tavily", "elevenlabs", "voice_id") and isinstance(v, str)}
+    return {k: v for k, v in data.items() if k in SERVICES and isinstance(v, str)}
 
 
 def _write_keys(keys):
@@ -69,7 +62,7 @@ def _write_keys(keys):
 
 
 def save_keys(changes):
-    """changes: {"tavily": key, "elevenlabs": key}. An empty key removes it. Returns keys_public()."""
+    """changes: {"tavily": key}. An empty key removes it. Returns keys_public()."""
     if not isinstance(changes, dict):
         raise AssistantError("Bad request.")
     with _keys_lock:
@@ -81,8 +74,6 @@ def save_keys(changes):
             if not isinstance(value, str):
                 raise AssistantError(f"Bad {label} key.")
             value = value.strip()
-            if name == "elevenlabs":
-                keys.pop("voice_id", None)  # a new account has its own voices
             if not value:
                 keys.pop(name, None)
                 continue
@@ -104,7 +95,7 @@ def keys_public():
     return out
 
 
-# ------------------------------------------------------------------ calling the two services
+# ------------------------------------------------------------------ calling the search service
 class _Rate:
     def __init__(self, most, seconds=60):
         self.most, self.seconds, self.times, self.lock = most, seconds, deque(), threading.Lock()
@@ -121,7 +112,6 @@ class _Rate:
 
 
 _search_rate = _Rate(SEARCHES_PER_MINUTE)
-_speech_rate = _Rate(SPEECHES_PER_MINUTE)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -134,7 +124,7 @@ _opener = urllib.request.build_opener(_NoRedirect)
 
 
 def _call(service, url, body=None, headers=None, limit=MAX_REPLY_BYTES):
-    """POST (or GET when body is None) to one of the two services. Returns (content type, bytes)."""
+    """POST (or GET when body is None) to the service. Returns (content type, bytes)."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="GET" if body is None else "POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "CarrierMailer",
@@ -156,8 +146,7 @@ def _http_problem(service, code):
     if code in (401, 403):
         return f"Your {name} key was not accepted. Check it in Settings, under Chomu."
     if code in (402, 432, 433):
-        what = "searches" if service == "tavily" else "voice letters"
-        return f"Your {name} {what} for this month are used up. It starts again next month."
+        return f"Your {name} searches for this month are used up. It starts again next month."
     if code == 429:
         return f"{name} is busy or you asked too often. Wait a minute and try again."
     return f"{name} had a problem (error {code}). Try again in a minute."
@@ -213,50 +202,6 @@ def search(question):
         results.append({"title": _clean(r.get("title"), 160) or site, "url": url, "site": site,
                         "text": _clean(r.get("content"), 400)})
     return {"answer": _clean(d.get("answer") if isinstance(d, dict) else "", 1200), "results": results}
-
-
-def _voice_id(key):
-    keys = load_keys()
-    if VOICE_ID_RE.match(keys.get("voice_id", "")):
-        return keys["voice_id"]
-    _, raw = _call("elevenlabs", f"{ELEVEN_URL}/v2/voices?voice_type=default&page_size=30", None, {"xi-api-key": key})
-    try:
-        voices = json.loads(raw).get("voices") or []
-    except (ValueError, AttributeError):
-        voices = []
-    ids = [v.get("voice_id", "") for v in voices if isinstance(v, dict)]
-    ids = [i for i in ids if VOICE_ID_RE.match(i)]
-    if not ids:
-        raise AssistantError("Your ElevenLabs account has no voice to use yet. Add one on elevenlabs.io.")
-    with _keys_lock:
-        keys = load_keys()
-        if keys.get("elevenlabs") == key:
-            keys["voice_id"] = ids[0]
-            _write_keys(keys)
-    return ids[0]
-
-
-def speak(text):
-    """The text as speech from ElevenLabs: base64 MP3."""
-    key = load_keys().get("elevenlabs")
-    if not key:
-        raise NeedsKey("No ElevenLabs key is saved.")
-    text = _clean(text, MAX_SPOKEN)
-    if not text:
-        raise AssistantError("Nothing to say.")
-    if not _speech_rate.take():
-        raise AssistantError("Too much talking in one minute. Wait a moment.")
-    url = f"{ELEVEN_URL}/v1/text-to-speech/{_voice_id(key)}?output_format=mp3_44100_128"
-    head = {"xi-api-key": key, "Accept": "audio/mpeg"}
-    try:
-        ctype, audio = _call("elevenlabs", url, {"text": text, "model_id": ELEVEN_MODEL}, head, MAX_AUDIO_BYTES)
-    except AssistantError as e:
-        if "error 4" not in str(e):  # 400/422: that model may not be offered; try the account's default one
-            raise
-        ctype, audio = _call("elevenlabs", url, {"text": text}, head, MAX_AUDIO_BYTES)
-    if not ctype.startswith("audio/") or not audio:
-        raise AssistantError("ElevenLabs did not send back sound. Try again in a minute.")
-    return base64.b64encode(audio).decode("ascii")
 
 
 # ------------------------------------------------------------------ understanding what you say

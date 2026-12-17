@@ -459,20 +459,23 @@ class Page(Base):
         self.assertEqual((status, out["assistant"]["tavily"]["end"]), (200, "1234"))
         self.assertNotIn("abcdefghijklmnop", json.dumps(self.ask("/api/state")[1]))
         self.assertEqual(self.ask("/api/assistant/ask", {"text": "x" * 400})[1]["kind"], "problem")
-        self.assertEqual(self.ask("/api/assistant/speak", {"text": "hi"})[0], 400)  # no ElevenLabs key
+        self.assertEqual(self.ask("/api/assistant/speak", {"text": "hi"})[0], 404)  # no voice service: Edge speaks
+        status, out = self.ask("/api/assistant/keys", {"elevenlabs": "sk_abcdefghijklmnopqrstuvwx"})
+        self.assertNotIn("elevenlabs", out["assistant"])
+        self.assertNotIn("elevenlabs", assistant.load_keys())
         self.assertEqual(self.ask("/api/assistant/ask", {"text": "open templates"}, key="wrong")[0], 403)
 
-    def test_page_may_play_sound_it_made_but_nothing_else(self):
+    def test_page_may_only_talk_to_this_program(self):
         c = http.client.HTTPConnection(self.host, timeout=20)
         c.request("GET", "/", headers={"Host": self.host})
         csp = c.getresponse().getheader("Content-Security-Policy")
         c.close()
-        self.assertIn("media-src blob:", csp)
         self.assertIn("connect-src 'self'", csp)
+        self.assertNotIn("media-src", csp)
 
 
 class FakeService:
-    """Stands in for Tavily or ElevenLabs on this computer. answers: {path start: (status, content type, body)}.
+    """Stands in for Tavily on this computer. answers: {path start: (status, content type, body)}.
     seen: [(method, path, headers, body)]."""
     def __init__(self):
         import http.server
@@ -545,9 +548,7 @@ class Assistant(Base):
         assistant.KEYS_FILE.unlink(missing_ok=True)
         self.svc = FakeService()
         assistant.TAVILY_URL = self.svc.url + "/search"
-        assistant.ELEVEN_URL = self.svc.url
         assistant._search_rate.times.clear()
-        assistant._speech_rate.times.clear()
 
     def tearDown(self):
         self.svc.close()
@@ -555,7 +556,7 @@ class Assistant(Base):
     def test_keys_are_kept_apart_and_never_given_back(self):
         out = assistant.save_keys({"tavily": " tvly-dev-abcdefghijklmnop1234 "})
         self.assertEqual(out["tavily"], {"saved": True, "end": "1234"})
-        self.assertEqual(out["elevenlabs"], {"saved": False, "end": ""})
+        self.assertEqual(list(out), ["tavily"])
         self.assertEqual(assistant.load_keys()["tavily"], "tvly-dev-abcdefghijklmnop1234")
         self.assertNotEqual(assistant.KEYS_FILE.parent, Path(web_app.__file__).parent / "templates")
         for bad in ("tvly-abc def ghi jkl mno pqr", "short", "tvly-abcdefghijklmnop\r\nX-Evil: 1", 42):
@@ -638,29 +639,8 @@ class Assistant(Base):
             with self.subTest(q):
                 self.assertEqual(assistant.answer(q, Facts()).get("need_key"), "tavily")
 
-    def test_elevenlabs_voice(self):
-        with self.assertRaises(assistant.NeedsKey):
-            assistant.speak("Hello")
-        assistant.save_keys({"elevenlabs": "sk_abcdefghijklmnopqrstuvwx"})
-        self.svc.answers["/v2/voices"] = (200, "application/json",
-                                          json.dumps({"voices": [{"voice_id": "../../etc"}, {"voice_id": "Voice1234567"}]}).encode())
-        self.svc.answers["/v1/text-to-speech/"] = (200, "audio/mpeg", b"ID3fakeaudio")
-        import base64
-        self.assertEqual(base64.b64decode(assistant.speak("Hello there. " * 200)), b"ID3fakeaudio")
-        self.assertEqual(assistant.load_keys()["voice_id"], "Voice1234567")
-        method, path, headers, body = self.svc.seen[-1]
-        self.assertTrue(path.startswith("/v1/text-to-speech/Voice1234567?"))
-        self.assertEqual({k.lower(): v for k, v in headers.items()}.get("xi-api-key"), "sk_abcdefghijklmnopqrstuvwx")
-        self.assertLessEqual(len(json.loads(body)["text"]), assistant.MAX_SPOKEN)
-        self.svc.answers["/v1/text-to-speech/"] = (401, "application/json", b"{}")
-        with self.assertRaisesRegex(assistant.AssistantError, "not accepted"):
-            assistant.speak("Hello")
-        self.svc.answers["/v1/text-to-speech/"] = (200, "text/html", b"<html>")
-        with self.assertRaisesRegex(assistant.AssistantError, "did not send back sound"):
-            assistant.speak("Hello")
-
     def test_page_never_sees_the_keys(self):
-        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234", "elevenlabs": "sk_abcdefghijklmnopqrstuvwx"})
+        assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
         state = web_app.api_state(None, {}, None)
         self.assertEqual(state["assistant"]["tavily"], {"saved": True, "end": "1234"})
         self.assertNotIn("abcdefghijklmnop", json.dumps(state))

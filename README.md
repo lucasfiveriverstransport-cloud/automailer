@@ -53,7 +53,7 @@ version for people who prefer typing.
 | `web_app.py`, `ui\index.html` | The screen (a small local web server and its page). `ui\index.html` is built from `frontend\`: do not edit it by hand |
 | `frontend\` | The screen's source code (React and TypeScript). Only needed to change the screen; see **Changing the screen** below |
 | `mailer.py` | Shared logic used by the screen and the command line |
-| `assistant.py` | Chomu, the assistant: web search (Tavily), the optional ElevenLabs voice, and simple spoken commands |
+| `assistant.py` | Chomu, the assistant: web search (Tavily) and simple spoken commands |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |
@@ -113,7 +113,7 @@ The GitHub copy has only the program. These stay private, listed in
 `bounce_check.json`, `customer_emails.csv`, `replies.json`, `settings.ini`
 (Microsoft and Google app codes), `signature.html`, `backup\`, files attached to templates,
 `unfinished_sends\`, `errors.log` and `customer_link.json` (where your linked customer
-Excel file is saved). The assistant's keys are not in the folder at all: they are kept in
+Excel file is saved). Chomu's Tavily key is not in the folder at all: it is kept in
 `%LOCALAPPDATA%\carrier-mailer\assistant_keys.json`, next to the sign-in file.
 
 To set it up on another computer after downloading the code:
@@ -159,24 +159,22 @@ sending stays behind Preview and the confirmation.
 4. The first time you press the microphone, Edge asks whether Carrier Mailer may use it: choose **Allow**.
 
 **The voice:** Chomu has a child's voice: Ana, one of Edge's free "Natural" voices, which sound like a real person.
-You can choose another voice and press **Try** under **Settings > Chomu**. An ElevenLabs voice is optional: sign up at `elevenlabs.io`, create an API key
-(Text to Speech, and reading Voices), paste it into **ElevenLabs key**, then choose **ElevenLabs** as the voice.
-Its free plan (about 10,000 letters a month) is for non-commercial use and asks you to credit ElevenLabs; for
-business use their cheapest paid plan includes a commercial licence.
+You can choose another voice and press **Try** under **Settings > Chomu**. The voice is made by Edge itself, so
+it costs nothing and needs no account.
 
 **What leaves your computer:** your question goes to Tavily to be searched. When you talk, your voice goes to
-Microsoft's speech service (Edge's own) to be turned into words. With the ElevenLabs voice, the answer's text goes
-to ElevenLabs. Your lists, log and emails are never sent anywhere by the assistant.
+Microsoft's speech service (Edge's own) to be turned into words. Your lists, log and emails are never sent anywhere
+by Chomu.
 
 **How it is kept safe:**
 
-- The keys are saved outside the Carrier Mailer folder, so they are never copied with it or uploaded to GitHub.
-  The page is only ever told whether a key is saved and its last 4 letters, and a saved key is never shown again.
+- The Tavily key is saved outside the Carrier Mailer folder, so it is never copied with it or uploaded to GitHub.
+  The page is only ever told whether it is saved and its last 4 letters, and a saved key is never shown again.
 - Only this computer can use it: the same protection as the rest of the screen (a private code on every request,
   and only `localhost` addresses accepted).
-- Keys are sent only to `api.tavily.com` and `api.elevenlabs.io`, and if either one tries to redirect the request
-  somewhere else, it is stopped, so a key cannot be passed on.
-- At most 20 searches and 30 spoken answers a minute, so a stuck microphone cannot use up the free searches.
+- The key is sent only to `api.tavily.com`, and if it tries to redirect the request somewhere else, it is stopped,
+  so the key cannot be passed on.
+- At most 20 searches a minute, so a stuck microphone cannot use up the free searches.
 - Text from the web is cleaned before it is shown: hidden characters are removed, and only normal `http`/`https`
   links are kept. It is shown as plain text, never run as code.
 
