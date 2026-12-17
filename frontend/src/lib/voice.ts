@@ -1,7 +1,8 @@
 // Talking and listening for Chomu, the assistant.
 // Speaking: Edge's own "Natural" voices (free, no account), a child's voice (Ana) unless you chose another; Hindi and
-// Punjabi with Edge's Hindi voice (Swara unless you chose Madhur). Edge has no Punjabi voice: Punjabi is read out in
-// Hindi letters, which a Hindi voice says well.
+// Punjabi with Edge's Hindi voice (Swara unless you chose Madhur). Edge has no Hindi child's voice, so the Hindi voice
+// is made higher and a little quicker to sound like a child (Settings: child, young or its own). Edge has no Punjabi
+// voice: Punjabi is read out in Hindi letters, which a Hindi voice says well.
 // Listening: Edge's speech recognition, which sends what you say to Microsoft's speech service, in Chomu's language.
 // Chomu only ever speaks to answer you: nothing here talks on its own.
 import { getLang, gurmukhiToDevanagari, hasIndic, LISTEN_AS } from "./lang";
@@ -34,6 +35,19 @@ export function hindiVoices(): SpeechSynthesisVoice[] {
 const HINDI_VOICE_KEY = "cm.assistant.voiceHi"; // "" = Swara, or one Edge Hindi voice's name
 export const getHindiVoiceChoice = () => localStorage.getItem(HINDI_VOICE_KEY) || "";
 export const setHindiVoiceChoice = (v: string) => localStorage.setItem(HINDI_VOICE_KEY, v);
+// How the Hindi voice sounds: Edge has no Hindi child's voice, so "child" makes it higher and a little quicker
+export type HindiSound = "child" | "young" | "normal";
+const HINDI_SOUND_KEY = "cm.assistant.soundHi";
+export const HINDI_SOUNDS: Record<HindiSound, { pitch: number; rate: number; name: string }> = {
+  child: { pitch: 1.6, rate: 1.08, name: "Like a child (Chomu)" },
+  young: { pitch: 1.3, rate: 1.04, name: "Younger" },
+  normal: { pitch: 1, rate: 1, name: "The voice as it is" },
+};
+export const getHindiSound = (): HindiSound => {
+  const v = localStorage.getItem(HINDI_SOUND_KEY);
+  return v === "young" || v === "normal" ? v : "child";
+};
+export const setHindiSound = (v: HindiSound) => localStorage.setItem(HINDI_SOUND_KEY, v);
 /** "Microsoft स्वरा Online (Natural) - Hindi (India)" -> "Swara" */
 export const voiceLabel = (name: string) => {
   const short = name.replace(/^Microsoft /, "").replace(/ Online.*$| - .*$/, "");
@@ -96,7 +110,7 @@ async function speakWithBrowser(text: string, mine: number) {
   const voice = indic ? hindi.find((v) => v.name === getHindiVoiceChoice()) || hindi[0]
     : english.find((v) => v.name === getVoiceChoice()) || english[0];
   const child = !!voice && CHILD_RE.test(voice.name);
-  const own = indic ? !getHindiVoiceChoice() : !getVoiceChoice(); // Chomu's own voice, not one you picked
+  const own = !getVoiceChoice(); // Chomu's own English voice, not one you picked
   // Edge stops a long sentence after about 15 seconds, so it is said in short pieces
   const parts: string[] = [];
   for (const s of text.match(/[^.!?;:।]+[.!?;:।]*\s*/g) || [text]) {
@@ -110,8 +124,10 @@ async function speakWithBrowser(text: string, mine: number) {
     parts.forEach((p, i) => {
       const u = new SpeechSynthesisUtterance(p.trim());
       if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = indic ? "hi-IN" : "en-US";
-      if (own && !child) u.pitch = indic ? 1.2 : 1.35; // no child's voice here: a younger-sounding grown-up one
-      u.rate = 1.02;
+      if (indic) { const how = HINDI_SOUNDS[getHindiSound()]; u.pitch = how.pitch; u.rate = how.rate; } else {
+        if (own && !child) u.pitch = 1.35; // no child's voice here: a younger-sounding grown-up one
+        u.rate = 1.02;
+      }
       if (i === parts.length - 1) u.onend = finish;
       u.onerror = finish; // stopped, or the voice is not available
       speechSynthesis.speak(u);

@@ -10,10 +10,10 @@ import { cn } from "cn";
 import { ArrowUp, ExternalLink, LoaderCircle, Mic, Search, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useApp } from "../context";
 import { errorText, fmt, nounFor, post } from "../lib/api";
-import { runChomu, type ChomuAction } from "../lib/chomu";
-import { getLang, HELLO_IN, LANGS, letterCount, onLangChange, setLang, tr, YES, type Lang } from "../lib/lang";
+import { getPending, runChomu, type ChomuAction } from "../lib/chomu";
+import { getLang, HELLO_IN, LANGS, letterCount, onLangChange, pressIt, SAID_NO, SAID_YES, setLang, tr, YES, type Lang } from "../lib/lang";
 import type { AskReply, BadEmails, Jobs, Lane, SearchResult } from "../lib/types";
-import { ask as confirm } from "./confirm";
+import { ask as confirm, openBox, sayNo } from "./confirm";
 import { canListen, listen, speak, startWake, stopSpeaking, stopWake } from "../lib/voice";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -85,6 +85,7 @@ export default function Assistant() {
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLInputElement>(null);
   const lastQuestion = useRef("");                 // for "google it"
+  const outcome = useRef("");                      // how his last command ended, for the AI brain
   const jobsRef = useRef<Jobs>(jobs);
   const speech = useRef<{ chain: Promise<void>; turn: number }>({ chain: Promise.resolve(), turn: 0 });
   openRef.current = open;
@@ -206,29 +207,47 @@ export default function Assistant() {
     if (!question || busy) return;
     hush();
     setText("");
+    // a confirmation box is on the screen: "no" closes it, "yes" gets a reminder to press its button
+    const box = openBox();
+    if (box && (SAID_YES.test(question) || SAID_NO.test(question))) {
+      add({ who: "you", text: question });
+      if (SAID_NO.test(question)) { setBubble(null); sayNo(); return; }
+      tell(pressIt(box.yes, box.no, langRef.current));
+      return;
+    }
     add({ who: "you", text: question });
     setBubble({ mode: "thinking", text: question });
     setBusy(true);
+    const started = Date.now();
+    const p = getPending();
     let r: AskReply;
     try {
-      r = await post<AskReply>("/api/assistant/ask", { text: question, last: lastQuestion.current, spoken, lang: langRef.current });
+      r = await post<AskReply>("/api/assistant/ask", { text: question, last: lastQuestion.current, spoken, lang: langRef.current,
+        pending: p && { fields: p.fields, missing: p.missing, field: p.field, send: p.next === "send" },
+        ai: localStorage.getItem("cm.assistant.ai") === "1", outcome: outcome.current });
+      outcome.current = "";
     } catch (e) {
       r = { say: errorText(e), kind: "problem" };
     } finally { setBusy(false); }
     if (r.kind === "quiet") { setBubble(null); return; }
     if (r.topic) lastQuestion.current = r.topic;
     if (r.go) showTab(r.go);
-    add({ who: "me", text: r.say, results: r.results, needKey: r.need_key === "tavily",
-      question: r.kind === "search" ? question : undefined });
-    setBubble({ mode: "reply", text: r.say, question: r.kind === "search" ? question : undefined });
+    if (r.say) {
+      add({ who: "me", text: r.say, results: r.results, needKey: r.need_key === "tavily",
+        question: r.kind === "search" ? question : undefined });
+      setBubble({ mode: "reply", text: r.say, question: r.kind === "search" ? question : undefined });
+    } else setBubble(null);
     const talk = say(spokenPart(r));
     if (r.action) {
       const after = await doAction(r.action);
+      outcome.current = after || "Done.";
       if (after) tell(after);
     }
     await talk;
     await speech.current.chain;
-    if (spoken && handsFree && r.kind !== "problem") startListening(true);
+    // he just asked for a shipment detail: listen for the answer without his name
+    const asked = getPending();
+    if (spoken && r.kind !== "problem" && (handsFree || (asked && asked.at >= started))) startListening(true);
   };
 
   /** auto: started by "Keep talking" after an answer, so silence just ends it */

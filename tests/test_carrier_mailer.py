@@ -27,6 +27,8 @@ sys.path.insert(0, str(TMP))
 sys.dont_write_bytecode = True
 
 import assistant  # noqa: E402
+import chomu_ai  # noqa: E402
+import chomu_details  # noqa: E402
 import chomu_lang  # noqa: E402
 import customer_link  # noqa: E402
 import customers  # noqa: E402
@@ -460,6 +462,12 @@ class Page(Base):
                          (200, "do", "setup", "Savannah, GA"), out)
         for words in ("send it", "go ahead", "continue sending", "send me a test"):
             self.assertEqual(self.ask("/api/assistant/ask", {"text": words})[1]["kind"], "do")
+        # the answer to his question ("Where does it deliver?") fills that box; the AI brain switched on but not set up
+        # changes nothing
+        status, out = self.ask("/api/assistant/ask", {"text": "Atlanta Georgia 30336", "ai": True, "pending": {
+            "fields": [{"name": "delivery", "label": "Delivery"}, {"name": "weight", "label": "Weight"}],
+            "missing": ["delivery", "weight"], "field": "delivery", "send": True}})
+        self.assertEqual((status, out.get("action")), (200, {"do": "fill", "values": {"delivery": "Atlanta, GA 30336"}}))
         self.assertFalse(self.job().get("running"))
         self.assertEqual(box.outbox, [])
         OPENED.clear()
@@ -574,7 +582,8 @@ class Assistant(Base):
     def test_keys_are_kept_apart_and_never_given_back(self):
         out = assistant.save_keys({"tavily": " tvly-dev-abcdefghijklmnop1234 "})
         self.assertEqual(out["tavily"], {"saved": True, "end": "1234"})
-        self.assertEqual(list(out), ["tavily"])
+        self.assertEqual(list(out), ["tavily", "anthropic", "ai"])  # ai: whether the AI brain is installed, no key
+        self.assertEqual(set(out["ai"]), {"installed", "signed_in", "ready", "model"})
         self.assertEqual(assistant.load_keys()["tavily"], "tvly-dev-abcdefghijklmnop1234")
         self.assertNotEqual(assistant.KEYS_FILE.parent, Path(web_app.__file__).parent / "templates")
         for bad in ("tvly-abc def ghi jkl mno pqr", "short", "tvly-abcdefghijklmnop\r\nX-Evil: 1", 42):
@@ -693,6 +702,88 @@ class Assistant(Base):
                       assistant.answer("send email to customer ABC Logistics", Facts())["say"])  # never "all customers"
         self.assertEqual(box.outbox, [])
         self.assertEqual(self.svc.seen, [])
+
+    def test_sending_by_voice_however_it_is_said(self):
+        def act(q, lang="en"):
+            r = assistant.answer(q, Facts(), spoken=True, lang=lang)
+            self.assertEqual(r["kind"], "do", (q, r))
+            return {k: v for k, v in r["action"].items() if v not in (None, False)}
+        rate = {"do": "setup", "audience": "carriers", "port": "Savannah, GA", "template": "rate_request", "send": True}
+        for q in ("send rate request to Savannah", "please send the rate request for Savannah", "send a rate request to Savannah GA carriers",
+                  "can you send the rate request to carriers in Savannah", "rate request bhejo savannah"):
+            with self.subTest(q):
+                self.assertEqual(act(q), rate)
+        self.assertEqual(act("send emails to Savannah"), {"do": "setup", "audience": "carriers", "port": "Savannah, GA", "send": True})
+        self.assertEqual(act("send customer intro to Companies"),
+                         {"do": "setup", "audience": "customers", "groups": ["Companies"], "template": "customer_intro", "send": True})
+        # details said with the command go into their boxes
+        self.assertEqual(act("send rate request to Savannah, delivery Atlanta GA 30336, 40 high cube, 42000 pounds"),
+                         {**rate, "values": {"delivery": "Atlanta, GA 30336", "equipment": "40' HC", "weight": "42,000 lbs"}})
+        self.assertEqual(act("send it with the last shipment details"), {"do": "fill", "last": True, "send": True})
+        self.assertEqual(act("delivery is Atlanta Georgia 30336"), {"do": "fill", "values": {"delivery": "Atlanta, GA 30336"}})
+        for q in ("send them now", "yes send it", "हां भेज दो"):
+            with self.subTest(q):
+                self.assertEqual(act(q, "hi" if chomu_lang.has_indic(q) else "en"), {"do": "send"})
+        # a spoken "yes" on its own, or a Hindi command he does not know, is never taken to Google
+        OPENED.clear()
+        self.assertEqual(assistant.answer("yes", Facts(), spoken=True)["kind"], "chat")
+        r = assistant.answer("सवाना को कुछ भेजो ना यार", Facts(), spoken=True, lang="hi")
+        self.assertNotIn(r["kind"], ("google", "search"), r)
+        self.assertEqual(OPENED, [])
+        self.assertEqual(box.outbox, [])
+
+    def test_shipment_details_asked_one_at_a_time(self):
+        said = chomu_details.parse("delivery is Atlanta GA 30336, 40 high cube, furniture, 42000 pounds, import")
+        self.assertEqual(said, {"delivery": "Atlanta, GA 30336", "equipment": "40' HC", "commodity": "Furniture",
+                                "weight": "42,000 lbs", "shipment_type": "Import"})
+        self.assertEqual(chomu_details.parse("डिलीवरी अटलांटा जॉर्जिया 30336"), {"delivery": "Atlanta, GA 30336"})
+        self.assertEqual(chomu_details.parse("ਡਿਲੀਵਰੀ ਅਟਲਾਂਟਾ ਜਾਰਜੀਆ 30336"), {"delivery": "Atlanta, GA 30336"})
+        waiting = {"fields": [{"name": n, "label": n.capitalize()} for n in ("delivery", "equipment", "weight")],
+                   "missing": ["delivery", "equipment", "weight"], "field": "delivery", "send": True}
+
+        def reply(q, field="delivery", lang="en"):
+            return assistant.answer(q, Facts(), spoken=True, lang=lang, pending={**waiting, "field": field})
+        self.assertEqual(reply("Atlanta Georgia 30336")["action"], {"do": "fill", "values": {"delivery": "Atlanta, GA 30336"}})
+        self.assertEqual(reply("40 high cube and 42,000 lbs", "equipment")["action"],
+                         {"do": "fill", "values": {"equipment": "40' HC", "weight": "42,000 lbs"}})
+        self.assertEqual(reply("अटलांटा जॉर्जिया", lang="hi")["action"], {"do": "fill", "values": {"delivery": "Atlanta, GA"}})
+        for q, lang in (("skip", "en"), ("रहने दो", "hi")):
+            with self.subTest(q):
+                r = reply(q, lang=lang)
+                self.assertEqual(r["action"], {"do": "fill_cancel"})
+        self.assertEqual(reply("use the last shipment")["action"], {"do": "fill", "last": True})
+        # other commands still work while he waits for an answer
+        self.assertEqual(reply("pause the send")["action"]["do"], "pause")
+        self.assertEqual(reply("send it")["action"], {"do": "send"})
+        self.assertEqual(reply("भेज दो", lang="hi")["action"], {"do": "send"})
+        # a question from the page with names that are not box names is ignored
+        bad = assistant.answer("Atlanta", Facts(), pending={"fields": [{"name": "x; drop"}], "missing": ["x; drop"], "field": "x; drop"})
+        self.assertNotEqual(bad.get("action", {}).get("do"), "fill")
+        self.assertEqual(box.outbox, [])
+
+    def test_the_ai_brain_is_off_until_it_is_set_up(self):
+        installed = chomu_ai.anthropic
+        chomu_ai.anthropic = None
+        try:
+            self.assertEqual(chomu_ai.status(), {"installed": False, "signed_in": False, "ready": False, "model": "claude-opus-5-5"})
+            self.assertFalse(assistant.keys_public()["ai"]["ready"])
+            # switched on in the page but not set up: his own rules answer, nothing goes anywhere
+            r = assistant.answer("pause the send", Facts(), ai=True)
+            self.assertEqual((r["kind"], r["action"]["do"]), ("do", "pause"))
+            self.assertIn("isn't set up", chomu_ai.reply("hello", Facts())["say"])
+        finally:
+            chomu_ai.anthropic = installed
+        # its tools only ask the page to act: a send always goes through the page's confirmation box
+        names = {t["name"] for t in chomu_ai.TOOLS}
+        self.assertIn("send_now", names)
+        self.assertTrue(all(t["strict"] and t["input_schema"]["additionalProperties"] is False for t in chomu_ai.TOOLS))
+        r, problem = chomu_ai._page_command("send_now", {}, Facts())
+        self.assertEqual((r["action"], problem), ({"do": "send"}, None))
+        r, problem = chomu_ai._page_command("set_up_send", {"audience": "carriers", "port": "Mars", "groups": [], "template": "",
+                                                            "details": [], "send_now": True}, Facts())
+        self.assertIsNone(r)
+        self.assertIn("not one port", problem)
+        self.assertEqual(box.outbox, [])
 
     def test_hindi_and_punjabi(self):
         def act(q, lang="hi"):

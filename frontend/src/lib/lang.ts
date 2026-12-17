@@ -152,6 +152,54 @@ export function tr(text: string, lang: Lang = getLang()) {
   return text;
 }
 
+// Chomu's questions for the shipment details still empty on the Send page, one at a time
+const ASK: Record<string, Record<Lang, string>> = {
+  shipment_type: { en: "Is it import, export, or something else?", hi: "यह इम्पोर्ट है, एक्सपोर्ट, या कुछ और?",
+    pa: "ਇਹ ਇੰਪੋਰਟ ਹੈ, ਐਕਸਪੋਰਟ, ਜਾਂ ਕੁਝ ਹੋਰ?" },
+  delivery: { en: "Where does it deliver? Say the city, state and ZIP.", hi: "डिलीवरी कहाँ है? शहर, स्टेट और ज़िप बताइए।",
+    pa: "ਡਿਲੀਵਰੀ ਕਿੱਥੇ ਹੈ? ਸ਼ਹਿਰ, ਸਟੇਟ ਤੇ ਜ਼ਿਪ ਦੱਸੋ।" },
+  equipment: { en: "What equipment? For example, 40 high cube.", hi: "कौन सा इक्विपमेंट? जैसे, 40 हाई क्यूब।",
+    pa: "ਕਿਹੜਾ ਇਕੁਇਪਮੈਂਟ? ਜਿਵੇਂ, 40 ਹਾਈ ਕਿਊਬ।" },
+  commodity: { en: "What's the commodity?", hi: "माल क्या है? कमोडिटी बताइए।", pa: "ਮਾਲ ਕੀ ਹੈ? ਕਮੋਡਿਟੀ ਦੱਸੋ।" },
+  weight: { en: "How much does it weigh?", hi: "वज़न कितना है?", pa: "ਵਜ਼ਨ ਕਿੰਨਾ ਹੈ?" },
+  containers: { en: "How many containers?", hi: "कितने कंटेनर हैं?", pa: "ਕਿੰਨੇ ਕੰਟੇਨਰ ਹਨ?" },
+  ready_date: { en: "When is it ready?", hi: "यह कब तैयार होगा?", pa: "ਇਹ ਕਦੋਂ ਤਿਆਰ ਹੋਵੇਗਾ?" },
+  pickup_date: { en: "When is the pickup?", hi: "पिकअप कब है?", pa: "ਪਿਕਅੱਪ ਕਦੋਂ ਹੈ?" },
+  reply_by: { en: "By when should they reply?", hi: "जवाब कब तक चाहिए?", pa: "ਜਵਾਬ ਕਦੋਂ ਤੱਕ ਚਾਹੀਦਾ ਹੈ?" },
+  notes: { en: "Any notes for them?", hi: "कोई नोट लिखना है?", pa: "ਕੋਈ ਨੋਟ ਲਿਖਣਾ ਹੈ?" },
+};
+const FIRST: Record<Lang, string> = { en: "I need a few shipment details.", hi: "मुझे शिपमेंट की कुछ डिटेल्स चाहिए।",
+  pa: "ਮੈਨੂੰ ਸ਼ਿਪਮੈਂਟ ਦੀਆਂ ਕੁਝ ਡਿਟੇਲਾਂ ਚਾਹੀਦੀਆਂ ਹਨ।" };
+const GOT: Record<Lang, string> = { en: "Got it.", hi: "ठीक है।", pa: "ਠੀਕ ਹੈ।" };
+
+/** "Where does it deliver?": first, the start of the questions; else, after an answer */
+export function fieldQuestion(name: string, label: string, first: boolean, lang: Lang = getLang()) {
+  const q = ASK[name]?.[lang] || (lang === "hi" ? `${label} क्या है?` : lang === "pa" ? `${label} ਕੀ ਹੈ?` : `What's the ${label.toLowerCase()}?`);
+  return `${first ? FIRST[lang] : GOT[lang]} ${q}`;
+}
+
+/** what Chomu says after filling in shipment details */
+export const FILLED: Record<"done" | "ready" | "noForm" | "noLast", Record<Lang, string>> = {
+  done: { en: "Got it, everything's filled in.", hi: "ठीक है, सब भर दिया।", pa: "ਠੀਕ ਹੈ, ਸਭ ਭਰ ਦਿੱਤਾ।" },
+  ready: { en: "Filled in. Say \"Chomu, send it\" when you're ready.", hi: "भर दिया। तैयार हों तो \"चोमू, भेज दो\" बोलिए।",
+    pa: "ਭਰ ਦਿੱਤਾ। ਤਿਆਰ ਹੋਵੋ ਤਾਂ \"ਚੋਮੂ, ਭੇਜ ਦਿਓ\" ਬੋਲੋ।" },
+  noForm: { en: "Noted. Now tell me who it's for, like \"send the rate request to Houston\".",
+    hi: "नोट कर लिया। अब बताइए किसे भेजना है, जैसे \"ह्यूस्टन को रेट रिक्वेस्ट भेजो\"।",
+    pa: "ਨੋਟ ਕਰ ਲਿਆ। ਹੁਣ ਦੱਸੋ ਕਿਸ ਨੂੰ ਭੇਜਣਾ ਹੈ, ਜਿਵੇਂ \"ਹਿਊਸਟਨ ਨੂੰ ਰੇਟ ਰਿਕਵੈਸਟ ਭੇਜੋ\"।" },
+  noLast: { en: "There are no saved shipment details yet.", hi: "अभी कोई पिछली शिपमेंट डिटेल्स सेव नहीं हैं।",
+    pa: "ਹਾਲੇ ਕੋਈ ਪਿਛਲੀ ਸ਼ਿਪਮੈਂਟ ਡਿਟੇਲਾਂ ਸੇਵ ਨਹੀਂ ਹਨ।" },
+};
+
+// "yes" or "no" said while a confirmation box is on the screen: no closes it (like "Not yet"); yes only gets a reminder
+// to press the button, because a send, continue, stop, test or list change always waits for your click
+export const SAID_YES = /^(?:(?:chomu|चोमू|ਚੋਮੂ)[\s,]*)?(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go(?: ahead)?|do it|confirm|send(?: it| them)?(?: now)?|हां|हाँ|हा|जी|हांजी|ठीक है|भेज दो|भेजो|ਹਾਂ|ਜੀ|ਠੀਕ ਹੈ|ਭੇਜ ਦਿਓ|ਭੇਜੋ)(?:\s+(?:please|now|जी|ਜੀ|दो|ਦਿਓ))*[\s.!।]*$/i;
+export const SAID_NO = /^(?:(?:chomu|चोमू|ਚੋਮੂ)[\s,]*)?(?:no|nope|nah|not yet|not now|cancel|don'?t|do not|wait|stop|नहीं|नही|ना|मत|रुको|रुकिए|अभी नहीं|रहने दो|ਨਹੀਂ|ਨਾ|ਰੁਕੋ|ਹਾਲੇ ਨਹੀਂ|ਰਹਿਣ ਦਿਓ)(?:\s+(?:send|sending|it|please|भेजो|ਭੇਜੋ))*[\s.!।]*$/i;
+export function pressIt(yes: string, no: string, lang: Lang = getLang()) {
+  return lang === "hi" ? `मैं यह बटन खुद नहीं दबा सकता। भेजने के लिए स्क्रीन पर "${yes}" दबाइए, या "${no}"।`
+    : lang === "pa" ? `ਮੈਂ ਇਹ ਬਟਨ ਆਪ ਨਹੀਂ ਦਬਾ ਸਕਦਾ। ਅੱਗੇ ਵਧਣ ਲਈ ਸਕ੍ਰੀਨ 'ਤੇ "${yes}" ਦਬਾਓ, ਜਾਂ "${no}"।`
+      : `I can't press that one for you: press "${yes}" on the screen to go ahead, or "${no}".`;
+}
+
 /** his first message in the chat window */
 export const HELLO_IN: Record<"hi" | "pa", string> = {
   hi: "नमस्ते! मैं चोमू हूँ। किसी भी कंपनी के बारे में पूछिए, जैसे \"ABC Trucking का मालिक कौन है?\", या \"गूगल पर ABC Trucking\" बोलिए। " +

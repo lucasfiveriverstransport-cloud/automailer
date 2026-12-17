@@ -4,7 +4,8 @@ import type { Lang } from "./lang";
 import type { Audience, Lane } from "./types";
 
 export type ChomuAction =
-  | { do: "setup"; audience: Audience; port?: string; groups?: string[]; template?: string | null; send: boolean; last?: boolean }
+  | { do: "setup"; audience: Audience; port?: string; groups?: string[]; template?: string | null; send: boolean; last?: boolean;
+      values?: Record<string, string> }
   | { do: "preview" } | { do: "send" } | { do: "test" }
   | { do: "pause" | "stop" | "continue"; lane: Lane | null }
   | { do: "unsub"; email: string }
@@ -12,7 +13,9 @@ export type ChomuAction =
   | { do: "add_customer"; email: string; group: string }
   | { do: "check_bounces" }
   | { do: "template"; name: string }
-  | { do: "language"; lang: Lang };
+  | { do: "language"; lang: Lang }
+  | { do: "fill"; values?: Record<string, string>; last?: boolean; send?: boolean }
+  | { do: "fill_cancel" };
 
 /** tell: says something while the command is still going (e.g. before a confirmation box). Returns what to say at the end. */
 export type ChomuHandler = (a: ChomuAction, tell: (text: string) => void) => Promise<string | void>;
@@ -47,3 +50,15 @@ export async function until(test: () => boolean, ms = 6000) {
   }
   return true;
 }
+
+// A question of the Send page waiting for your answer ("Where does it deliver?"): Chomu listens for it without his
+// name, and the server puts what you say in that box. Forgotten after a few minutes, or when you do something else.
+export interface Pending {
+  fields: { name: string; label: string }[]; missing: string[]; field: string;
+  /** what to do once every box is filled in: open the send box, send a test, or show the preview */
+  next: "send" | "test" | "preview" | ""; at: number;
+}
+let pending: Pending | null = null;
+const PENDING_MS = 4 * 60 * 1000;
+export const setPending = (p: Omit<Pending, "at"> | null) => { pending = p && { ...p, at: Date.now() }; };
+export const getPending = () => (pending && Date.now() - pending.at < PENDING_MS ? pending : null);

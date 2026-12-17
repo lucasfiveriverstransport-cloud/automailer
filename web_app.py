@@ -34,7 +34,7 @@ from outlook_graph import TOKEN_FILE, AuthError, GraphError  # noqa: E402
 PORT = 8765
 # Raise this whenever the page (ui/index.html) needs something new from this program. The page is read
 # fresh on every load but this program is not, so an old black window left open would serve a new page.
-APP_VERSION = "19"
+APP_VERSION = "20"
 UI_FILE = HERE / "ui" / "index.html"
 UNFINISHED = HERE / "unfinished_sends"   # what each send was doing, so it can carry on after a restart
 ERROR_LOG = HERE / "errors.log"          # details of unexpected problems, for fixing them later
@@ -1166,11 +1166,18 @@ class _Facts:
     def templates(self):
         return mailer.list_templates()
 
+    def fields(self, name):
+        """A template's shipment detail boxes: [{name, label, optional}]."""
+        t = mailer.load_template(name, strict=True)
+        return mailer.field_info(t["body"], t["subject"])
+
 
 def api_assistant_ask(h, q, b):
     last = b.get("last") if isinstance(b.get("last"), str) else ""
+    outcome = b.get("outcome") if isinstance(b.get("outcome"), str) else ""
     return assistant.answer(b.get("text"), _Facts(), last=last[:assistant.MAX_QUESTION], spoken=b.get("spoken") is True,
-                            lang=b.get("lang") if b.get("lang") in ("en", "hi", "pa") else "en")
+                            lang=b.get("lang") if b.get("lang") in ("en", "hi", "pa") else "en",
+                            pending=b.get("pending"), ai=b.get("ai") is True, outcome=outcome[:400])
 
 
 def api_assistant_google(h, q, b):
@@ -1179,7 +1186,7 @@ def api_assistant_google(h, q, b):
 
 
 def api_assistant_keys(h, q, b):
-    return {"assistant": assistant.save_keys({k: b[k] for k in ("tavily",) if k in b})}
+    return {"assistant": assistant.save_keys({k: b[k] for k in assistant.SERVICES if k in b})}
 
 
 ROUTES = {

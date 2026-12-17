@@ -95,7 +95,11 @@ export interface CustomerCheckData {
 }
 
 /** whether the web search key is saved, and its last 4 letters (the key itself never comes to the page) */
-export interface AssistantKeys { tavily: { saved: boolean; end: string } }
+export interface AssistantKeys {
+  tavily: { saved: boolean; end: string }; anthropic: { saved: boolean; end: string };
+  /** Chomu's AI brain (Claude): installed, signed in to Anthropic, ready to switch on */
+  ai: { installed: boolean; signed_in: boolean; ready: boolean; model: string };
+}
 export interface SearchResult { title: string; url: string; site: string; text: string }
 export interface AskReply {
   say: string; kind: "chat" | "help" | "go" | "stats" | "search" | "google" | "do" | "refused" | "problem" | "quiet";
@@ -110,4 +114,6 @@ export interface AskReply {
   action?: ChomuAction;
   /** the language of the reply: English, Hindi or Punjabi */
   lang?: "en" | "hi" | "pa";
+  /** the answer came from the AI brain (Claude) */
+  ai?: boolean;
 }

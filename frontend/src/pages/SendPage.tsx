@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { useApp } from "../context";
 import { LANE_NAMES, api, errorText, fmt, label, lastValues, nounFor, plural, post, remember, remembered, uploadFile, when } from "../lib/api";
-import { chomuHandler, onChomu, runChomu, until, type ChomuAction, type ChomuHandler } from "../lib/chomu";
+import { chomuHandler, getPending, onChomu, runChomu, setPending, until, type ChomuAction, type ChomuHandler, type Pending } from "../lib/chomu";
+import { FILLED, fieldQuestion, getLang } from "../lib/lang";
 import type { AppState, Attachment, Audience, Campaign, Count, Importance, Lane, PreviewData, SendRequest, TemplateInfo } from "../lib/types";
 import JobCard from "./JobCard";
 import PreviewCard from "./PreviewCard";
@@ -71,7 +72,7 @@ export default function SendPage() {
   useEffect(() => {
     const fn: ChomuHandler = (a, tell) => chomuNow.current ? chomuNow.current(a, tell) : Promise.resolve();
     chomuMine.current = fn;
-    return onChomu(["setup", "preview", "send", "test"], fn);
+    return onChomu(["setup", "preview", "send", "test", "fill", "fill_cancel"], fn);
   }, []);
 
   const templates = st ? st.templates : [];
@@ -174,7 +175,8 @@ export default function SendPage() {
     sigOn, attachments.map((a) => a.id), campaign, limit, resend, importance, bccOn, bccSize, signals.preview, signals.list, signals.customers, signals.templates]);
   useEffect(() => { setPreview(null); }, [formKey]);
 
-  function currentRequest(): SendRequest {
+  /** typed: the shipment details to use (those in the boxes, or ones Chomu has just put there) */
+  function currentRequest(typed: Record<string, string> = values): SendRequest {
     let who: Pick<SendRequest, "port" | "services" | "groups" | "follow_up">;
     if (audience === "carriers") {
       if (!port) throw new Error("Choose a port first.");
@@ -197,7 +199,7 @@ export default function SendPage() {
       if (!Number.isInteger(bcc) || bcc < 2 || bcc > MAX_BCC) throw new Error(`A BCC group must have between 2 and ${MAX_BCC} carriers.`);
     }
     const vals: Record<string, string> = {};
-    for (const f of fields) vals[f.name] = (values[f.name] || "").trim();
+    for (const f of fields) vals[f.name] = (typed[f.name] || "").trim();
     const lim = limit.trim();
     return { audience, ...who, template, values: vals, signature: sigOn, campaign: campaign.trim(), resend,
       limit: lim === "" ? null : Number(lim), attachments: attachments.map((a) => a.id), importance, bcc };
@@ -212,25 +214,65 @@ export default function SendPage() {
   const doPreview = () => previewOf(currentRequest());
 
   // "send it" / "send me a test" with no preview open: make the preview, then hand over to its own buttons
-  const previewThen = async (a: ChomuAction, tell: (t: string) => void) => {
-    const data = await previewOf(currentRequest());
+  const previewThen = async (a: ChomuAction, tell: (t: string) => void, typed = values) => {
+    const data = await previewOf(currentRequest(typed));
+    if (a.do === "preview") return previewWords(data);
     if (!(await until(() => chomuHandler(a.do) !== chomuMine.current))) return previewWords(data);
     return runChomu(a, tell);
   };
+
+  // Chomu asks for the shipment details still empty, one at a time (your answer goes in that box); null: all there
+  const askNext = (typed: Record<string, string>, next: Pending["next"], first: boolean) => {
+    const missing = fields.filter((f) => !f.optional && !(typed[f.name] || "").trim());
+    if (!missing.length) { setPending(null); return null; }
+    setPending({ fields: fields.map((f) => ({ name: f.name, label: f.label })), missing: missing.map((f) => f.name),
+      field: missing[0].name, next });
+    scrollToId("fieldsBox");
+    setTimeout(() => document.querySelector<HTMLInputElement>(`[data-field="${missing[0].name}"]`)?.focus(), 400);
+    return fieldQuestion(missing[0].name, missing[0].label, first);
+  };
+
+  // details Chomu heard ("delivery Atlanta, GA", or the answer to his question): into their boxes, then the next question
+  const fill = async (a: Extract<ChomuAction, { do: "fill" }>, tell: (t: string) => void) => {
+    const lang = getLang();
+    const names = new Set(fields.map((f) => f.name));
+    const add: Record<string, string> = {};
+    if (a.last) {
+      const last = lastValues();
+      for (const [k, v] of Object.entries(last)) if (v && (!fields.length || names.has(k))) add[k] = v;
+      if (!Object.keys(add).length) return FILLED.noLast[lang];
+    }
+    for (const [k, v] of Object.entries(a.values || {})) if (v && (!fields.length || names.has(k))) add[k] = v;
+    const typed = { ...values, ...add };
+    setValues(typed);
+    setPreview(null);  // a preview made before would be out of date
+    if (!fields.length) return FILLED.noForm[lang];
+    const next: Pending["next"] = a.send ? "send" : getPending()?.next || "";
+    const question = askNext(typed, next, false);
+    if (question) return question;
+    if (!next) return FILLED.ready[lang];
+    tell(FILLED.done[lang]);
+    return previewThen({ do: next }, tell, typed);
+  };
+
   chomuNow.current = async (a, tell) => {
     try {
+      if (a.do === "fill_cancel") { setPending(null); return; }
+      if (a.do === "fill") return await fill(a, tell);
       if (a.do === "preview") return previewWords(preview ? preview.data : await doPreview());
-      if (a.do === "send" || a.do === "test") return await previewThen(a, tell);
-    } catch (e) { return `${errorText(e)} Tell me who should get it, like "send the rate request to carriers in Houston".`; }
+      if (a.do === "send" || a.do === "test") return askNext(values, a.do, true) || await previewThen(a, tell);
+    } catch (e) { setPending(null); return `${errorText(e)} Tell me who should get it, like "send the rate request to carriers in Houston".`; }
     if (a.do !== "setup") return;
     return new Promise<string>((done) => {
       setPreview(null);
+      setPending(null);
       (async () => {
         await chooseAudience(a.audience);
         if (a.template) setTemplate(a.template);
         if (a.audience === "carriers" && a.port) setPort(a.port);
         if (a.audience === "customers") setGroupsOn(new Set(a.groups || []));
         if (a.last) { const last = lastValues(); setValues((v) => ({ ...v, ...last })); }
+        if (a.values) { const said = a.values; setValues((v) => ({ ...v, ...said })); }
         setChomuJob({ a, done, tell, until: Date.now() + 10000 });
       })();
     });
@@ -252,14 +294,8 @@ export default function SendPage() {
     }
     setChomuJob(null);
     if (a.audience === "carriers" && !a.port) { scrollToId("sendForm"); done(""); return undefined; }  // he asked which port
-    const missing = fields.filter((f) => !f.optional && !(values[f.name] || "").trim());
-    if (missing.length) {
-      scrollToId("fieldsBox");
-      setTimeout(() => document.querySelector<HTMLInputElement>(`[data-field="${missing[0].name}"]`)?.focus(), 400);
-      done(`Fill in the shipment details first: ${missing.map((f) => f.label).join(", ")}. Then say "Chomu, ${a.send ? "send it" : "preview"}", ` +
-        "or press Preview. Or say \"use the last shipment\" with your command.");
-      return undefined;
-    }
+    const question = askNext(values, a.send ? "send" : "preview", true);
+    if (question) { done(question); return undefined; }
     (async () => {
       try {
         const data = await previewOf(currentRequest());

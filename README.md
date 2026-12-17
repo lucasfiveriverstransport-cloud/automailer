@@ -55,6 +55,8 @@ version for people who prefer typing.
 | `mailer.py` | Shared logic used by the screen and the command line |
 | `assistant.py` | Chomu, the assistant: web search (Tavily), Google, and spoken commands (carried out by the page, `frontend/src/lib/chomu.ts`) |
 | `chomu_lang.py` | Chomu in Hindi and Punjabi: understands both (and Hinglish) and translates his replies |
+| `chomu_details.py` | Shipment details said out loud ("delivery Atlanta Georgia 30336, 40 high cube") turned into what goes in each box |
+| `chomu_ai.py` | Chomu's optional AI brain (Claude, by Anthropic): off until installed, signed in and switched on |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |
@@ -168,7 +170,8 @@ confirmation as in English (`chomu_lang.py` turns Hindi and Punjabi into the Eng
 
 | Say | What happens |
 |---|---|
-| "send the rate request to carriers in Houston" | Fills in the Send page (port, template), previews it, then shows the **Send to 312 carriers?** box. Missing shipment details: he asks for them first. |
+| "send the rate request to carriers in Houston", "send rate request to Houston", "ह्यूस्टन को रेट रिक्वेस्ट भेजो" | Fills in the Send page (port, template), previews it, then shows the **Send to 312 carriers?** box. Missing shipment details: he asks for them one at a time ("Where does it deliver?") and listens for your answer, no "Chomu" needed. Say "skip" / "रहने दो" to fill in the rest yourself. |
+| "delivery Atlanta Georgia 30336, 40 high cube, 42000 pounds" (with the command, or on its own) | Puts each detail in its box, tidied ("Atlanta, GA 30336", "40' HC", "42,000 lbs"). |
 | "...with the last shipment" (added to the above) | Fills in the shipment details from your last send. |
 | "prepare the hot load for carriers in Savannah" | The same, but stops at the preview. |
 | "email all customers", "send the customer intro to the Importers customers" | The same for customer groups. |
@@ -181,7 +184,8 @@ confirmation as in English (`chomu_lang.py` turns Hindi and Punjabi into the Eng
 | "check for bounces", "edit the rate request template" | Does it. |
 
 **No email ever goes out on his word alone.** A send, continuing a send, stopping one, a test email and adding to the
-do-not-email list each show a box on the screen, and only your click on it does it. Carrier Mailer itself refuses a
+do-not-email list each show a box on the screen, and only your click on it does it. Saying "yes" while the box is open
+only reminds you to press it; saying "no" / "नहीं" closes it, like **Not yet**. Carrier Mailer itself refuses a
 send that was not confirmed in that box. He does not delete anything.
 
 **Setting it up (once, about 2 minutes):**
@@ -193,7 +197,17 @@ send that was not confirmed in that box. He does not delete anything.
 
 **The voice:** Chomu has a child's voice: Ana, one of Edge's free "Natural" voices, which sound like a real person.
 You can choose another voice and press **Try** under **Settings > Chomu**. The voice is made by Edge itself, so
-it costs nothing and needs no account.
+it costs nothing and needs no account. Edge has no Hindi child's voice, so for Hindi and Punjabi he makes the Hindi voice
+higher and a little quicker (**Settings > Chomu > How he sounds in Hindi and Punjabi**: like a child, younger, or as it is).
+
+**The AI brain (optional, paid).** With it Chomu talks like an AI: normal conversation, commands said any way you like,
+and he remembers the last few minutes. It uses Claude (Anthropic), about 1 to 3 US cents an answer on your own
+Anthropic account. It stays off until all of these are done: an account at `console.anthropic.com` with billing,
+`pip install anthropic` for Carrier Mailer's Python, signing in with `ant auth login` (or a key pasted in
+**Settings > Chomu**), and switching on **AI brain** there. What goes to Anthropic then: what you say to Chomu and his
+answers, today's numbers, how your sends are going, and the names of your ports, groups and templates with their
+counts; never an email address from your lists. Commands, numbers and answers to his questions still go through his own
+free rules first, and every send still waits for your click.
 
 **What leaves your computer:** your question goes to Tavily to be searched; for Google, your browser opens Google
 with it, as if you had typed it there. When you talk, your voice goes to

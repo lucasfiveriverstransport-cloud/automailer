@@ -378,9 +378,26 @@ def to_english(text, facts):
         return None
     words = _words(_drop(SEND, s))
     if not lane:
-        if not words or (len(words) <= 2 and all(w in _clean("इसे इसको इहनूं इह ये यह it this").split() for w in words)):
+        small = _clean("इसे इसको इहनूं इह ये यह it this हां हाँ हा जी हांजी ठीक है ओके ok okay haan han ji ਹਾਂ ਜੀ अब now "
+                       "इन्हें इनको इहनां सब").split()
+        if not words or (len(words) <= 3 and all(w in small for w in words)):
             return "send it"
-        return None
+        # no "carriers" or "customers": the port or group named says who it is for (or else the template)
+        template, span = best_name(words, facts.templates(), cutoff=0.75)
+        rest = words[:span[0]] + words[span[1]:] if span else words
+        rest = [w for w in rest if not re.fullmatch(f"{ALL}|{_any('ईमेल', 'मेल', 'email', 'emails', 'को', 'नूं', 'ko', 'nu')}", w)]
+        port, _a = best_name(rest, [p["name"] for p in facts.ports()]) if rest else (None, None)
+        group, _b = best_name(rest, [g["name"] for g in facts.groups()]) if rest else (None, None)
+        if port and not group:
+            lane = "carriers"
+        elif group and not port:
+            lane = "customers"
+        elif template and "customer" in template:
+            lane = "customers"
+        elif template:
+            lane = "carriers"
+        else:
+            return None
     prepare = _any("तैयार करो", "तैयार कर दो", "सेट करो", "सेट अप", "त्यार करो", "तिआर करो", "बना दो", "बनाओ")
     verb = "prepare" if _has(prepare, s) else "send"
     last = _has(_any("पिछली", "पिछले", "पिछला", "पहले वाली", "वही", "same", "last"), s) and \
@@ -575,6 +592,36 @@ REPLIES = [
      "ਇੱਕ ਮਿੰਟ ਵਿੱਚ ਬਹੁਤ ਸਾਰੀਆਂ ਗੂਗਲ ਖੋਜਾਂ ਹੋ ਗਈਆਂ। ਥੋੜ੍ਹਾ ਰੁਕ ਕੇ ਫਿਰ ਪੁੱਛੋ।"),
     (r"Okay, I'll speak Hindi now\.", "ठीक है, अब मैं हिंदी में बात करूँगा।", "ਠੀਕ ਹੈ, ਹੁਣ ਮੈਂ ਹਿੰਦੀ ਵਿੱਚ ਗੱਲ ਕਰਾਂਗਾ।"),
     (r"Okay, I'll speak Punjabi now\.", "ठीक है, अब मैं पंजाबी में बात करूँगा।", "ਠੀਕ ਹੈ, ਹੁਣ ਮੈਂ ਪੰਜਾਬੀ ਵਿੱਚ ਗੱਲ ਕਰਾਂਗਾ।"),
+    # sending by voice, and the shipment details
+    (r"I didn't get that command\..*",
+     "मैं यह काम समझ नहीं पाया। जैसे बोलिए: \"ह्यूस्टन को रेट रिक्वेस्ट भेजो\", फिर जब मैं पूछूँ तो डिलीवरी, इक्विपमेंट वगैरह बताइए।",
+     "ਮੈਂ ਇਹ ਕੰਮ ਸਮਝ ਨਹੀਂ ਸਕਿਆ। ਜਿਵੇਂ ਬੋਲੋ: \"ਹਿਊਸਟਨ ਨੂੰ ਰੇਟ ਰਿਕਵੈਸਟ ਭੇਜੋ\", ਫਿਰ ਜਦੋਂ ਮੈਂ ਪੁੱਛਾਂ ਤਾਂ ਡਿਲੀਵਰੀ, ਇਕੁਇਪਮੈਂਟ ਵਗੈਰਾ ਦੱਸੋ।"),
+    (r"Okay, I stopped asking\..*", "ठीक है, मैंने पूछना बंद कर दिया। जो आपने बताया वह भर दिया है; बाकी स्क्रीन पर भर दीजिए।",
+     "ਠੀਕ ਹੈ, ਮੈਂ ਪੁੱਛਣਾ ਬੰਦ ਕਰ ਦਿੱਤਾ। ਜੋ ਤੁਸੀਂ ਦੱਸਿਆ ਉਹ ਭਰ ਦਿੱਤਾ ਹੈ; ਬਾਕੀ ਸਕ੍ਰੀਨ 'ਤੇ ਭਰ ਦਿਓ।"),
+    (r"I couldn't find a port or customer group called (?P<x>.+?)\. Say, for example:.*",
+     "\"{x}\" नाम का कोई पोर्ट या कस्टमर ग्रुप नहीं मिला। जैसे बोलिए: \"ह्यूस्टन को रेट रिक्वेस्ट भेजो\"।",
+     "\"{x}\" ਨਾਂ ਦਾ ਕੋਈ ਪੋਰਟ ਜਾਂ ਕਸਟਮਰ ਗਰੁੱਪ ਨਹੀਂ ਲੱਭਿਆ। ਜਿਵੇਂ ਬੋਲੋ: \"ਹਿਊਸਟਨ ਨੂੰ ਰੇਟ ਰਿਕਵੈਸਟ ਭੇਜੋ\"।"),
+    (r"Carriers or customers\? .*",
+     "कैरियर्स या कस्टमर्स? जैसे बोलिए: \"ह्यूस्टन के कैरियर्स को रेट रिक्वेस्ट भेजो\" या \"सब कस्टमर्स को कस्टमर इंट्रो भेजो\"।",
+     "ਕੈਰੀਅਰਾਂ ਜਾਂ ਕਸਟਮਰਾਂ? ਜਿਵੇਂ ਬੋਲੋ: \"ਹਿਊਸਟਨ ਦੇ ਕੈਰੀਅਰਾਂ ਨੂੰ ਰੇਟ ਰਿਕਵੈਸਟ ਭੇਜੋ\" ਜਾਂ \"ਸਾਰੇ ਕਸਟਮਰਾਂ ਨੂੰ ਕਸਟਮਰ ਇੰਟਰੋ ਭੇਜੋ\"।"),
+    # the AI brain
+    (r"My AI brain isn't (?:set up yet|installed)\..*", "मेरा AI दिमाग अभी सेट नहीं है। Settings में चोमू वाला हिस्सा देखिए।",
+     "ਮੇਰਾ AI ਦਿਮਾਗ ਹਾਲੇ ਸੈੱਟ ਨਹੀਂ ਹੈ। Settings ਵਿੱਚ ਚੋਮੂ ਵਾਲਾ ਹਿੱਸਾ ਦੇਖੋ।"),
+    (r"My AI brain couldn't sign in to Anthropic\..*", "मेरा AI दिमाग Anthropic में साइन इन नहीं कर पाया। फिर से साइन इन कीजिए, या Settings में की देखिए।",
+     "ਮੇਰਾ AI ਦਿਮਾਗ Anthropic ਵਿੱਚ ਸਾਈਨ ਇਨ ਨਹੀਂ ਕਰ ਸਕਿਆ। ਫਿਰ ਤੋਂ ਸਾਈਨ ਇਨ ਕਰੋ, ਜਾਂ Settings ਵਿੱਚ ਕੀ ਦੇਖੋ।"),
+    (r"The Anthropic account doesn't allow this\..*", "Anthropic अकाउंट इसकी इजाज़त नहीं देता। Claude Console पर देखिए।",
+     "Anthropic ਅਕਾਊਂਟ ਇਸ ਦੀ ਇਜਾਜ਼ਤ ਨਹੀਂ ਦਿੰਦਾ। Claude Console 'ਤੇ ਦੇਖੋ।"),
+    (r"My AI brain is busy.*", "मेरा AI दिमाग अभी व्यस्त है, या अकाउंट की लिमिट पूरी हो गई। एक मिनट बाद फिर कोशिश कीजिए।",
+     "ਮੇਰਾ AI ਦਿਮਾਗ ਹੁਣ ਰੁੱਝਿਆ ਹੈ, ਜਾਂ ਅਕਾਊਂਟ ਦੀ ਲਿਮਿਟ ਪੂਰੀ ਹੋ ਗਈ। ਇੱਕ ਮਿੰਟ ਬਾਅਦ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"),
+    (r"The Anthropic account has no credit left\..*", "Anthropic अकाउंट में क्रेडिट खत्म हो गया है। Claude Console पर और जोड़िए।",
+     "Anthropic ਅਕਾਊਂਟ ਵਿੱਚ ਕ੍ਰੈਡਿਟ ਖ਼ਤਮ ਹੋ ਗਿਆ ਹੈ। Claude Console 'ਤੇ ਹੋਰ ਜੋੜੋ।"),
+    (r"My AI brain didn't understand that request\..*", "मेरा AI दिमाग यह समझ नहीं पाया। दूसरे तरीके से बोलिए।",
+     "ਮੇਰਾ AI ਦਿਮਾਗ ਇਹ ਸਮਝ ਨਹੀਂ ਸਕਿਆ। ਹੋਰ ਤਰੀਕੇ ਨਾਲ ਬੋਲੋ।"),
+    (r"Anthropic's service had a problem\..*", "Anthropic की सर्विस में दिक्कत आई। थोड़ी देर में फिर कोशिश कीजिए।",
+     "Anthropic ਦੀ ਸਰਵਿਸ ਵਿੱਚ ਦਿੱਕਤ ਆਈ। ਥੋੜ੍ਹੀ ਦੇਰ ਵਿੱਚ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"),
+    (r"I can't reach Anthropic\..*", "मैं Anthropic तक नहीं पहुँच पा रहा। इंटरनेट देखिए।", "ਮੈਂ Anthropic ਤੱਕ ਨਹੀਂ ਪਹੁੰਚ ਪਾ ਰਿਹਾ। ਇੰਟਰਨੈੱਟ ਦੇਖੋ।"),
+    (r"Sorry, I got muddled\..*", "माफ़ कीजिए, मैं उलझ गया। एक बार फिर बोलिए?", "ਮਾਫ਼ ਕਰਨਾ, ਮੈਂ ਉਲਝ ਗਿਆ। ਇੱਕ ਵਾਰ ਫਿਰ ਬੋਲੋ?"),
+    (r"Sorry, I can't help with that one\.", "माफ़ कीजिए, इसमें मैं मदद नहीं कर सकता।", "ਮਾਫ਼ ਕਰਨਾ, ਇਸ ਵਿੱਚ ਮੈਂ ਮਦਦ ਨਹੀਂ ਕਰ ਸਕਦਾ।"),
 ]
 _REPLIES = [(re.compile(p, re.S), hi, pa) for p, hi, pa in REPLIES]
 

@@ -22,6 +22,8 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 
+import chomu_ai
+import chomu_details
 import chomu_lang
 import mailer
 
@@ -34,7 +36,7 @@ TIMEOUT = 25
 
 KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{16,200}$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")  # hidden and direction-flipping letters
-SERVICES = {"tavily": "Tavily"}
+SERVICES = {"tavily": "Tavily", "anthropic": "Anthropic"}
 
 
 class AssistantError(mailer.UserError):
@@ -97,6 +99,7 @@ def keys_public():
     for name in SERVICES:
         key = keys.get(name, "")
         out[name] = {"saved": bool(key), "end": key[-4:] if key else ""}
+    out["ai"] = chomu_ai.status()
     return out
 
 
@@ -269,16 +272,23 @@ def _count_words(n, one, many):
     return f"{n:,} {one if n == 1 else many}"
 
 
-def answer(text, facts, last="", spoken=False, lang="en"):
+def answer(text, facts, last="", spoken=False, lang="en", pending=None, ai=False, outcome=None):
     """What to say back, and maybe something for the page to do: {"say", "kind", "speak"?, "go"?, "action"?,
     "answer"?, "results"?, "google"?, "need_key"?, "lang"}. kind "do" carries an action for the page to carry out
     with its own buttons and confirmations (nothing here sends). last: the question before, for "google it".
     spoken: heard through the microphone, where a word or two is usually chatter rather than something to look up.
     lang: the language Chomu speaks, "en", "hi" (Hindi) or "pa" (Punjabi); Hindi or Punjabi words are understood
     whatever it is, and the reply comes in the language you used.
+    pending: the Send page's question waiting for an answer ({"fields", "missing", "field", "send"}: "What's the
+    delivery?"), so "Atlanta Georgia 30336" goes in the Delivery box.
+    ai: you switched on the AI brain (Claude): what Chomu's own rules don't understand goes to it.
+    outcome: what the page said after carrying out his last command, for the AI brain's memory.
     facts: an object with first_name(), today() -> (sent, cap), jobs() -> {lane: job}, ports() -> [{name, count}],
     total() -> carrier addresses, groups() -> [{name, count}], templates() -> [names]."""
     lang = lang if lang in chomu_lang.LANGS else "en"
+    use_ai = bool(ai) and chomu_ai.ready()
+    if outcome:
+        chomu_ai.note_outcome(outcome)
     try:
         q = clean_question(text)
     except AssistantError as e:
@@ -288,20 +298,174 @@ def answer(text, facts, last="", spoken=False, lang="en"):
     if switch:
         return chomu_lang.translate_reply({"say": chomu_lang.SWITCHED[switch], "kind": "do",
                                            "action": {"do": "language", "lang": switch}}, switch)
-    if reply_lang == "en" and not chomu_lang.has_indic(q):  # English, or Hindi typed in English letters
-        english = chomu_lang.to_english(q, facts) if chomu_lang.ROMAN_HINT_RE.search(q) else None
-        return {**_answer(english or q, facts, last, spoken and not english), "lang": "en"}
-    english = chomu_lang.to_english(q, facts) if chomu_lang.worth_translating(q) else None
-    if english is not None:
-        r = _answer(english or "chomu", facts, last, False)
-    elif chomu_lang.has_indic(q):  # not a command: a question to look up, in the words you used
-        r = _look_up(q, spoken and len(q.split()) < 2)
+    pending = _pending(pending)
+    if pending:
+        r = _answer_pending(q, pending)
+        if r:
+            return chomu_lang.translate_reply(r, reply_lang)
+    r = _details_command(q)
+    if r:
+        return chomu_lang.translate_reply(r, reply_lang)
+    head, details = _split_details(q)
+    if reply_lang == "en" and not chomu_lang.has_indic(head):  # English, or Hindi typed in English letters
+        english = chomu_lang.to_english(head, facts) if chomu_lang.ROMAN_HINT_RE.search(head) else None
+        r = _answer(english or head, facts, last, spoken and not english, use_ai)
     else:
-        r = _answer(q, facts, last, spoken)
+        english = chomu_lang.to_english(head, facts) if chomu_lang.worth_translating(head) else None
+        if english is not None:
+            r = _answer(english or "chomu", facts, last, False, use_ai)
+        elif chomu_lang.has_indic(head):  # not a command: a question to look up, in the words you used
+            if _sounds_like_command(head):
+                r = {"say": NOT_A_COMMAND, "kind": "chat", "fallback": True}
+            else:
+                r = {"kind": "ai"} if use_ai else _look_up(head, spoken and len(head.split()) < 2)
+        else:
+            r = _answer(head, facts, last, spoken, use_ai)
+    # with the AI brain on, it does the talking: anything the rules could only answer with words (a greeting, help,
+    # "which one do you mean?"); commands, numbers and pages stay with the rules, which are sure and cost nothing
+    if r.get("kind") == "ai" or (use_ai and (r.get("fallback") or (r.get("kind") in ("chat", "help") and not r.get("action")))):
+        return chomu_lang.translate_reply(chomu_ai.reply(q, facts, reply_lang, pending=pending), reply_lang)
+    r.pop("fallback", None)
+    if details and isinstance(r.get("action"), dict) and r["action"].get("do") == "setup":
+        r["action"]["values"] = details
     return chomu_lang.translate_reply(r, reply_lang)
 
 
-def _answer(q, facts, last, spoken):
+NOT_A_COMMAND = ("I didn't get that command. Say, for example: \"send the rate request to Houston\", then tell me the "
+                 "delivery, equipment and so on when I ask.")
+YES_RE = re.compile(r"^(?:yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|alright|all right|fine|haan|han|ha|haa|ji|"
+                    r"ji haan|theek hai|thik hai|हां|हाँ|हा|जी|जी हां|जी हाँ|ठीक है|ओके|ਹਾਂ|ਜੀ|ਠੀਕ ਹੈ)[.!]?$", re.I)
+CANCEL_RE = re.compile(r"^(?:no|nope|not now|skip|skip it|cancel|cancel it|never mind|nevermind|forget it|leave it|stop|"
+                       r"don't|do not|nahi|nahin|rehne do|chhodo|नहीं|नही|ना|रहने दो|छोड़ो|छोड़ दो|कैंसल|रुको|बस|"
+                       r"ਨਹੀਂ|ਰਹਿਣ ਦਿਓ|ਛੱਡੋ|ਛੱਡ ਦਿਓ|ਕੈਂਸਲ)[.!]?$", re.I)
+LAST_SHIPMENT_RE = re.compile(r"^(?:(?:use|fill in|take|same as)\s+)?(?:the\s+)?(?:last|same|previous)\s+"
+                              r"(?:shipment|details|shipment details|one|time)(?:\s+(?:again|as before|as last time))?$"
+                              r"|^same as (?:last time|before)$"
+                              r"|^(?:पिछली|पिछला|पिछले|पहले वाली|पहले वाला|वही|ਪਿਛਲੀ|ਪਿਛਲਾ|ਓਹੀ)\s*(?:वाली|वाला|वाले|शिपमेंट|डिटेल्स|"
+                              r"ਸ਼ਿਪਮੈਂਟ|ਵਾਲੀ|ਵਾਲਾ)?\s*(?:वाली|वाला|डालो|भरो|लगाओ|ਪਾਓ|ਭਰੋ)?$", re.I)
+COMMAND_START_RE = re.compile(r"^(?:send|resend|e-?mail|mail|pause|stop|cancel the|continue|resume|unpause|open|show|go to|"
+                              r"google|search|add|check|preview|help|what|who|how|when|where|why|is|are|can|speak|talk|"
+                              r"switch|set up|setup|prepare|follow)\b", re.I)
+FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+
+
+def _pending(p):
+    """The page's question, checked (it comes from the page)."""
+    if not isinstance(p, dict):
+        return None
+    fields = [f for f in (p.get("fields") or [])[:30] if isinstance(f, dict) and isinstance(f.get("name"), str)
+              and FIELD_NAME_RE.match(f["name"])]
+    names = [f["name"] for f in fields]
+    missing = [n for n in (p.get("missing") or [])[:30] if n in names]
+    field = p.get("field") if p.get("field") in names else (missing[0] if missing else None)
+    if not field:
+        return None
+    labels = {f["name"]: str(f.get("label") or f["name"])[:60] for f in fields}
+    return {"fields": names, "labels": labels, "missing": missing, "field": field, "send": p.get("send") is True}
+
+
+def _bare(q):
+    s = FILLER_RE.sub("", q.strip()).strip(" ?!.,।")
+    s = re.sub(rf"^(?:{chomu_lang.NAME_WORDS}|{chomu_lang.FILLER})\s*", "", chomu_lang._letters(s)) if chomu_lang.has_indic(s) else s
+    return chomu_lang.gurmukhi_to_devanagari(s).strip(" ?!.,।") if chomu_lang.GURU_RE.search(s) else s
+
+
+def _answer_pending(q, pending):
+    """An answer to the page's question ("What's the delivery?"), or None when it is something else to do."""
+    bare = _bare(q)
+    low = bare.lower()
+    if CANCEL_RE.match(low) or CANCEL_RE.match(q.strip(" ?!.,।")):
+        return {"say": "Okay, I stopped asking. What you told me is filled in; finish the rest on the screen.",
+                "kind": "do", "action": {"do": "fill_cancel"}}
+    if LAST_SHIPMENT_RE.match(low) or LAST_SHIPMENT_RE.match(q.strip(" ?!.,।")):
+        return {"say": "", "kind": "do", "action": {"do": "fill", "last": True}}
+    values = chomu_details.parse(bare, pending["fields"])
+    named = bool(values) and chomu_details._parse(bare, pending["fields"])[1]
+    if named:
+        return {"say": "", "kind": "do", "action": {"do": "fill", "values": values}}
+    if YES_RE.match(low) or COMMAND_START_RE.match(low) or chomu_lang.language_switch(q):
+        return None  # another command ("send it", "pause the send"): done as usual
+    if chomu_lang.has_indic(bare) and chomu_lang.worth_translating(bare):
+        english = chomu_lang.to_english(bare, _NO_FACTS)
+        if english:
+            return None
+    values = chomu_details.said_alone(bare, pending["field"], pending["fields"])
+    if not values:
+        return None
+    return {"say": "", "kind": "do", "action": {"do": "fill", "values": values}}
+
+
+class _NoFacts:
+    """For telling whether Hindi words are a command at all (no lists needed for that)."""
+    def ports(self):
+        return []
+
+    def groups(self):
+        return []
+
+    def templates(self):
+        return []
+
+    def today(self):
+        return 0, 0
+
+    def jobs(self):
+        return {}
+
+    def first_name(self):
+        return ""
+
+    def total(self):
+        return 0
+
+
+_NO_FACTS = _NoFacts()
+DETAIL_WORDS = ("delivery", "deliver to", "delivering to", "equipment", "commodity", "weight", "shipment type",
+                "ready date", "pickup date", "pick up date", "notes", "डिलीवरी", "डिलिवरी", "इक्विपमेंट", "कमोडिटी",
+                "वेट", "वजन", "शिपमेंट टाइप", "रेडी डेट", "नोट्स", "ਡਿਲੀਵਰੀ", "ਕਮੋਡਿਟੀ", "ਵੇਟ", "ਵਜ਼ਨ")
+DETAIL_RE = re.compile(r"(?:^|,|\s)(?:(?:and|with|plus|और|के साथ)\s+)?(?:the\s+)?(?:" +
+                       "|".join(re.escape(w) for w in sorted(DETAIL_WORDS, key=len, reverse=True)) +
+                       r")(?![\w\u0900-\u097f\u0a00-\u0a7f])", re.I)
+
+
+def _details_command(q):
+    """ "delivery Atlanta Georgia 30336", "set the equipment to 40 high cube", "use the last shipment": for the
+    boxes of the Send page."""
+    bare = _bare(q)
+    low = bare.lower()
+    if LAST_SHIPMENT_RE.match(low):
+        return {"say": "", "kind": "do", "action": {"do": "fill", "last": True}, "go": "send"}
+    m = re.match(r"^(?:set|change|make|put|fill in|update)\s+(?:the\s+)?(?P<rest>.+)$", low)
+    text = bare[m.start("rest"):] if m else bare
+    text = re.sub(r"^(?P<f>\w+(?:\s\w+)?)\s+to\s+", r"\g<f> ", text) if m else text
+    hit = DETAIL_RE.match(chomu_lang.gurmukhi_to_devanagari(text))
+    if not hit or hit.start() != 0:
+        return None
+    values = chomu_details.parse(text)
+    if not values:
+        return None
+    return {"say": "", "kind": "do", "action": {"do": "fill", "values": values}, "go": "send"}
+
+
+def _split_details(q):
+    """ "send the rate request to Houston, delivery Atlanta GA 30336, 40 high cube" -> the command, and the details."""
+    s = chomu_lang.gurmukhi_to_devanagari(q) if chomu_lang.GURU_RE.search(q) else q
+    m = DETAIL_RE.search(s)
+    if not m or m.start() == 0 or not re.search(r"\b(?:send|e-?mail|mail|set up|setup|prepare)\b|भेज|ਭੇਜ|सेंड|ਸੈਂਡ",
+                                                 s[:m.start()], re.I):
+        return q, {}
+    details = chomu_details.parse(s[m.start():])
+    return (q[:m.start()].rstrip(" ,") if s is q else s[:m.start()].rstrip(" ,")), details
+
+
+def _sounds_like_command(text):
+    """Hindi or Punjabi words that ask for something to be done (not a question to look up)."""
+    s = chomu_lang._clean(chomu_lang.gurmukhi_to_devanagari(text))
+    return any(chomu_lang._has(p, s) for p in (chomu_lang.SEND, chomu_lang.PAUSE, chomu_lang.STOP, chomu_lang.CONTINUE)) \
+        or bool(re.search(r"(?:करो|कर दो|कीजिए|करें|ਕਰੋ|ਕਰ ਦਿਓ)$", s))
+
+
+def _answer(q, facts, last, spoken, ai=False):
     plain = FILLER_RE.sub("", q.strip().rstrip("?!.").strip())
     low = plain.lower()
     words = _norm(plain)
@@ -338,7 +502,7 @@ def _answer(q, facts, last, spoken):
                        "\"open the carrier list\", for example.", "kind": "refused"}
     if ACTION_RE.match(low) or re.search(r"\b(?:send|email) (?:it|them|this|that|the email|an email|emails) to\b", low):
         return {"say": "I can set that up for you. Say, for example: \"send the rate request to carriers in Houston\", "
-                       "\"email all customers\" or \"follow up on the last send\".", "kind": "chat"}
+                       "\"email all customers\" or \"follow up on the last send\".", "kind": "chat", "fallback": True}
 
     m = re.match(r"^(?:open|go to|go back to|show|show me|take me to|switch to|bring up|let me see)\s+(.+)$", low)
     if m:
@@ -346,6 +510,11 @@ def _answer(q, facts, last, spoken):
         if tab:
             return {"say": f"Here's the {PAGE_NAMES[tab]} page.", "kind": "go", "go": tab}
 
+    if ai:
+        return {"kind": "ai"}
+    if spoken and (YES_RE.match(low) or CANCEL_RE.match(low)):  # "yes", "no", "okay": nothing to look up
+        return {"say": "Sorry, I didn't get that. Ask about a company, or say \"help\" to hear what I can do.",
+                "kind": "chat"}
     return _look_up(plain, spoken and len(words) < 3 and not LOOKUP_RE.search(low))
 
 
@@ -443,8 +612,11 @@ VERB_RE = re.compile(r"^(?P<verb>send|e-?mail|mail|set up|setup|prepare|get read
                      r"(?:(?:a|an|the|my|new|out)\s+)*(?P<rest>.*)$")
 PREVIEW_RE = re.compile(r"^(?:preview|show (?:me )?(?:the )?preview|check (?:it|the send|the email)|let me see (?:it|the preview)"
                         r"|(?:show|open) (?:me )?the email)$")
-SEND_NOW_RE = re.compile(r"^(?:send(?: it| this| that| them| the emails?| now| it now| the send| it out)?"
-                         r"|go ahead(?: and send(?: it)?)?|start (?:the )?(?:send|sending)|ok send it|yes send it)$")
+SEND_NOW_RE = re.compile(r"^(?:(?:yes|yeah|ok|okay|alright|sure|go ahead and|go ahead,?|now|please),?\s+)*"
+                         r"(?:send|start sending|start the send|send out)(?:\s+(?:it|this|that|them|these|those|the emails?|the send|"
+                         r"out|it out|them out|everything|all of them|all|the rate requests?))?(?:\s+(?:now|right now|please|out|then|"
+                         r"too|already|off))*$"
+                         r"|^(?:yes,?\s+)?go ahead(?: and send(?: it| them)?)?$|^(?:ok|okay|yes),?\s+go$")
 TEST_RE = re.compile(r"^(?:(?:send|e-?mail|mail)\s+(?:me\s+)?(?:a\s+)?test\b.*|(?:do|run)\s+(?:a\s+)?test(?: send| email)?)$")
 PAUSE_RE = re.compile(r"^pause\b(?!.*\b(?:music|video)\b)|^put (?:the |my )?(?:\w+ )?(?:send|sending|emails?)\b.* on hold")
 STOP_RE = re.compile(r"^(?:stop|cancel|end|abort)\s+(?:(?:the|my|all|this|that)\s+)*(?:(?:carriers?|customers?)\s+)?"
@@ -459,7 +631,7 @@ ADD_RE = re.compile(r"^add\s+(?:a\s+|the\s+|new\s+|one\s+)*(?P<who>carrier|custo
                     r"(?:the\s+)?(?P<w2>.+?)(?:\s+(?:port|group|list))?$")
 TEMPLATE_RE = re.compile(r"^(?:edit|open|change|show(?: me)?)\s+(?:the\s+|my\s+)?(?P<t>.+?)\s+template$")
 BOUNCE_RE = re.compile(r"^(?:check|look)\s+(?:for\s+|the\s+|my\s+)*(?:bounces|bounced emails|bounce notices|replies|bounced)\b")
-LAST_RE = re.compile(r"\s*,?\s*(?:with|using|use)\s+(?:the\s+)?(?:last|same|previous)\s+(?:shipment|details|shipment details)"
+LAST_RE = re.compile(r"\s*,?\s*(?:with|using|use)\s+(?:the\s+)?(?:last|same|previous)\s+(?:shipment details|shipment|details)"
                      r"(?:\s+(?:as\s+)?(?:last time|again|before))?")
 WHEN_WORDS_RE = re.compile(r"\s+(?:today|now|please|right now|for me|again)$")
 
@@ -489,6 +661,27 @@ def _template_for(phrase, names):
     return (near[0] if len(near) == 1 else None), want
 
 
+def _template_in(text, names):
+    """(name, start, end) of the longest template name said in text, or None."""
+    best = None
+    for n in names:
+        phrase = r"\s*-?\s*".join(re.escape(w) for w in _norm(n.replace("_", " ")))
+        for m in re.finditer(rf"\b{phrase}\b", text):
+            if not best or m.end() - m.start() > best[2] - best[1]:
+                best = (n, m.start(), m.end())
+    return best
+
+
+def _lane_of(template):
+    """Who a template is for, by its name: customer_intro -> customers, rate_request -> carriers."""
+    t = (template or "").lower()
+    if "customer" in t:
+        return "customers"
+    if any(w in t for w in ("carrier", "rate", "hot_load", "load", "quote", "truck")):
+        return "carriers"
+    return None
+
+
 def _pick(where, items):
     """Ports or customer groups whose name fits what was said: the exact one, else all that contain it."""
     want = " ".join(_norm(re.sub(r"\s+port$", "", where)))
@@ -498,7 +691,11 @@ def _pick(where, items):
     exact = [i for n, i in names if n == want or n.split(" ")[0] == want and len(want) > 2]
     if len(exact) == 1:
         return exact
-    return [i for n, i in names if want in n]
+    if 2 <= len(want) <= 3 and " " not in want:  # "LA": the first letters of "Los Angeles"
+        initials = [i for _n, i in names if "".join(w[0] for w in _norm(i["name"].split(",")[0])) == want]
+        if len(initials) == 1:
+            return initials
+    return [i for n, i in names if re.search(rf"\b{re.escape(want)}", n)]
 
 
 def _label(name):
@@ -569,35 +766,70 @@ def _add_one(who, said_email, where, facts):
 
 
 def _setup(plain, low, facts):
-    """ "send the rate request to carriers in Houston", "email all customers", "prepare the customer intro for the
-    Companies customers"... -> fill in the Send page, preview, and (for "send") ask you on the screen."""
+    """ "send the rate request to carriers in Houston", "send rate request to Houston", "email all customers",
+    "prepare the customer intro for Companies"... -> fill in the Send page, preview, and (for "send") ask you on the
+    screen. Without "carriers" or "customers", the port or group named (or the template) says who it is for."""
     last = bool(LAST_RE.search(low))
     m = VERB_RE.match(WHEN_WORDS_RE.sub("", LAST_RE.sub("", low)).strip())
     if not m:
         return None
     rest = m.group("rest")
-    auds = list(re.finditer(r"\b(?P<a>carriers?|customers?)\b", rest))  # the last one: "the customer intro to customers"
-    if not auds:
-        return None
-    aud = auds[-1]
     send = m.group("verb") not in ("set up", "setup", "prepare", "get ready", "make", "create")
-    audience = "carriers" if aud.group("a").startswith("carrier") else "customers"
-    before, after = rest[:aud.start()], rest[aud.end():]
-    # the template: what comes before "to"/"for" ahead of the audience ("the rate request to ...")
-    split = re.search(r"\b(?:to|for)\b(?!.*\b(?:to|for)\b)", before)
-    tpl_part = before[:split.start()] if split else ""
-    near = (before[split.end():] if split else before).strip()  # "Houston" in "to Houston carriers"
-    template = None
-    if tpl_part.strip():
-        template, want = _template_for(tpl_part, facts.templates())
+    if last and re.fullmatch(r"\s*(?:it|this|that|them|the emails?|everything)?\s*", rest):
+        # "send it with the last shipment": those details in the boxes, then the usual check and confirmation
+        return {"say": "", "kind": "do", "action": {"do": "fill", "last": True, "send": send}, "go": "send"}
+    names = facts.templates()
+    hit = _template_in(rest, names)  # first, so "customer" in "customer intro" is not taken for who gets it
+    scan = rest if not hit else rest[:hit[1]] + " " * (hit[2] - hit[1]) + rest[hit[2]:]
+    auds = list(re.finditer(r"\b(?P<a>carriers?|customers?)\b", scan))
+    template = hit[0] if hit else None
+    if auds:
+        aud = auds[-1]  # the last one: "the customer intro to customers"
+        audience = "carriers" if aud.group("a").startswith("carrier") else "customers"
+        before, after = scan[:aud.start()], scan[aud.end():]
+        # the template: what comes before "to"/"for" ahead of the audience ("the rate request to ...")
+        split = re.search(r"\b(?:to|for)\b(?!.*\b(?:to|for)\b)", before)
+        tpl_part = before[:split.start()] if split else ""
+        near = (before[split.end():] if split else before).strip()  # "Houston" in "to Houston carriers"
+        w = re.search(r"\b(?:in|at|for|from|near|of)\s+(?:the\s+)?(?:port\s+of\s+)?(?P<w>.+)$", after)
+        # anything else after it must be a port or group too ("customers ABC Logistics" is not one, and is not "all")
+        where = (w.group("w") if w else after).strip()
+        if not where:
+            where = re.sub(r"^(?:all|the|my|every)\s+|\b(?:all|the|my)\b", "", near).strip()
+    else:
+        split = re.search(r"\b(?:to|for)\b(?!.*\b(?:to|for)\b)", scan)
+        tpl_part = scan[:split.start()] if split else scan
+        where = scan[split.end():] if split else ""
+        where = re.sub(r"^\s*(?:the\s+)?(?:port\s+of\s+|people\s+(?:in|at)\s+|everyone\s+(?:in|at)\s+)?", "", where)
+        where = re.sub(r"\s+(?:port|group|list|people|contacts)$", "", where.strip())
+        if not template and tpl_part.strip():
+            template, _want = _template_for(tpl_part, names)
+        everyone = re.fullmatch(r"(?:all|everyone|everybody|all of them)", where.strip())
+        ports = _pick(where, facts.ports()) if where.strip() and not everyone else []
+        groups = _pick(where, facts.groups()) if where.strip() and not everyone else []
+        hint = _lane_of(template)
+        if ports and not groups:
+            audience = "carriers"
+        elif groups and not ports:
+            audience = "customers"
+        elif not template:
+            return None  # nothing here says it is a send ("email address of ABC Logistics" is a question)
+        elif hint and (not where.strip() or everyone or (ports and groups)):
+            audience = hint
+        elif where.strip() and not ports and not groups:
+            return {"say": f"I couldn't find a port or customer group called {where.strip()}. Say, for example: "
+                           "\"send the rate request to Houston\".", "kind": "chat"}
+        else:
+            return {"say": "Carriers or customers? Say, for example: \"send the rate request to carriers in Houston\" "
+                           "or \"send the customer intro to all customers\".", "kind": "chat"}
+        if everyone:
+            where = ""
+        tpl_part = "" if template else tpl_part
+    if not template and tpl_part.strip():
+        template, want = _template_for(tpl_part, names)
         if not template and want:
             return {"say": f"I couldn't find a template called {want}. Your templates: "
-                           f"{', '.join(_label(n) for n in facts.templates())}.", "kind": "chat"}
-    w = re.search(r"\b(?:in|at|for|from|near|of)\s+(?:the\s+)?(?:port\s+of\s+)?(?P<w>.+)$", after)
-    # anything else after it must be a port or group too ("customers ABC Logistics" is not one, and is not "all")
-    where = (w.group("w") if w else after).strip()
-    if not where:
-        where = re.sub(r"^(?:all|the|my|every)\s+|\b(?:all|the|my)\b", "", near).strip()
+                           f"{', '.join(_label(n) for n in names)}.", "kind": "chat"}
     what = f"the {_label(template)} email" if template else "the email"
     if audience == "carriers":
         ports = facts.ports()
@@ -614,7 +846,7 @@ def _setup(plain, low, facts):
         return {"say": f"Okay! Setting up {what} to carriers at {port}.",
                 "kind": "do", "go": "send",
                 "action": {"do": "setup", "audience": "carriers", "port": port, "template": template, "send": send,
-                       "last": last}}
+                           "last": last}}
     groups = facts.groups()
     if not groups:
         return {"say": "You have no customers yet. Add them on the Customer list page.", "kind": "chat", "go": "customers"}
