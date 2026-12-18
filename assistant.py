@@ -1,6 +1,7 @@
-"""Chomu, Carrier Mailer's assistant: answers what you type or say, searches the web (Tavily, read out loud) and
-opens normal Google searches in your browser. His voice is one of the free natural voices built into Edge, played by
-the page itself, so nothing he says is sent anywhere.
+"""Chomu, Carrier Mailer's assistant: answers what you type or say, chats ("how are you?", chomu_chat.py, answered on
+this computer), looks up company questions (Tavily, free, read out loud, if its key is saved) and opens normal Google
+searches in your browser when you ask him to search, always in English. His voice is one of the free natural voices
+built into Edge, played by the page itself, so nothing he says is sent anywhere. Nothing here costs money.
 
 He also takes commands ("send the rate request to carriers in Houston", "pause the send"). Nothing here sends:
 answer() only works out what was asked, and the page then does it with its own buttons. A send, continuing one,
@@ -22,7 +23,7 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 
-import chomu_ai
+import chomu_chat
 import chomu_details
 import chomu_lang
 import mailer
@@ -36,7 +37,7 @@ TIMEOUT = 25
 
 KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{16,200}$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")  # hidden and direction-flipping letters
-SERVICES = {"tavily": "Tavily", "anthropic": "Anthropic"}
+SERVICES = {"tavily": "Tavily"}
 
 
 class AssistantError(mailer.UserError):
@@ -99,7 +100,6 @@ def keys_public():
     for name in SERVICES:
         key = keys.get(name, "")
         out[name] = {"saved": bool(key), "end": key[-4:] if key else ""}
-    out["ai"] = chomu_ai.status()
     return out
 
 
@@ -186,9 +186,18 @@ def clean_question(text):
     return text
 
 
+def english(question):
+    """What to look up, in English (Google and Tavily are always asked in English)."""
+    return chomu_lang.search_english(question, spell=chomu_details.english_letters) or question
+
+
+def has_search_key():
+    return bool(load_keys().get("tavily"))
+
+
 def search(question):
     """{"answer": short written answer, "results": [{"title", "url", "site", "text"}]} from Tavily."""
-    q = clean_question(question)
+    q = english(clean_question(question))
     key = load_keys().get("tavily")
     if not key:
         raise NeedsKey("To search the web I need your free Tavily key. Add it in Settings, under Chomu.")
@@ -230,11 +239,11 @@ NAME = "Chomu"
 FILLER_RE = re.compile(r"^(?:(?:(?:hey|hi|hello|ok|okay|yo)\s+)?(?:assistant|carrier mailer|chomu)\b[,.!]?\s*|please\s+|can you\s+"
                        r"|could you\s+"
                        r"|would you\s+|will you\s+|i want to\s+|i'd like to\s+|let's\s+)+", re.I)
-HELP_SHORT = ("Ask me about any company, or tell me what to do, like: send the rate request to carriers in Houston. "
+HELP_SHORT = ("Chat with me, ask me about any company, or tell me what to do, like: send the rate request to carriers in Houston. "
               "I set it up, and you press Send on the screen.")
 HELP = ("I'm Chomu. Say \"Chomu\" and then what you want, or press the microphone.\n\n"
-        "Ask about any company and I'll search the web: \"Who owns ABC Trucking?\". Say \"google ABC Trucking\" "
-        "and I open normal Google results in your browser.\n\n"
+        "Chat with me: \"how are you?\", \"tell me a joke\". Ask about any company: \"Who owns ABC Trucking?\". "
+        "Say \"search ABC Trucking\" and I open Google in your browser, in English.\n\n"
         "Tell me what to do: \"send the rate request to carriers in Houston\", \"email all customers\", \"follow up "
         "on the last send\", \"send me a test\", \"pause the send\", \"continue sending\", \"stop the send\", "
         "\"add john@abc.com to the do-not-email list\", \"add carrier john@abc.com to Houston\", \"add customer "
@@ -272,7 +281,7 @@ def _count_words(n, one, many):
     return f"{n:,} {one if n == 1 else many}"
 
 
-def answer(text, facts, last="", spoken=False, lang="en", pending=None, ai=False, outcome=None):
+def answer(text, facts, last="", spoken=False, lang="en", pending=None, **_ignored):
     """What to say back, and maybe something for the page to do: {"say", "kind", "speak"?, "go"?, "action"?,
     "answer"?, "results"?, "google"?, "need_key"?, "lang"}. kind "do" carries an action for the page to carry out
     with its own buttons and confirmations (nothing here sends). last: the question before, for "google it".
@@ -281,14 +290,9 @@ def answer(text, facts, last="", spoken=False, lang="en", pending=None, ai=False
     whatever it is, and the reply comes in the language you used.
     pending: the Send page's question waiting for an answer ({"fields", "missing", "field", "send"}: "What's the
     delivery?"), so "Atlanta Georgia 30336" goes in the Delivery box.
-    ai: you switched on the AI brain (Claude): what Chomu's own rules don't understand goes to it.
-    outcome: what the page said after carrying out his last command, for the AI brain's memory.
     facts: an object with first_name(), today() -> (sent, cap), jobs() -> {lane: job}, ports() -> [{name, count}],
     total() -> carrier addresses, groups() -> [{name, count}], templates() -> [names]."""
     lang = lang if lang in chomu_lang.LANGS else "en"
-    use_ai = bool(ai) and chomu_ai.ready()
-    if outcome:
-        chomu_ai.note_outcome(outcome)
     try:
         q = clean_question(text)
     except AssistantError as e:
@@ -306,25 +310,24 @@ def answer(text, facts, last="", spoken=False, lang="en", pending=None, ai=False
     r = _details_command(q)
     if r:
         return chomu_lang.translate_reply(r, reply_lang)
+    r = chomu_chat.reply(q, reply_lang, facts)  # "how are you?": he answers himself, for free
+    if r:
+        return r
     head, details = _split_details(q)
     if reply_lang == "en" and not chomu_lang.has_indic(head):  # English, or Hindi typed in English letters
         english = chomu_lang.to_english(head, facts) if chomu_lang.ROMAN_HINT_RE.search(head) else None
-        r = _answer(english or head, facts, last, spoken and not english, use_ai)
+        r = _answer(english or head, facts, last, spoken and not english)
     else:
         english = chomu_lang.to_english(head, facts) if chomu_lang.worth_translating(head) else None
         if english is not None:
-            r = _answer(english or "chomu", facts, last, False, use_ai)
+            r = _answer(english or "chomu", facts, last, False)
         elif chomu_lang.has_indic(head):  # not a command: a question to look up, in the words you used
             if _sounds_like_command(head):
                 r = {"say": NOT_A_COMMAND, "kind": "chat", "fallback": True}
             else:
-                r = {"kind": "ai"} if use_ai else _look_up(head, spoken and len(head.split()) < 2)
+                r = _not_understood(head, spoken and len(head.split()) < 2, question=True)
         else:
-            r = _answer(head, facts, last, spoken, use_ai)
-    # with the AI brain on, it does the talking: anything the rules could only answer with words (a greeting, help,
-    # "which one do you mean?"); commands, numbers and pages stay with the rules, which are sure and cost nothing
-    if r.get("kind") == "ai" or (use_ai and (r.get("fallback") or (r.get("kind") in ("chat", "help") and not r.get("action")))):
-        return chomu_lang.translate_reply(chomu_ai.reply(q, facts, reply_lang, pending=pending), reply_lang)
+            r = _answer(head, facts, last, spoken)
     r.pop("fallback", None)
     if details and isinstance(r.get("action"), dict) and r["action"].get("do") == "setup":
         r["action"]["values"] = details
@@ -465,7 +468,7 @@ def _sounds_like_command(text):
         or bool(re.search(r"(?:करो|कर दो|कीजिए|करें|ਕਰੋ|ਕਰ ਦਿਓ)$", s))
 
 
-def _answer(q, facts, last, spoken, ai=False):
+def _answer(q, facts, last, spoken):
     plain = FILLER_RE.sub("", q.strip().rstrip("?!.").strip())
     low = plain.lower()
     words = _norm(plain)
@@ -510,22 +513,38 @@ def _answer(q, facts, last, spoken, ai=False):
         if tab:
             return {"say": f"Here's the {PAGE_NAMES[tab]} page.", "kind": "go", "go": tab}
 
-    if ai:
-        return {"kind": "ai"}
     if spoken and (YES_RE.match(low) or CANCEL_RE.match(low)):  # "yes", "no", "okay": nothing to look up
         return {"say": "Sorry, I didn't get that. Ask about a company, or say \"help\" to hear what I can do.",
                 "kind": "chat"}
-    return _look_up(plain, spoken and len(words) < 3 and not LOOKUP_RE.search(low))
+    return _not_understood(plain, spoken and len(words) < 3 and not LOOKUP_RE.search(low),
+                           question=bool(LOOKUP_RE.search(low)) or q.rstrip().endswith("?"))
 
 
-def _look_up(plain, chatter=False):
-    """A question for the web search; chatter: heard by the microphone, and too short to be one."""
+SEARCH_OFFER = "I don't know that one myself. Say \"search it\" and I'll open Google for it, in English."
+NOT_UNDERSTOOD = ("Hmm, I didn't quite get that. You can chat with me, ask how the send is going, or give me a job like "
+                  "\"send the rate request to Houston\". To look something up, say \"search\" and the words.")
+
+
+def _not_understood(plain, chatter=False, question=False):
+    """What his own rules don't understand. A question goes to the free web search when its key is saved; Google is
+    never opened unless you ask him to search. Anything else gets a friendly "I didn't get that"."""
     if chatter:  # "okay then", "yes": not something to look up
         return {"say": "Sorry, I didn't get that. Ask about a company, or say \"help\" to hear what I can do.", "kind": "chat"}
+    topic = english(plain)
+    if not question:
+        return {"say": NOT_UNDERSTOOD, "kind": "chat", "fallback": True, "topic": topic}
+    if not has_search_key():
+        return {"say": SEARCH_OFFER, "kind": "chat", "topic": topic, "google": google_link(topic)}
+    return _look_up(plain)
+
+
+def _look_up(plain):
+    """A question for the web search (Tavily, free), asked in English."""
     try:
         found = search(plain)
-    except AssistantError as e:  # no key, used up, busy...: open Google instead
-        return _google_instead(plain, str(e), need_key=isinstance(e, NeedsKey))
+    except AssistantError as e:  # used up, busy...: say so; Google only if you ask
+        return {"say": f"{e} Say \"search it\" and I'll open Google instead.", "kind": "problem",
+                "topic": english(plain), "google": google_link(english(plain))}
     except Exception as e:  # noqa: BLE001 - no internet and the like: say so in plain words
         problem = mailer.network_problem(e)
         if not problem:
@@ -539,19 +558,19 @@ def _look_up(plain, chatter=False):
     else:
         say = "I couldn't find anything on that. Try asking another way, or say \"google it\"."
     return {"say": say, "kind": "search", "answer": found["answer"], "results": found["results"],
-            "google": google_link(plain), "topic": plain}
+            "google": google_link(english(plain)), "topic": english(plain)}
 
 
 # ------------------------------------------------------------------ Google
 # Normal Google search: the results page opens in your browser, like typing it into Google yourself. Google offers
 # no search service for new users any more (its search API closes on 1 January 2027), so Chomu cannot read
 # Google's results out loud; spoken answers come from Tavily.
-GOOGLE_URL = "https://www.google.com/search?q="
+GOOGLE_URL = "https://www.google.com/search?hl=en&q="  # results in English
 _google_rate = _Rate(10)
 
 
 def google_link(question):
-    return GOOGLE_URL + urllib.parse.quote_plus(" ".join(str(question).split())[:MAX_QUESTION])
+    return GOOGLE_URL + urllib.parse.quote_plus(english(" ".join(str(question).split()))[:MAX_QUESTION])
 
 
 def open_url(url):
@@ -560,7 +579,7 @@ def open_url(url):
 
 
 def google(question):
-    q = clean_question(question)
+    q = english(clean_question(question))
     if not _google_rate.take():
         raise AssistantError("That is a lot of Google searches in one minute. Wait a moment and ask again.")
     url = google_link(q)
@@ -569,19 +588,12 @@ def google(question):
     return url
 
 
-def _google_instead(question, why, need_key=False):
-    try:
-        url = google(question)
-    except AssistantError as e:
-        return {"say": str(e), "kind": "problem"}
-    tip = (" For answers I can read out to you, add the free Tavily key in Settings, under Chomu." if need_key
-           else f" ({why})")
-    return {"say": "I've opened Google for that in your browser." + tip, "speak": "I've opened Google for that.",
-            "kind": "google", "google": url, "topic": question, **({"need_key": "tavily"} if need_key else {})}
-
-
 GOOGLE_RE = re.compile(r"^(?:google(?:\s+search)?(?:\s+for)?|(?:search|look)\s+(?:on\s+|in\s+|with\s+)?google\s*(?:for)?"
-                       r"|open\s+google\s+(?:for|with)|google\s+it|google\s+that)(?:\s+(?P<q>.*))?$"
+                       r"|open\s+google\s+(?:for|with)|google\s+it|google\s+that"
+                       r"|(?:yes,?\s+)?(?:search|look)\s+(?:it|that|this)(?:\s+up)?(?:\s+(?:on\s+google|online|for me))?"
+                       r"|(?:do\s+a\s+|web\s+|internet\s+)?search(?:\s+(?:up|for|about|the\s+web\s+for|online\s+for|google\s+for"
+                       r"|on\s+the\s+(?:web|internet)\s+for|the\s+internet\s+for))?"
+                       r"|look\s+up|lookup|find\s+(?:online|on\s+the\s+(?:web|internet)))(?:\s+(?P<q>.*))?$"
                        r"|^(?:search(?:\s+for)?|look\s+up|find|check)\s+(?P<q2>.+?)\s+(?:on|in|with|using)\s+google$")
 
 
@@ -591,16 +603,17 @@ def _google_command(plain, low, last):
         return None
     start = m.start("q") if m.group("q") is not None else m.start("q2") if m.group("q2") is not None else -1
     what = plain[start:start + len(m.group("q") or m.group("q2") or "")].strip() if start >= 0 else ""
-    if what.lower() in ("", "it", "that", "this", "them"):
+    what = re.sub(r"\s+(?:on|in|with|using)\s+google$|\s+online$|\s+on\s+the\s+(?:web|internet)$", "", what, flags=re.I)
+    if re.fullmatch(r"(?:it|that|this|them)?(?:\s+(?:up|for me))*", what.lower().strip()):
         what = FILLER_RE.sub("", " ".join(str(last or "").split())).rstrip("?!.")
     if len(what) < 2:
-        return {"say": "What should I search Google for? Say, for example, \"google ABC Trucking\".", "kind": "chat"}
+        return {"say": "What should I search Google for? Say, for example, \"search ABC Trucking\".", "kind": "chat"}
     try:
         url = google(what)
     except AssistantError as e:
         return {"say": str(e), "kind": "problem"}
-    return {"say": f"I've opened Google for \"{what}\" in your browser.", "speak": "Okay! I've opened Google for that.",
-            "kind": "google", "google": url}
+    return {"say": f"I've opened Google for \"{english(what)}\" in your browser.", "speak": "Okay! I've opened Google for that.",
+            "kind": "google", "google": url, "topic": english(what)}
 
 
 # ------------------------------------------------------------------ doing things in Carrier Mailer
@@ -618,11 +631,25 @@ SEND_NOW_RE = re.compile(r"^(?:(?:yes|yeah|ok|okay|alright|sure|go ahead and|go 
                          r"too|already|off))*$"
                          r"|^(?:yes,?\s+)?go ahead(?: and send(?: it| them)?)?$|^(?:ok|okay|yes),?\s+go$")
 TEST_RE = re.compile(r"^(?:(?:send|e-?mail|mail)\s+(?:me\s+)?(?:a\s+)?test\b.*|(?:do|run)\s+(?:a\s+)?test(?: send| email)?)$")
-PAUSE_RE = re.compile(r"^pause\b(?!.*\b(?:music|video)\b)|^put (?:the |my )?(?:\w+ )?(?:send|sending|emails?)\b.* on hold")
-STOP_RE = re.compile(r"^(?:stop|cancel|end|abort)\s+(?:(?:the|my|all|this|that)\s+)*(?:(?:carriers?|customers?)\s+)?"
-                     r"(?:send|sending|emails?|emailing|campaign|mailing)\b")
-CONTINUE_RE = re.compile(r"^(?:continue|resume|unpause|carry on)(?:\s+(?:the|my|sending|send|emails?|emailing|"
-                         r"carriers?|customers?|carrier|customer|with|to|it))*$")
+PAUSE_RE = re.compile(r"^pause\b(?!.*\b(?:music|video)\b)|^put (?:the |my )?(?:\w+ )?(?:send|sending|emails?)\b.* on hold"
+                      r"|^(?:hold|freeze|halt)\s+(?:(?:the|my|all)\s+)*(?:(?:carriers?|customers?)\s+)?(?:send|sending|emails?)\b"
+                      r"|^(?:stop|hold)\b.*\bfor\s+(?:now|a\s+(?:moment|minute|bit|while))$"
+                      r"|^take\s+a\s+break\s+(?:from|with)\s+(?:the\s+)?(?:send|sending|emails?)")
+STOP_RE = re.compile(r"^(?:stop|cancel|end|abort|kill)\s+(?:(?:the|my|all|this|that)\s+)*(?:(?:carriers?|customers?)\s+)?"
+                     r"(?:send|sending|emails?|emailing|campaign|mailing)\b(?!\s+for\s+(?:now|a\s))"
+                     r"|^(?:stop|cancel)\s+(?:(?:the|my|all)\s+)?(?:emailing\s+|sending\s+to\s+)?(?:the\s+)?(?:carriers?|customers?)"
+                     r"(?:\s+(?:send|sending|emails?))?(?:\s+for\s+good)?$")
+CONTINUE_RE = re.compile(r"^(?:continue|resume|unpause|carry on|keep sending|keep going)"
+                         r"(?:\s+(?:the|my|sending|send|emails?|emailing|carriers?|customers?|carrier|customer|with|to|it|"
+                         r"again|now|please|paused|unfinished|rest|of|sends))*$"
+                         r"|^(?:start|restart)\s+(?:sending|emailing|the\s+(?:\w+\s+)?(?:send|sending|emails?))"
+                         r"(?:\s+(?:to\s+)?(?:the\s+|my\s+)?(?:carriers?|customers?)(?:\s+(?:send|emails?))?)?\s+again\b"
+                         r"|^(?:send|finish|complete)\s+(?:sending\s+|emailing\s+)?(?:the\s+)?(?:rest|remaining)\b"
+                         r"|^(?:finish|complete)\s+(?:sending|emailing)\b")
+# "...where I paused", "...from where it stopped": the paused send, carried on
+CONTINUE_TAIL_RE = re.compile(r"\s+(?:from\s+)?(?:where|when)\s+(?:i|we|you|it|they)\s+(?:had\s+)?(?:paused|stopped|left\s+off"
+                              r"|left\s+it|was\s+paused|were\s+paused|stopped\s+it|paused\s+it)(?:\s+(?:it|them|before|earlier))*$"
+                              r"|\s+from\s+(?:the\s+)?(?:same|last)\s+(?:place|point|spot)$")
 UNSUB_RE = re.compile(r"^(?:add|put)\s+(?P<a>.+?)\s+(?:to|on)\s+(?:the\s+)?do.?not.?(?:e-?mail|contact)(?:\s+list)?$"
                       r"|^unsubscribe\s+(?P<b>.+)$|^(?:never|don't|do not)\s+(?:e-?mail|contact)\s+(?P<c>.+?)(?:\s+again)?$")
 ADD_RE = re.compile(r"^add\s+(?:a\s+|the\s+|new\s+|one\s+)*(?P<who>carrier|customer)\s+(?P<e>.+?)\s+(?:to|in|into|for)\s+"
@@ -725,7 +752,7 @@ def _command(plain, low, facts):
         return {"say": "Okay, pausing.", "kind": "do", "action": {"do": "pause", "lane": _lane(low)}}
     if STOP_RE.match(low):
         return {"say": "Okay.", "kind": "do", "action": {"do": "stop", "lane": _lane(low)}}
-    if CONTINUE_RE.match(low):
+    if CONTINUE_RE.match(CONTINUE_TAIL_RE.sub("", low)):
         return {"say": "Okay.", "kind": "do", "action": {"do": "continue", "lane": _lane(low)}}
     if BOUNCE_RE.match(low):
         return {"say": "Checking your mailbox for bounces and replies.", "kind": "do", "action": {"do": "check_bounces"},
@@ -773,7 +800,7 @@ def _setup(plain, low, facts):
     m = VERB_RE.match(WHEN_WORDS_RE.sub("", LAST_RE.sub("", low)).strip())
     if not m:
         return None
-    rest = m.group("rest")
+    rest = re.sub(r"^(?:sending|emailing|e-?mails?|mails?)\b\s*", "", m.group("rest"))  # "start sending to customers"
     send = m.group("verb") not in ("set up", "setup", "prepare", "get ready", "make", "create")
     if last and re.fullmatch(r"\s*(?:it|this|that|them|the emails?|everything)?\s*", rest):
         # "send it with the last shipment": those details in the boxes, then the usual check and confirmation

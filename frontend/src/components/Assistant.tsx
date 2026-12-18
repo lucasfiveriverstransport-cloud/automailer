@@ -85,7 +85,6 @@ export default function Assistant() {
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLInputElement>(null);
   const lastQuestion = useRef("");                 // for "google it"
-  const outcome = useRef("");                      // how his last command ended, for the AI brain
   const jobsRef = useRef<Jobs>(jobs);
   const speech = useRef<{ chain: Promise<void>; turn: number }>({ chain: Promise.resolve(), turn: 0 });
   openRef.current = open;
@@ -134,7 +133,11 @@ export default function Assistant() {
     try {
       if (a.do === "pause") {
         const lanes = lanesFor(a.lane, (j) => j.running && !j.paused);
-        if (!lanes.length) return a.lane ? `The send to ${a.lane} is not sending right now.` : "Nothing is sending right now.";
+        if (!lanes.length) {
+          const still = lanesFor(a.lane, (j) => (j.running && j.paused) || (!j.running && !!j.resumable));
+          if (still.length) return `The send to ${still.join(" and ")} is already on hold. Nothing goes out until you say "continue sending" and press the button.`;
+          return a.lane ? `The send to ${a.lane} is not sending right now.` : "Nothing is sending right now.";
+        }
         for (const lane of lanes) setJobs((await post<{ jobs: Jobs }>("/api/pause", { lane })).jobs);
         return `Paused the send to ${lanes.join(" and ")}. Nothing more goes out until you say "continue sending" or press Continue sending.`;
       }
@@ -153,10 +156,20 @@ export default function Assistant() {
         return `Sending to ${lane} again.`;
       }
       if (a.do === "stop") {
-        const lanes = lanesFor(a.lane, (j) => j.running);
+        const lanes = lanesFor(a.lane, (j) => j.running || !!j.resumable);
         if (!lanes.length) return a.lane ? `The send to ${a.lane} is not running.` : "Nothing is sending right now.";
         if (lanes.length > 1) return "Which send should I stop: carriers or customers? Or say \"pause\" to pause both.";
-        const lane = lanes[0];
+        const lane = lanes[0], cut = !jobsRef.current[lane]!.running;
+        if (cut) { // cut off (Carrier Mailer was closed): nothing is going out; "stop" leaves the rest unsent
+          const left = jobsRef.current[lane]!.left || 0;
+          showTab("send");
+          tell(`Press "Leave it unsent" on the screen, or "Keep it".`);
+          if (!(await confirm({ title: `Stop the send to ${lane} for good?`, yes: "Leave it unsent", no: "Keep it", danger: true,
+            text: `${fmt(left)} ${nounFor(jobsRef.current[lane]!.audience || lane, left)} were not emailed yet, and they will not be. ` +
+              "The people it reached stay in History." }))) return "Okay, it stays on hold. Say \"continue sending\" when you want it to carry on.";
+          setJobs((await post<{ jobs: Jobs }>("/api/resume/forget", { lane })).jobs);
+          return `The send to ${lane} is stopped for good.`;
+        }
         showTab("send");
         tell(`Press "Stop for good" on the screen to stop it, or "Keep it".`);
         if (!(await confirm({ title: `Stop the send to ${lane}?`, yes: "Stop for good", no: "Keep it", danger: true,
@@ -223,9 +236,7 @@ export default function Assistant() {
     let r: AskReply;
     try {
       r = await post<AskReply>("/api/assistant/ask", { text: question, last: lastQuestion.current, spoken, lang: langRef.current,
-        pending: p && { fields: p.fields, missing: p.missing, field: p.field, send: p.next === "send" },
-        ai: localStorage.getItem("cm.assistant.ai") === "1", outcome: outcome.current });
-      outcome.current = "";
+        pending: p && { fields: p.fields, missing: p.missing, field: p.field, send: p.next === "send" } });
     } catch (e) {
       r = { say: errorText(e), kind: "problem" };
     } finally { setBusy(false); }
@@ -240,7 +251,6 @@ export default function Assistant() {
     const talk = say(spokenPart(r));
     if (r.action) {
       const after = await doAction(r.action);
-      outcome.current = after || "Done.";
       if (after) tell(after);
     }
     await talk;

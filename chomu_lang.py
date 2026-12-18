@@ -127,6 +127,103 @@ def to_latin(text):
     return "".join(out)
 
 
+# ------------------------------------------------------------------ searching in English
+# Google (and Tavily) are always asked in English: Hindi and Punjabi words for what you want to know are turned into
+# English ones, letters spelled out ("एबीसी") become "ABC", and names are written in English letters ("ह्यूस्टन" ->
+# "hyoostan", which Google understands). Words like "का", "बताओ", "सर्च करो" are left out.
+_LETTER_NAMES = {"ए": "a", "बी": "b", "सी": "c", "डी": "d", "ई": "e", "एफ": "f", "जी": "g", "एच": "h", "आई": "i",
+                 "जे": "j", "के": "k", "एल": "l", "एम": "m", "एन": "n", "ओ": "o", "पी": "p", "क्यू": "q", "आर": "r",
+                 "एस": "s", "टी": "t", "यू": "u", "वी": "v", "डब्ल्यू": "w", "डबल्यू": "w", "एक्स": "x", "वाई": "y",
+                 "जेड": "z", "ज़ेड": "z"}
+_EN_WORDS = {
+    "मालिक": "owner", "ओनर": "owner", "मालक": "owner", "कौन": "who", "कौण": "who", "क्या": "what", "की": "",
+    "कहाँ": "where", "कहां": "where", "किथे": "where", "कित्थे": "where", "कब": "when", "कदों": "when", "कैसे": "how",
+    "किवें": "how", "कितना": "how much", "कितने": "how many", "कितनी": "how many", "किन्ने": "how many",
+    "फोन": "phone", "फ़ोन": "phone", "नंबर": "number", "नम्बर": "number", "पता": "address", "एड्रेस": "address",
+    "ऐड्रेस": "address", "ईमेल": "email", "मेल": "email", "वेबसाइट": "website", "साइट": "site", "कंपनी": "company",
+    "कम्पनी": "company", "ट्रकिंग": "trucking", "ट्रक": "truck", "ट्रांसपोर्ट": "transport",
+    "ट्रांसपोर्टेशन": "transportation", "लॉजिस्टिक्स": "logistics", "लोजिस्टिक्स": "logistics",
+    "लॉजिस्टिक": "logistics", "फ्रेट": "freight", "फ़्रेट": "freight", "शिपिंग": "shipping", "एक्सप्रेस": "express",
+    "लाइन्स": "lines", "लाइंस": "lines", "कैरियर": "carrier", "कैरियर्स": "carriers", "ब्रोकर": "broker", "एमसी": "MC",
+    "डॉट": "DOT", "डीओटी": "DOT", "रेट": "rate", "रेट्स": "rates", "रिव्यू": "reviews", "रिव्यूज": "reviews",
+    "मौसम": "weather", "वेदर": "weather", "आज": "today", "अज्ज": "today", "कल": "tomorrow", "खबर": "news",
+    "न्यूज़": "news", "इंक": "Inc", "एलएलसी": "LLC", "कॉर्प": "Corp", "सीईओ": "CEO", "ऑफिस": "office",
+    "दफ्तर": "office", "पोर्ट": "port", "कीमत": "price", "दाम": "price", "प्राइस": "price", "डीजल": "diesel",
+    "इंश्योरेंस": "insurance", "बीमा": "insurance", "नाम": "name", "शहर": "city", "स्टेट": "state",
+    "कंटेनर": "container", "रेल": "rail", "यार्ड": "yard", "वेयरहाउस": "warehouse", "गोदाम": "warehouse",
+    "डिस्पैच": "dispatch", "टाइम": "time", "दूरी": "distance", "मील": "miles", "ऑनलाइन": "online",
+    "डिटेल्स": "details", "डिटेल": "details", "तक": "to", "और": "and",
+    # left out: grammar words and "search", "tell me"
+    "से": "", "ते": "", "दा": "", "दी": "", "दे": "", "का": "", "के": "", "को": "", "में": "", "मे": "", "पर": "",
+    "पे": "", "है": "", "हैं": "", "हो": "", "था": "", "थी": "", "बारे": "", "बारा": "", "बताओ": "", "बताइए": "",
+    "बता": "", "दो": "", "करो": "", "कर": "", "करना": "", "दिओ": "", "दियो": "", "दसो": "", "दस्सो": "", "सर्च": "",
+    "सरच": "", "गूगल": "", "गुगल": "", "ढूंढो": "", "ढूंढ": "", "खोजो": "", "खोज": "", "लभो": "", "लभ": "", "जी": "",
+    "प्लीज": "", "नूं": "", "विच": "", "वाले": "", "वाला": "", "वाली": "", "एक": "", "यह": "", "ये": "", "उस": "",
+    "इस": "", "इंटरनेट": "", "लिए": "", "लई": "", "चाहिए": "", "जानकारी": "", "चोमू": "", "चोमु": "", "पर्": "",
+}
+_EN_WORDS_CLEAN = {_clean(k): v for k, v in _EN_WORDS.items()}
+_LETTERS_CLEAN = sorted(((_clean(k), v) for k, v in _LETTER_NAMES.items()), key=lambda kv: -len(kv[0]))
+_QUESTION_WORDS = ("who", "what", "where", "when", "how", "how many", "how much")
+
+
+def _spelled(word):
+    """ "एबीसी" -> "ABC" (two or more letters said one after the other), else None."""
+    out, i = [], 0
+    while i < len(word):
+        for name, letter in _LETTERS_CLEAN:
+            if word.startswith(name, i):
+                out.append(letter)
+                i += len(name)
+                break
+        else:
+            return None
+    return "".join(out).upper() if len(out) >= 2 else None
+
+
+def search_english(text, spell=None):
+    """What to search for, in English. English text comes back as it is. spell: turns a run of other Hindi words
+    (names) into English letters; assistant.py passes chomu_details.english_letters, which knows how cities and freight
+    words are spelt ("ह्यूस्टन" -> "Houston"). Without it, words are spelled out by sound."""
+    text = " ".join(str(text or "").split())
+    if not has_indic(text):
+        return text
+    words, asks, run = [], [], []
+
+    def flush():
+        if run:
+            name = " ".join(run)
+            try:
+                words.append(spell(name) if spell else to_latin(name))
+            except Exception:  # noqa: BLE001 - a word it cannot spell: by sound
+                words.append(to_latin(name))
+            run.clear()
+    for raw in re.split(r"[\s,।॥?!;:\"'‘’“”()]+", text):
+        if not raw:
+            continue
+        if not has_indic(raw):
+            flush()
+            words.append(raw)
+            continue
+        w = _clean(raw)
+        if w in _EN_WORDS_CLEAN:
+            flush()
+            en = _EN_WORDS_CLEAN[w]
+            if en in _QUESTION_WORDS:
+                asks.append(en)
+            elif en:
+                words.append(en)
+            continue
+        letters = _spelled(w)
+        if letters:
+            flush()
+            words.append(letters)
+            continue
+        run.append(raw)
+    flush()
+    out = " ".join(dict.fromkeys(asks)) + " " + " ".join(words)  # "who owner ABC trucking"
+    return " ".join(out.split())
+
+
 def _skeleton(s):
     """How a word sounds, roughly: its consonants. "houston" and "hyoostan" are both "hstn"."""
     s = re.sub(r"[^a-z]", "", s.lower())
@@ -199,13 +296,16 @@ PAUSE = _any("पॉज़", "पॉज", "पोज", "pause", "रोक द�
 STOP = _any("बंद करो", "बंद कर दो", "बंद", "स्टॉप", "स्टाप", "सटाप", "खत्म करो", "ख़त्म करो", "stop", "band karo")
 CONTINUE = _any("जारी रखो", "जारी रक्खो", "जारी करो", "चालू करो", "चालू कर दो", "चालू", "फिर से भेजो", "फिर से शुरू",
                 "दोबारा शुरू", "दुबारा शुरू", "फेर शुरू", "फिर शुरू", "कंटिन्यू", "कंटीन्यू", "कनटिनियू", "रिज़्यूम",
-                "continue", "resume", "jaari rakho", "chalu karo")
+                "continue", "resume", "jaari rakho", "chalu karo", "बाकी भेजो", "बाकी भेज दो", "बचे हुए भेजो",
+                "बाकी ईमेल भेजो", "बाकी ईमेलें भेजो", "बाकी ईमेलां भेजो", "बाकी दियां भेजो", "बाकी भेज दियो")
 SENDING = _any("सेंड", "सेंडिंग", "सैंड", "सैंडिंग", "भेजना", "भेजणा", "ईमेल", "ईमेलां", "ईमेलें", "मेल", "send",
                "sending", "email", "emails", "भेजने", "मेलां")
 TODAY = _any("आज", "अज्ज", "अज", "aaj", "ajj", "today")
 HOW_MANY = _any("कितने", "कितनी", "कितना", "किन्ने", "किन्नी", "किंने", "किंनी", "किन्नियां", "किंनीआं", "किंनियां",
                 "किन्नीआं", "kitne", "kitni", "kinne", "kinni", "how many")
 GOOGLE = _any("गूगल", "गुगल", "google")
+SEARCH = _any("सर्च करो", "सर्च कर दो", "सर्च करना", "सर्च", "सरच", "ढूंढो", "ढूंढ दो", "ढूंढ़ो", "खोजो", "खोज दो", "लभो",
+              "लब्भो", "लभ दो", "search karo", "search", "dhoondo", "khojo")
 OPEN = _any("खोलो", "खोल दो", "खोल्हो", "खोल्ह दो", "दिखाओ", "दिखा दो", "विखाओ", "दिखाउ", "ले चलो", "पर जाओ",
             "ते जाओ", "खोल", "kholo", "dikhao", "open", "show")
 PAGES = [("carrier list", _any("कैरियर लिस्ट", "करियर लिस्ट", "कैरीअर लिस्ट", "कैरियर सूची", "carrier list", "कैरियर",
@@ -305,8 +405,8 @@ def to_english(text, facts):
         return "help"
 
     # Google: the words to look up stay as they were said (Google understands Hindi and Punjabi)
-    if _has(GOOGLE, s):
-        rest = _drop(GOOGLE, s)
+    if _has(GOOGLE, s) or _has(SEARCH, s):
+        rest = _drop(SEARCH, _drop(GOOGLE, s))
         rest = _drop(_any("पर", "ते", "में", "विच", "करो", "कर दो", "ढूंढो", "ढूंढ दो", "खोजो", "सर्च", "सरच", "search",
                           "करना", "लभो", "लब्भो", "लभ्भो", "लभ दो", "dhoondo", "karo", "kar do", "खोलो", "खोल्हो",
                           "खोल दो", "on", "पे"), rest)
@@ -440,8 +540,8 @@ LANE = {"hi": {"carriers": "कैरियर्स", "customers": "कस्�
 KIND = {"hi": {"port": "पोर्ट", "customer group": "कस्टमर ग्रुप"}, "pa": {"port": "ਪੋਰਟ", "customer group": "ਕਸਟਮਰ ਗਰੁੱਪ"}}
 HELP_TEXT = {
     "hi": ("मैं चोमू हूँ। \"चोमू\" बोलिए और फिर अपना काम, या माइक्रोफ़ोन दबाइए। मैं हिंदी, पंजाबी और अंग्रेज़ी समझता हूँ।\n\n"
-           "किसी भी कंपनी के बारे में पूछिए, मैं वेब पर ढूँढ दूँगा: \"ABC Trucking का मालिक कौन है?\"। \"गूगल पर ABC "
-           "Trucking\" बोलिए तो आपके ब्राउज़र में गूगल खुल जाएगा।\n\n"
+           "मुझसे बात कीजिए (\"कैसे हो?\"), या किसी भी कंपनी के बारे में पूछिए, मैं वेब पर ढूँढ दूँगा: \"ABC Trucking का मालिक कौन है?\"। \"गूगल पर ABC "
+           "Trucking\" बोलिए तो आपके ब्राउज़र में गूगल खुल जाएगा, अंग्रेज़ी में।\n\n"
            "काम बताइए: \"ह्यूस्टन के कैरियर्स को रेट रिक्वेस्ट भेजो\", \"सभी कस्टमर्स को ईमेल भेजो\", \"मुझे टेस्ट भेजो\", "
            "\"सेंड रोक दो\", \"सेंड जारी रखो\", \"सेंड बंद करो\", \"आज कितने ईमेल गए\", \"बाउंस चेक करो\", "
            "\"कैरियर लिस्ट खोलो\"।\n\n"
@@ -449,8 +549,8 @@ HELP_TEXT = {
            "क्लिक से भेजना शुरू होता है। रोकना तुरंत होता है।\n\n"
            "भाषा बदलने के लिए: \"पंजाबी में बात करो\" या \"English में बात करो\"।"),
     "pa": ("ਮੈਂ ਚੋਮੂ ਹਾਂ। \"ਚੋਮੂ\" ਬੋਲੋ ਤੇ ਫਿਰ ਆਪਣਾ ਕੰਮ, ਜਾਂ ਮਾਈਕ੍ਰੋਫ਼ੋਨ ਦਬਾਓ। ਮੈਂ ਪੰਜਾਬੀ, ਹਿੰਦੀ ਤੇ ਅੰਗਰੇਜ਼ੀ ਸਮਝਦਾ ਹਾਂ।\n\n"
-           "ਕਿਸੇ ਵੀ ਕੰਪਨੀ ਬਾਰੇ ਪੁੱਛੋ, ਮੈਂ ਵੈੱਬ 'ਤੇ ਲੱਭ ਦਿਆਂਗਾ: \"ABC Trucking ਦਾ ਮਾਲਕ ਕੌਣ ਹੈ?\"। \"ਗੂਗਲ 'ਤੇ ABC "
-           "Trucking\" ਬੋਲੋ ਤਾਂ ਤੁਹਾਡੇ ਬ੍ਰਾਊਜ਼ਰ ਵਿੱਚ ਗੂਗਲ ਖੁੱਲ੍ਹ ਜਾਵੇਗਾ।\n\n"
+           "ਮੇਰੇ ਨਾਲ ਗੱਲ ਕਰੋ (\"ਕੀ ਹਾਲ ਹੈ?\"), ਜਾਂ ਕਿਸੇ ਵੀ ਕੰਪਨੀ ਬਾਰੇ ਪੁੱਛੋ, ਮੈਂ ਵੈੱਬ 'ਤੇ ਲੱਭ ਦਿਆਂਗਾ: \"ABC Trucking ਦਾ ਮਾਲਕ ਕੌਣ ਹੈ?\"। \"ਗੂਗਲ 'ਤੇ ABC "
+           "Trucking\" ਬੋਲੋ ਤਾਂ ਤੁਹਾਡੇ ਬ੍ਰਾਊਜ਼ਰ ਵਿੱਚ ਗੂਗਲ ਖੁੱਲ੍ਹ ਜਾਵੇਗਾ, ਅੰਗਰੇਜ਼ੀ ਵਿੱਚ।\n\n"
            "ਕੰਮ ਦੱਸੋ: \"ਹਿਊਸਟਨ ਦੇ ਕੈਰੀਅਰਾਂ ਨੂੰ ਰੇਟ ਰਿਕਵੈਸਟ ਭੇਜੋ\", \"ਸਾਰੇ ਕਸਟਮਰਾਂ ਨੂੰ ਈਮੇਲ ਭੇਜੋ\", \"ਮੈਨੂੰ ਟੈਸਟ ਭੇਜੋ\", "
            "\"ਸੈਂਡ ਰੋਕ ਦਿਓ\", \"ਸੈਂਡ ਜਾਰੀ ਰੱਖੋ\", \"ਸੈਂਡ ਬੰਦ ਕਰੋ\", \"ਅੱਜ ਕਿੰਨੀਆਂ ਈਮੇਲਾਂ ਗਈਆਂ\", \"ਬਾਊਂਸ ਚੈੱਕ ਕਰੋ\", "
            "\"ਕੈਰੀਅਰ ਲਿਸਟ ਖੋਲ੍ਹੋ\"।\n\n"
@@ -507,7 +607,7 @@ REPLIES = [
      "ਸਤ ਸ੍ਰੀ ਅਕਾਲ{name}! ਮੈਂ ਚੋਮੂ ਹਾਂ। ਦੱਸੋ, ਕੀ ਜਾਣਨਾ ਹੈ? ਤੁਸੀਂ ਕਿਸੇ ਵੀ ਕੰਪਨੀ ਬਾਰੇ ਪੁੱਛ ਸਕਦੇ ਹੋ।"),
     (r"You're welcome\..*", "कोई बात नहीं। और कुछ चाहिए तो बताइए।", "ਕੋਈ ਗੱਲ ਨਹੀਂ। ਹੋਰ ਕੁਝ ਚਾਹੀਦਾ ਹੋਵੇ ਤਾਂ ਦੱਸੋ।"),
     (r"I'm Chomu\. Say \"Chomu\" and then what you want.*", "{help}", "{help}"),
-    (r"Ask me about any company, or tell me what to do, like: send the rate request.*",
+    (r"(?:Chat with me, ask|Ask) me about any company, or tell me what to do, like: send the rate request.*",
      "किसी भी कंपनी के बारे में पूछिए, या काम बताइए, जैसे: {ex}। मैं सब तैयार कर देता हूँ, और भेजने के लिए आप स्क्रीन पर "
      "Send दबाते हैं।",
      "ਕਿਸੇ ਵੀ ਕੰਪਨੀ ਬਾਰੇ ਪੁੱਛੋ, ਜਾਂ ਕੰਮ ਦੱਸੋ, ਜਿਵੇਂ: {ex}। ਮੈਂ ਸਭ ਤਿਆਰ ਕਰ ਦਿੰਦਾ ਹਾਂ, ਤੇ ਭੇਜਣ ਲਈ ਤੁਸੀਂ ਸਕ੍ਰੀਨ 'ਤੇ Send "
@@ -604,24 +704,14 @@ REPLIES = [
     (r"Carriers or customers\? .*",
      "कैरियर्स या कस्टमर्स? जैसे बोलिए: \"ह्यूस्टन के कैरियर्स को रेट रिक्वेस्ट भेजो\" या \"सब कस्टमर्स को कस्टमर इंट्रो भेजो\"।",
      "ਕੈਰੀਅਰਾਂ ਜਾਂ ਕਸਟਮਰਾਂ? ਜਿਵੇਂ ਬੋਲੋ: \"ਹਿਊਸਟਨ ਦੇ ਕੈਰੀਅਰਾਂ ਨੂੰ ਰੇਟ ਰਿਕਵੈਸਟ ਭੇਜੋ\" ਜਾਂ \"ਸਾਰੇ ਕਸਟਮਰਾਂ ਨੂੰ ਕਸਟਮਰ ਇੰਟਰੋ ਭੇਜੋ\"।"),
-    # the AI brain
-    (r"My AI brain isn't (?:set up yet|installed)\..*", "मेरा AI दिमाग अभी सेट नहीं है। Settings में चोमू वाला हिस्सा देखिए।",
-     "ਮੇਰਾ AI ਦਿਮਾਗ ਹਾਲੇ ਸੈੱਟ ਨਹੀਂ ਹੈ। Settings ਵਿੱਚ ਚੋਮੂ ਵਾਲਾ ਹਿੱਸਾ ਦੇਖੋ।"),
-    (r"My AI brain couldn't sign in to Anthropic\..*", "मेरा AI दिमाग Anthropic में साइन इन नहीं कर पाया। फिर से साइन इन कीजिए, या Settings में की देखिए।",
-     "ਮੇਰਾ AI ਦਿਮਾਗ Anthropic ਵਿੱਚ ਸਾਈਨ ਇਨ ਨਹੀਂ ਕਰ ਸਕਿਆ। ਫਿਰ ਤੋਂ ਸਾਈਨ ਇਨ ਕਰੋ, ਜਾਂ Settings ਵਿੱਚ ਕੀ ਦੇਖੋ।"),
-    (r"The Anthropic account doesn't allow this\..*", "Anthropic अकाउंट इसकी इजाज़त नहीं देता। Claude Console पर देखिए।",
-     "Anthropic ਅਕਾਊਂਟ ਇਸ ਦੀ ਇਜਾਜ਼ਤ ਨਹੀਂ ਦਿੰਦਾ। Claude Console 'ਤੇ ਦੇਖੋ।"),
-    (r"My AI brain is busy.*", "मेरा AI दिमाग अभी व्यस्त है, या अकाउंट की लिमिट पूरी हो गई। एक मिनट बाद फिर कोशिश कीजिए।",
-     "ਮੇਰਾ AI ਦਿਮਾਗ ਹੁਣ ਰੁੱਝਿਆ ਹੈ, ਜਾਂ ਅਕਾਊਂਟ ਦੀ ਲਿਮਿਟ ਪੂਰੀ ਹੋ ਗਈ। ਇੱਕ ਮਿੰਟ ਬਾਅਦ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"),
-    (r"The Anthropic account has no credit left\..*", "Anthropic अकाउंट में क्रेडिट खत्म हो गया है। Claude Console पर और जोड़िए।",
-     "Anthropic ਅਕਾਊਂਟ ਵਿੱਚ ਕ੍ਰੈਡਿਟ ਖ਼ਤਮ ਹੋ ਗਿਆ ਹੈ। Claude Console 'ਤੇ ਹੋਰ ਜੋੜੋ।"),
-    (r"My AI brain didn't understand that request\..*", "मेरा AI दिमाग यह समझ नहीं पाया। दूसरे तरीके से बोलिए।",
-     "ਮੇਰਾ AI ਦਿਮਾਗ ਇਹ ਸਮਝ ਨਹੀਂ ਸਕਿਆ। ਹੋਰ ਤਰੀਕੇ ਨਾਲ ਬੋਲੋ।"),
-    (r"Anthropic's service had a problem\..*", "Anthropic की सर्विस में दिक्कत आई। थोड़ी देर में फिर कोशिश कीजिए।",
-     "Anthropic ਦੀ ਸਰਵਿਸ ਵਿੱਚ ਦਿੱਕਤ ਆਈ। ਥੋੜ੍ਹੀ ਦੇਰ ਵਿੱਚ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"),
-    (r"I can't reach Anthropic\..*", "मैं Anthropic तक नहीं पहुँच पा रहा। इंटरनेट देखिए।", "ਮੈਂ Anthropic ਤੱਕ ਨਹੀਂ ਪਹੁੰਚ ਪਾ ਰਿਹਾ। ਇੰਟਰਨੈੱਟ ਦੇਖੋ।"),
-    (r"Sorry, I got muddled\..*", "माफ़ कीजिए, मैं उलझ गया। एक बार फिर बोलिए?", "ਮਾਫ਼ ਕਰਨਾ, ਮੈਂ ਉਲਝ ਗਿਆ। ਇੱਕ ਵਾਰ ਫਿਰ ਬੋਲੋ?"),
-    (r"Sorry, I can't help with that one\.", "माफ़ कीजिए, इसमें मैं मदद नहीं कर सकता।", "ਮਾਫ਼ ਕਰਨਾ, ਇਸ ਵਿੱਚ ਮੈਂ ਮਦਦ ਨਹੀਂ ਕਰ ਸਕਦਾ।"),
+    (r"I don't know that one myself\. Say \"search it\".*",
+     "यह मुझे खुद नहीं पता। \"सर्च करो\" बोलिए, मैं गूगल पर अंग्रेज़ी में ढूंढ दूँगा।",
+     "ਇਹ ਮੈਨੂੰ ਆਪ ਨਹੀਂ ਪਤਾ। \"ਸਰਚ ਕਰੋ\" ਬੋਲੋ, ਮੈਂ ਗੂਗਲ 'ਤੇ ਅੰਗਰੇਜ਼ੀ ਵਿੱਚ ਲੱਭ ਦਿਆਂਗਾ।"),
+    (r"Hmm, I didn't quite get that\..*",
+     "हम्म, मैं ठीक से समझ नहीं पाया। आप मुझसे बात कर सकते हैं, सेंड का हाल पूछ सकते हैं, या काम बता सकते हैं, जैसे \"{ex}\"। "
+     "कुछ ढूंढना हो तो \"सर्च\" और फिर शब्द बोलिए।",
+     "ਹੰਮ, ਮੈਂ ਠੀਕ ਤਰ੍ਹਾਂ ਸਮਝ ਨਹੀਂ ਸਕਿਆ। ਤੁਸੀਂ ਮੇਰੇ ਨਾਲ ਗੱਲ ਕਰ ਸਕਦੇ ਹੋ, ਸੈਂਡ ਦਾ ਹਾਲ ਪੁੱਛ ਸਕਦੇ ਹੋ, ਜਾਂ ਕੰਮ ਦੱਸ ਸਕਦੇ ਹੋ, ਜਿਵੇਂ "
+     "\"{ex}\"। ਕੁਝ ਲੱਭਣਾ ਹੋਵੇ ਤਾਂ \"ਸਰਚ\" ਤੇ ਫਿਰ ਸ਼ਬਦ ਬੋਲੋ।"),
 ]
 _REPLIES = [(re.compile(p, re.S), hi, pa) for p, hi, pa in REPLIES]
 

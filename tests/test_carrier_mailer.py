@@ -27,7 +27,7 @@ sys.path.insert(0, str(TMP))
 sys.dont_write_bytecode = True
 
 import assistant  # noqa: E402
-import chomu_ai  # noqa: E402
+import chomu_chat  # noqa: E402
 import chomu_details  # noqa: E402
 import chomu_lang  # noqa: E402
 import customer_link  # noqa: E402
@@ -462,8 +462,7 @@ class Page(Base):
                          (200, "do", "setup", "Savannah, GA"), out)
         for words in ("send it", "go ahead", "continue sending", "send me a test"):
             self.assertEqual(self.ask("/api/assistant/ask", {"text": words})[1]["kind"], "do")
-        # the answer to his question ("Where does it deliver?") fills that box; the AI brain switched on but not set up
-        # changes nothing
+        # the answer to his question ("Where does it deliver?") fills that box; an old page still sending "ai" changes nothing
         status, out = self.ask("/api/assistant/ask", {"text": "Atlanta Georgia 30336", "ai": True, "pending": {
             "fields": [{"name": "delivery", "label": "Delivery"}, {"name": "weight", "label": "Weight"}],
             "missing": ["delivery", "weight"], "field": "delivery", "send": True}})
@@ -472,7 +471,7 @@ class Page(Base):
         self.assertEqual(box.outbox, [])
         OPENED.clear()
         status, out = self.ask("/api/assistant/google", {"text": "ABC Trucking MC number"})
-        self.assertEqual((status, OPENED), (200, ["https://www.google.com/search?q=ABC+Trucking+MC+number"]))
+        self.assertEqual((status, OPENED), (200, ["https://www.google.com/search?hl=en&q=ABC+Trucking+MC+number"]))
         self.assertEqual(self.ask("/api/assistant/google", {"text": ""})[0], 400)
         status, out = self.ask("/api/assistant/keys", {"tavily": "tvly-dev-abcdefghijklmnop1234"})
         self.assertEqual((status, out["assistant"]["tavily"]["end"]), (200, "1234"))
@@ -582,8 +581,7 @@ class Assistant(Base):
     def test_keys_are_kept_apart_and_never_given_back(self):
         out = assistant.save_keys({"tavily": " tvly-dev-abcdefghijklmnop1234 "})
         self.assertEqual(out["tavily"], {"saved": True, "end": "1234"})
-        self.assertEqual(list(out), ["tavily", "anthropic", "ai"])  # ai: whether the AI brain is installed, no key
-        self.assertEqual(set(out["ai"]), {"installed", "signed_in", "ready", "model"})
+        self.assertEqual(list(out), ["tavily"])  # only the free search key: there is no paid service
         self.assertEqual(assistant.load_keys()["tavily"], "tvly-dev-abcdefghijklmnop1234")
         self.assertNotEqual(assistant.KEYS_FILE.parent, Path(web_app.__file__).parent / "templates")
         for bad in ("tvly-abc def ghi jkl mno pqr", "short", "tvly-abcdefghijklmnop\r\nX-Evil: 1", 42):
@@ -610,14 +608,17 @@ class Assistant(Base):
         self.assertNotIn("tvly", body.decode())
 
     def test_search_problems_are_said_in_plain_words(self):
-        self.assertEqual(assistant.answer("Who owns ABC Trucking?", Facts())["need_key"], "tavily")  # no key yet
+        OPENED.clear()
+        r = assistant.answer("Who owns ABC Trucking?", Facts())  # no key yet: he offers Google, and waits to be asked
+        self.assertEqual((r["kind"], r["topic"], OPENED), ("chat", "Who owns ABC Trucking", []))
+        self.assertIn("search it", r["say"])
         assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
         for status, words in ((401, "not accepted"), (432, "used up"), (429, "busy"), (500, "error 500")):
             with self.subTest(status):
                 self.svc.answers["/search"] = (status, "application/json", b'{"detail": {"error": "x"}}')
                 OPENED.clear()
                 r = assistant.answer("Who owns ABC Trucking?", Facts())
-                self.assertEqual((r["kind"], len(OPENED)), ("google", 1))  # said, and Google opened instead
+                self.assertEqual((r["kind"], len(OPENED)), ("problem", 0))  # said; Google only when asked
                 self.assertIn(words, r["say"])
 
     def test_a_redirect_cannot_carry_the_key_elsewhere(self):
@@ -626,7 +627,7 @@ class Assistant(Base):
             assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
             self.svc.answers["/search"] = (302, "text/plain", (other.url + "/steal").encode())
             r = assistant.answer("Who owns ABC Trucking?", Facts())
-            self.assertEqual(r["kind"], "google")
+            self.assertEqual(r["kind"], "problem")
             self.assertEqual(other.seen, [])
         finally:
             other.close()
@@ -684,6 +685,13 @@ class Assistant(Base):
                         "pause the customers": {"do": "pause", "lane": "customers"}, "stop sending": {"do": "stop"},
                         "stop the customer send": {"do": "stop", "lane": "customers"}, "continue sending": {"do": "continue"},
                         "resume carriers": {"do": "continue", "lane": "carriers"},
+                        "continue sending emails to customers where I paused": {"do": "continue", "lane": "customers"},
+                        "continue where I left off": {"do": "continue"},
+                        "start sending to customers again": {"do": "continue", "lane": "customers"},
+                        "send the rest of the customer emails": {"do": "continue", "lane": "customers"},
+                        "finish sending to the carriers": {"do": "continue", "lane": "carriers"},
+                        "pause the customer emails": {"do": "pause", "lane": "customers"},
+                        "stop sending to customers": {"do": "stop", "lane": "customers"},
                         "add john at abc dot com to the do not email list": {"do": "unsub", "email": "john@abc.com"},
                         "unsubscribe jim@xyz.example": {"do": "unsub", "email": "jim@xyz.example"},
                         "check for bounces": {"do": "check_bounces"},
@@ -761,28 +769,95 @@ class Assistant(Base):
         self.assertNotEqual(bad.get("action", {}).get("do"), "fill")
         self.assertEqual(box.outbox, [])
 
-    def test_the_ai_brain_is_off_until_it_is_set_up(self):
-        installed = chomu_ai.anthropic
-        chomu_ai.anthropic = None
-        try:
-            self.assertEqual(chomu_ai.status(), {"installed": False, "signed_in": False, "ready": False, "model": "claude-opus-5-5"})
-            self.assertFalse(assistant.keys_public()["ai"]["ready"])
-            # switched on in the page but not set up: his own rules answer, nothing goes anywhere
-            r = assistant.answer("pause the send", Facts(), ai=True)
-            self.assertEqual((r["kind"], r["action"]["do"]), ("do", "pause"))
-            self.assertIn("isn't set up", chomu_ai.reply("hello", Facts())["say"])
-        finally:
-            chomu_ai.anthropic = installed
-        # its tools only ask the page to act: a send always goes through the page's confirmation box
-        names = {t["name"] for t in chomu_ai.TOOLS}
-        self.assertIn("send_now", names)
-        self.assertTrue(all(t["strict"] and t["input_schema"]["additionalProperties"] is False for t in chomu_ai.TOOLS))
-        r, problem = chomu_ai._page_command("send_now", {}, Facts())
-        self.assertEqual((r["action"], problem), ({"do": "send"}, None))
-        r, problem = chomu_ai._page_command("set_up_send", {"audience": "carriers", "port": "Mars", "groups": [], "template": "",
-                                                            "details": [], "send_now": True}, Facts())
-        self.assertIsNone(r)
-        self.assertIn("not one port", problem)
+    def test_no_paid_service_is_left(self):
+        here = Path(assistant.__file__).parent
+        self.assertFalse((here / "chomu_ai.py").exists())
+        for name in ("assistant.py", "web_app.py", "chomu_lang.py", "chomu_chat.py"):
+            with self.subTest(name):
+                text = (here / name).read_text(encoding="utf-8").lower()
+                self.assertNotIn("anthropic", text)
+                self.assertNotIn("chomu_ai", text)
+        # an old page that still sends "ai": his own rules answer, nothing goes anywhere
+        r = assistant.answer("pause the send", Facts(), ai=True, outcome="Done.")
+        self.assertEqual((r["kind"], r["action"]["do"]), ("do", "pause"))
+        self.assertEqual(box.outbox, [])
+
+    def test_small_talk_is_answered_by_chomu_himself(self):
+        OPENED.clear()
+        assistant.KEYS_FILE.unlink(missing_ok=True)
+        for q, lang, topic in (("how are you", "en", "how_are_you"), ("Chomu, how are you doing today?", "en", "how_are_you"),
+                               ("what's up", "en", "whats_up"), ("tell me a joke", "en", "joke"),
+                               ("I'm tired", "en", "tired"), ("good night", "en", "good_night"),
+                               ("are you a robot", "en", "robot"), ("great job", "en", "praise"), ("ok", "en", "ack"),
+                               ("कैसे हो", "hi", "how_are_you"), ("चोमू, क्या हाल है", "hi", "how_are_you"),
+                               ("जोक सुनाओ", "hi", "joke"), ("मैं ठीक हूँ", "hi", "im_good"),
+                               ("ਕੀ ਹਾਲ ਹੈ", "pa", "how_are_you"), ("ਤੁਸੀਂ ਕਿਵੇਂ ਹੋ", "pa", "how_are_you"),
+                               ("kaise ho", "en", "how_are_you"), ("what time is it", "en", "time"),
+                               ("आज क्या तारीख है", "hi", "date")):
+            with self.subTest(q):
+                r = assistant.answer(q, Facts(), spoken=True, lang=lang)
+                self.assertEqual((r["kind"], r.get("chat")), ("chat", topic), r)
+                self.assertTrue(r["say"])
+                if lang == "hi":
+                    self.assertTrue(chomu_lang.has_indic(r["say"]))
+                if lang == "pa":
+                    self.assertTrue(chomu_lang.GURU_RE.search(r["say"]))
+        # not small talk: the send's status, commands and company questions are not taken for chat
+        for q in ("how are the emails going", "how's the send going", "pause the send", "send the rate request to Savannah",
+                  "who owns ABC Trucking", "how many emails went out today"):
+            with self.subTest(q):
+                self.assertIsNone(chomu_chat.topic(q))
+        # something he doesn't understand gets a friendly answer, never a Google page
+        r = assistant.answer("purple elephants dancing", Facts())
+        self.assertEqual(r["kind"], "chat")
+        self.assertEqual(OPENED, [])
+        self.assertEqual(box.outbox, [])
+
+    def test_google_opens_only_when_asked_and_always_in_english(self):
+        OPENED.clear()
+        assistant.KEYS_FILE.unlink(missing_ok=True)
+        for q in ("who owns ABC Trucking?", "hello there friend", "XYZ Shipping", "एबीसी ट्रकिंग का मालिक कौन है"):
+            with self.subTest(q):
+                assistant.answer(q, Facts(), spoken=True, lang="hi" if chomu_lang.has_indic(q) else "en")
+        self.assertEqual(OPENED, [])
+        # asked: Google opens, in English (hl=en), with Hindi and Punjabi words turned into English
+        for q, lang, last, want in (("search ABC Trucking", "en", "", "ABC+Trucking"),
+                                    ("look up XYZ Logistics MC number", "en", "", "XYZ+Logistics+MC+number"),
+                                    ("search it", "en", "who owns ABC Trucking", "who+owns+ABC+Trucking"),
+                                    ("एबीसी ट्रकिंग सर्च करो", "hi", "", "ABC+trucking"),
+                                    ("गूगल पर एक्सवाईजेड फ्रेट का फोन नंबर", "hi", "", "XYZ+freight+phone+number"),
+                                    ("ਏਬੀਸੀ ਟਰੱਕਿੰਗ ਗੂਗਲ ਕਰੋ", "pa", "", "ABC+trucking"),
+                                    ("सर्च करो", "hi", "who ABC trucking owner", "who+ABC+trucking+owner")):
+            with self.subTest(q):
+                OPENED.clear()
+                r = assistant.answer(q, Facts(), last=last, spoken=True, lang=lang)
+                self.assertEqual((r["kind"], OPENED), ("google", ["https://www.google.com/search?hl=en&q=" + want]), r)
+        # a Hindi question is offered in English, so "सर्च करो" next looks up the English words
+        r = assistant.answer("एबीसी ट्रकिंग का मालिक कौन है", Facts(), spoken=True, lang="hi")
+        self.assertEqual(r["topic"], "who ABC trucking owner")
+        self.assertEqual(chomu_lang.search_english("ਏਬੀਸੀ ਟਰੱਕਿੰਗ ਦਾ ਮਾਲਕ ਕੌਣ ਹੈ"), "who ABC trucking owner")
+        self.assertEqual(box.outbox, [])
+
+    def test_pause_continue_and_stop_by_voice(self):
+        def act(q, lang="en"):
+            r = assistant.answer(q, Facts(), spoken=True, lang=lang)
+            return r.get("action")
+        for q, want in (("pause the send", {"do": "pause", "lane": None}),
+                        ("pause the customer send", {"do": "pause", "lane": "customers"}),
+                        ("pause sending to carriers", {"do": "pause", "lane": "carriers"}),
+                        ("hold the customer send", {"do": "pause", "lane": "customers"}),
+                        ("stop the send for now", {"do": "pause", "lane": None}),
+                        ("continue sending to customers", {"do": "continue", "lane": "customers"}),
+                        ("resume the carrier send", {"do": "continue", "lane": "carriers"}),
+                        ("keep sending", {"do": "continue", "lane": None}),
+                        ("start sending again", {"do": "continue", "lane": None}),
+                        ("stop the customer send", {"do": "stop", "lane": "customers"}),
+                        ("stop customers", {"do": "stop", "lane": "customers"}),
+                        ("stop sending to carriers", {"do": "stop", "lane": "carriers"})):
+            with self.subTest(q):
+                self.assertEqual(act(q), want)
+        # starting a send is still set up and confirmed on the screen
+        self.assertEqual(act("start sending to customers")["do"], "setup")
         self.assertEqual(box.outbox, [])
 
     def test_hindi_and_punjabi(self):
@@ -838,12 +913,12 @@ class Assistant(Base):
                     self.assertTrue(chomu_lang.has_indic(r["say"]), r["say"])
                     if lang == "pa":
                         self.assertRegex(r["say"], "[\u0a00-\u0a7f]")
-        # a question in Hindi is looked up in the words used; the web's answer stays as the web gave it
+        # a question in Hindi is looked up in English; the web's answer stays as the web gave it
         assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
         self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
         r = assistant.answer("ABC ट्रकिंग का मालिक कौन है", Facts(), spoken=True, lang="hi")
         self.assertEqual((r["kind"], r["say"]), ("search", "ABC Trucking is a carrier in Savannah, GA."))
-        self.assertEqual(json.loads(self.svc.seen[-1][3])["query"], "ABC ट्रकिंग का मालिक कौन है")
+        self.assertEqual(json.loads(self.svc.seen[-1][3])["query"], "who ABC trucking owner")  # always asked in English
         OPENED.clear()
         self.assertEqual(assistant.answer("गूगल पर ABC Trucking", Facts(), lang="hi")["kind"], "google")
         self.assertTrue(OPENED[-1].endswith("ABC+Trucking"), OPENED)
@@ -856,26 +931,26 @@ class Assistant(Base):
                         "look up ABC Trucking on google": "ABC+Trucking", "Chomu, google it": "who+owns+ABC+Trucking"}.items():
             with self.subTest(q):
                 r = assistant.answer(q, Facts(), last="who owns ABC Trucking")
-                self.assertEqual((r["kind"], r["google"]), ("google", "https://www.google.com/search?q=" + want))
+                self.assertEqual((r["kind"], r["google"]), ("google", "https://www.google.com/search?hl=en&q=" + want))
         self.assertEqual(len(OPENED), 4)
-        self.assertTrue(all(u.startswith("https://www.google.com/search?q=") for u in OPENED))
-        # with no Tavily key, company questions open Google instead
+        self.assertTrue(all(u.startswith("https://www.google.com/search?hl=en&q=") for u in OPENED))
+        # with no Tavily key, company questions are offered to Google, which opens only when you say "search it"
         assistant.KEYS_FILE.unlink(missing_ok=True)
+        OPENED.clear()
         for q in ("email address of XYZ Logistics", "what's the status of ABC Trucking's MC", "how many people work at XYZ Shipping"):
             with self.subTest(q):
                 r = assistant.answer(q, Facts())
-                self.assertEqual((r["kind"], r.get("need_key")), ("google", "tavily"))
-        # a word or two heard by the microphone is chatter, not a search; typed, it is looked up
-        OPENED.clear()
+                self.assertEqual((r["kind"], r["topic"]), ("chat", q.rstrip("?")))
+        # a word or two heard by the microphone is chatter, not a search
         self.assertEqual(assistant.answer("okay then", Facts(), spoken=True)["kind"], "chat")
+        self.assertEqual(assistant.answer("XYZ Shipping", Facts(), spoken=True)["kind"], "chat")
+        self.assertEqual(assistant.answer("Zebra", Facts())["kind"], "chat")
         self.assertEqual(OPENED, [])
-        self.assertEqual(assistant.answer("XYZ Shipping", Facts(), spoken=True)["kind"], "google")
-        self.assertEqual(assistant.answer("Zebra", Facts())["kind"], "google")
         # a search that worked also offers Google
         assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
         self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
         r = assistant.answer("Who owns ABC Trucking?", Facts())
-        self.assertEqual((r["kind"], r["google"]), ("search", "https://www.google.com/search?q=Who+owns+ABC+Trucking"))
+        self.assertEqual((r["kind"], r["google"]), ("search", "https://www.google.com/search?hl=en&q=Who+owns+ABC+Trucking"))
         # never more than 10 Google pages a minute, and only Google
         OPENED.clear()
         assistant._google_rate.times.clear()

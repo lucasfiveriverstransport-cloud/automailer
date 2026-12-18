@@ -56,7 +56,7 @@ version for people who prefer typing.
 | `assistant.py` | Chomu, the assistant: web search (Tavily), Google, and spoken commands (carried out by the page, `frontend/src/lib/chomu.ts`) |
 | `chomu_lang.py` | Chomu in Hindi and Punjabi: understands both (and Hinglish) and translates his replies |
 | `chomu_details.py` | Shipment details said out loud ("delivery Atlanta Georgia 30336, 40 high cube") turned into what goes in each box |
-| `chomu_ai.py` | Chomu's optional AI brain (Claude, by Anthropic): off until installed, signed in and switched on |
+| `chomu_chat.py` | Chomu's small talk ("how are you?", jokes, the time), answered by him on this computer, free |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |
@@ -153,14 +153,18 @@ listens in that language (English words mixed in are understood too), answers to
 You can also say "speak Hindi", "पंजाबी में बात करो" or "English में बात करो". Port, group and template names are
 matched by how they sound, and only when one clearly fits; otherwise he asks, as in English. He speaks Hindi with
 Edge's free Hindi voice (Swara, or Madhur in Settings); Edge has no Punjabi voice, so Punjabi is read by the Hindi
-voice. Answers found on the web stay in the language the web gives them. Every command keeps the same on-screen
+voice. Searches (Google and Tavily) always go out in English: "एबीसी ट्रकिंग का मालिक कौन है" is looked up as "who ABC
+trucking owner". Answers found on the web stay in the language the web gives them. Every command keeps the same on-screen
 confirmation as in English (`chomu_lang.py` turns Hindi and Punjabi into the English commands).
 
-- **Ask about any company**: "Who owns ABC Trucking?", "What's the MC number of XYZ Logistics?", "Where is
-  XYZ Logistics' office?" It searches the web and shows the answer with links to where it came from.
-- **Google**: "google ABC Trucking", "search Google for XYZ Logistics MC number", or "google it" after a question.
-  Normal Google results open in your browser (no Google account needed). Every answer also has a
-  **Search on Google** button. Without a Tavily key, company questions open Google too.
+- **Chat with him**: "how are you?", "what's up?", "tell me a joke", "what time is it?", "good night", "कैसे हो",
+  "ਕੀ ਹਾਲ ਹੈ". He answers himself, on this computer, for free. Something he doesn't understand gets a friendly "I didn't
+  get that"; he never opens Google by himself.
+- **Search**: "search ABC Trucking", "look up XYZ Logistics MC number", "google ABC Trucking", "एबीसी ट्रकिंग सर्च करो",
+  or "search it" after a question. Normal Google results open in your browser, always in English (no Google account
+  needed). Google opens only when you ask him to search.
+- **Ask about any company**: "Who owns ABC Trucking?", "What's the MC number of XYZ Logistics?" With the free Tavily key
+  saved he reads the answer out, with links to where it came from. Without it he says so, and "search it" opens Google.
 - **Open a page**: "open the carrier list", "go to settings".
 - **Numbers from Carrier Mailer**: "how many emails went out today?", "how's the send going?", "how many
   carriers in Savannah?"
@@ -177,8 +181,9 @@ confirmation as in English (`chomu_lang.py` turns Hindi and Punjabi into the Eng
 | "email all customers", "send the customer intro to the Importers customers" | The same for customer groups. |
 | "follow up on the last send" | Sets up a follow-up of your most recent send. |
 | "send it", "preview", "send me a test" | Works on what is on the Send page now. |
-| "pause the send" | Pauses straight away (nothing goes out while paused). |
-| "continue sending", "stop the send" | Shows the **Continue sending** / **Stop for good** box. |
+| "pause the send", "pause the customer send", "hold the carrier send", "stop the send for now", "सेंड रोको" | Pauses straight away, no box (nothing goes out while paused). Without "carriers" or "customers", every send that is going is paused. |
+| "continue sending", "continue sending to customers", "resume the carrier send", "keep sending", "कस्टमर्स की सेंड जारी रखो" | Shows one **Continue sending to customers?** box with how many are still to email; only your click carries on. Also for a send cut off when Carrier Mailer was closed. |
+| "stop the send", "stop the customer send", "stop sending to carriers" | Shows the **Stop for good** box (for a send cut off by a restart: **Leave it unsent**). |
 | "add john@abc.com to the do-not-email list" | Shows a box to confirm. |
 | "add carrier john@abc.com to Houston", "add customer jane@xyz.com to Importers" | Shows a box to confirm. Only to a port or group you already have, so a misheard name never makes a new one. |
 | "check for bounces", "edit the rate request template" | Does it. |
@@ -200,17 +205,9 @@ You can choose another voice and press **Try** under **Settings > Chomu**. The v
 it costs nothing and needs no account. Edge has no Hindi child's voice, so for Hindi and Punjabi he makes the Hindi voice
 higher and a little quicker (**Settings > Chomu > How he sounds in Hindi and Punjabi**: like a child, younger, or as it is).
 
-**The AI brain (optional, paid).** With it Chomu talks like an AI: normal conversation, commands said any way you like,
-and he remembers the last few minutes. It uses Claude (Anthropic), about 1 to 3 US cents an answer on your own
-Anthropic account. It stays off until all of these are done: an account at `console.anthropic.com` with billing,
-`pip install anthropic` for Carrier Mailer's Python, signing in with `ant auth login` (or a key pasted in
-**Settings > Chomu**), and switching on **AI brain** there. What goes to Anthropic then: what you say to Chomu and his
-answers, today's numbers, how your sends are going, and the names of your ports, groups and templates with their
-counts; never an email address from your lists. Commands, numbers and answers to his questions still go through his own
-free rules first, and every send still waits for your click.
-
-**What leaves your computer:** your question goes to Tavily to be searched; for Google, your browser opens Google
-with it, as if you had typed it there. When you talk, your voice goes to
+**What leaves your computer:** small talk stays on this computer. A company question goes to Tavily (only if its free
+key is saved); when you ask him to search, your browser opens Google with it in English, as if you had typed it there.
+Nothing Chomu uses costs money. When you talk, your voice goes to
 Microsoft's speech service (Edge's own) to be turned into words. Your lists, log and emails are never sent anywhere
 by Chomu.
 

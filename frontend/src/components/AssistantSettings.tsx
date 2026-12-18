@@ -1,6 +1,6 @@
 // Settings > Chomu: the web search key (Tavily), which of Edge's free voices he uses (English, and Hindi for Hindi and
-// Punjabi) and how young the Hindi one sounds, his language, teaching him how Edge writes his name when you say it, and
-// his AI brain (Claude, off until you set it up). Keys are saved by the program outside its folder; the page only ever
+// Punjabi) and how young the Hindi one sounds, his language, and teaching him how Edge writes his name when you say it.
+// Everything here is free. Keys are saved by the program outside its folder; the page only ever
 // learns whether one is saved and its last 4 letters.
 import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
@@ -14,9 +14,8 @@ import { BusyButton, Field, Hint, More, Panel, Prose } from "./shared";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { Switch } from "./ui/switch";
 
-type KeyName = "tavily" | "anthropic";
+type KeyName = "tavily";
 const AUTO = "auto"; // Chomu's own voice: a child's voice when Edge has one
 const TRY = "Hi! I'm Chomu, your Carrier Mailer helper. Ask me about any company, and I'll look it up for you!";
 const TRY_HI = "नमस्ते! मैं चोमू हूँ, आपका Carrier Mailer सहायक। किसी भी कंपनी के बारे में पूछिए!";
@@ -111,7 +110,6 @@ export default function AssistantSettings() {
         </div>
       </div>
 
-      <AiBrain />
 
       <div className="mt-5 space-y-3 border-t pt-4">
         <More title="How do I get the free Tavily key? (about 2 minutes)">
@@ -130,10 +128,8 @@ export default function AssistantSettings() {
               <li>Your Tavily key is kept on this computer, outside the Carrier Mailer folder, so it is never copied with it or uploaded to GitHub. This page never shows it again: only its last 4 letters.</li>
               <li>Chomu can set up a send and pause one, but no email goes out on his word alone: sending, continuing, stopping, a test email and the do-not-email list each show a box on the screen, and only your click does it.</li>
               <li>Chomu is always on: while Carrier Mailer is open, the microphone stays on and Microsoft's speech service hears what is said near it, so he can hear his name (only sentences with his name are used). Turn off "Answer when I say Chomu" in his window to stop that.</li>
-              <li>What you ask goes to Tavily to be searched; "google …" opens Google in your browser. When you talk, your voice goes to Microsoft's speech service to be turned into words. Chomu's own voice is made by Edge.</li>
-              <li>Your carrier and customer lists never leave this computer, unless you say an address or name in a question yourself.
-                With the AI brain on, the names of your ports, customer groups and templates (and how many addresses each has) go to
-                Anthropic too, but never an email address from your lists.</li>
+              <li>Small talk ("how are you?") is answered by Chomu himself, on this computer. A company question goes to Tavily (if its free key is saved); Google opens only when you ask him to search ("search ABC Trucking"), always in English. When you talk, your voice goes to Microsoft's speech service to be turned into words. Chomu's own voice is made by Edge.</li>
+              <li>Your carrier and customer lists never leave this computer, unless you say an address or name in a question yourself.</li>
             </ul>
           </Prose>
         </More>
@@ -165,56 +161,6 @@ function KeyBox({ name, title, hint, placeholder, optional }:
         </div>
       )}
     </Field>
-  );
-}
-
-/** Chomu's AI brain (Claude, by Anthropic): normal conversation, and commands said any way you like. Off until the
- *  program is installed, you are signed in to an Anthropic account, and you switch it on here. */
-function AiBrain() {
-  const { st, toast } = useApp();
-  const [on, setOn] = useState(() => localStorage.getItem("cm.assistant.ai") === "1");
-  const ai = st?.assistant?.ai;
-  if (!ai) return null;
-  const switchOn = (v: boolean) => {
-    setOn(v);
-    localStorage.setItem("cm.assistant.ai", v ? "1" : "0");
-    toast(v ? "Chomu now talks with his AI brain. Each answer costs about 1 to 3 US cents on your Anthropic account."
-      : "Chomu's AI brain is off. He uses his own rules again, which cost nothing.");
-  };
-  const status = !ai.installed ? "Not installed yet." : !ai.signed_in ? "Installed. Not signed in to Anthropic yet."
-    : on ? `On: Chomu talks with Claude (${ai.model}).` : "Ready. Switch it on to use it.";
-  return (
-    <div id="aiBrain" className="mt-5 grid gap-5 border-t pt-4 sm:grid-cols-2">
-      <div className="space-y-2 text-[13px]">
-        <div className="font-medium">AI brain (normal conversation)</div>
-        <Hint>With it, Chomu talks like an AI: he chats, understands commands however you say them, asks for what is missing
-          and remembers the last few minutes. It uses Claude, by Anthropic, which costs about 1 to 3 US cents an answer on
-          your own Anthropic account. Without it, Chomu uses his own rules, which are free.</Hint>
-        <div className="flex items-center gap-3">
-          <Switch id="aiBrainOn" checked={on && ai.ready} disabled={!ai.ready} onCheckedChange={switchOn} />
-          <label htmlFor="aiBrainOn" className="text-[13px]">{status}</label>
-        </div>
-      </div>
-      {ai.installed && <KeyBox name="anthropic" title="Anthropic key (only if you did not sign in)" placeholder="sk-ant-…" optional
-        hint={"Not needed if you signed in with \"ant auth login\"."} />}
-      <More title="What the AI brain needs, and what it sends">
-        <Prose>
-          <ol>
-            <li>An Anthropic account at <code>console.anthropic.com</code> (the Claude Console, separate from claude.ai), with
-              a payment card or credit added. Answers are billed to it, about 1 to 3 US cents each.</li>
-            <li>The Anthropic program installed for Carrier Mailer's Python (<code>pip install anthropic</code>).</li>
-            <li>Signing in: in a terminal, <code>ant auth login</code> (it opens the browser), or paste a key from the Console
-              above.</li>
-            <li>Then switch on the AI brain here, and restart Carrier Mailer if it still says "not installed".</li>
-          </ol>
-          <p>What goes to Anthropic: what you say to Chomu and his answers, today's numbers, how your sends are going, and the
-            names of your ports, customer groups and templates with how many addresses each. Never an email address from your
-            lists, your signature or your mailbox.</p>
-          <p>The AI brain cannot send anything either: a send, continue, stop, test email or list change still shows the box
-            on the screen, and only your click does it.</p>
-        </Prose>
-      </More>
-    </div>
   );
 }
 

@@ -1174,10 +1174,9 @@ class _Facts:
 
 def api_assistant_ask(h, q, b):
     last = b.get("last") if isinstance(b.get("last"), str) else ""
-    outcome = b.get("outcome") if isinstance(b.get("outcome"), str) else ""
     return assistant.answer(b.get("text"), _Facts(), last=last[:assistant.MAX_QUESTION], spoken=b.get("spoken") is True,
                             lang=b.get("lang") if b.get("lang") in ("en", "hi", "pa") else "en",
-                            pending=b.get("pending"), ai=b.get("ai") is True, outcome=outcome[:400])
+                            pending=b.get("pending"))
 
 
 def api_assistant_google(h, q, b):
