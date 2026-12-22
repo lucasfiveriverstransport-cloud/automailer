@@ -622,7 +622,7 @@ def _google_command(plain, low, last):
 # screen first, and the program refuses a send that was not confirmed there.
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 VERB_RE = re.compile(r"^(?P<verb>send|e-?mail|mail|set up|setup|prepare|get ready|start|make|create|do)\b\s*"
-                     r"(?:(?:a|an|the|my|new|out)\s+)*(?P<rest>.*)$")
+                     r"(?:(?:a|an|the|new|out)\s+|(?P<my>my|our)\s+)*(?P<rest>.*)$")
 PREVIEW_RE = re.compile(r"^(?:preview|show (?:me )?(?:the )?preview|check (?:it|the send|the email)|let me see (?:it|the preview)"
                         r"|(?:show|open) (?:me )?the email)$")
 SEND_NOW_RE = re.compile(r"^(?:(?:yes|yeah|ok|okay|alright|sure|go ahead and|go ahead,?|now|please),?\s+)*"
@@ -801,6 +801,8 @@ def _setup(plain, low, facts):
     if not m:
         return None
     rest = re.sub(r"^(?:sending|emailing|e-?mails?|mails?)\b\s*", "", m.group("rest"))  # "start sending to customers"
+    if m.group("my") and re.match(r"customers?\b", rest):
+        rest = "my " + rest  # "email my customers": your "My customers" group, if you have one
     send = m.group("verb") not in ("set up", "setup", "prepare", "get ready", "make", "create")
     if last and re.fullmatch(r"\s*(?:it|this|that|them|the emails?|everything)?\s*", rest):
         # "send it with the last shipment": those details in the boxes, then the usual check and confirmation
@@ -821,6 +823,9 @@ def _setup(plain, low, facts):
         w = re.search(r"\b(?:in|at|for|from|near|of)\s+(?:the\s+)?(?:port\s+of\s+)?(?P<w>.+)$", after)
         # anything else after it must be a port or group too ("customers ABC Logistics" is not one, and is not "all")
         where = (w.group("w") if w else after).strip()
+        said_all = bool(re.search(r"\b(?:all|every(?:one|body)?|whole)\b", f"{near} {after}"))
+        # a group whose name has "customers" in it: "my customers" is your "My customers" group, not everyone
+        phrase = re.sub(r"^(?:all|the|every)\s+", "", f"{near} {aud.group('a')} {after}".strip())
         if not where:
             where = re.sub(r"^(?:all|the|my|every)\s+|\b(?:all|the|my)\b", "", near).strip()
     else:
@@ -832,6 +837,7 @@ def _setup(plain, low, facts):
         if not template and tpl_part.strip():
             template, _want = _template_for(tpl_part, names)
         everyone = re.fullmatch(r"(?:all|everyone|everybody|all of them)", where.strip())
+        said_all, phrase = bool(everyone), ""
         ports = _pick(where, facts.ports()) if where.strip() and not everyone else []
         groups = _pick(where, facts.groups()) if where.strip() and not everyone else []
         hint = _lane_of(template)
@@ -877,8 +883,13 @@ def _setup(plain, low, facts):
     groups = facts.groups()
     if not groups:
         return {"say": "You have no customers yet. Add them on the Customer list page.", "kind": "chat", "go": "customers"}
-    if not where or re.fullmatch(r"(?:all|every(?:one|body)?|all groups|all of them)", where):
+    named = _group_named(phrase, groups)
+    if named:
+        chosen = [named]
+    elif re.fullmatch(r"(?:all|every(?:one|body)?|all groups|all of them)", where) or (not where and (said_all or len(groups) == 1)):
         chosen = [g["name"] for g in groups]
+    elif not where:
+        return _which_group(template, groups, facts)
     else:
         hits = _pick(where, groups)
         if not hits:
@@ -890,6 +901,30 @@ def _setup(plain, low, facts):
             "kind": "do", "go": "send",
             "action": {"do": "setup", "audience": "customers", "groups": chosen, "template": template, "send": send,
                        "last": last}}
+
+
+def _group_named(phrase, groups):
+    """The group whose name is what was said, "customers" and all ("my customers" -> "My customers"), or None."""
+    want = " ".join(_norm(phrase))
+    if not want or not re.search(r"\bcustomers?\b", want):
+        return None
+    forms = {want, re.sub(r"\bcustomer\b", "customers", want), re.sub(r"\bcustomers\b", "customer", want)}
+    hits = [g["name"] for g in groups if " ".join(_norm(g["name"])) in forms]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _which_group(template, groups, facts):
+    """No group named and several to choose from: ask, rather than emailing every list at once."""
+    names = [g["name"] for g in groups]
+    what = f"the {_label(template)}" if template else "the email"
+    say = (f"Which customers should get it? Your groups: {', '.join(names[:10])}{' and more' if len(names) > 10 else ''}. "
+           f"Say, for example, \"send {what} to {names[0]}\", or \"send {what} to all customers\".")
+    held = (facts.jobs() or {}).get("customers") or {}
+    if held.get("resumable"):
+        left = max(0, int(held.get("total") or 0) - int(held.get("sent") or 0) - int(held.get("failed") or 0))
+        say += (f" Your send to {held.get('port') or 'customers'} isn't finished: {left:,} still to email. "
+                "To carry on with it, say \"continue sending to customers\".")
+    return {"say": say, "kind": "chat"}
 
 
 def _stats(low, words, facts):

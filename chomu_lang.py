@@ -290,6 +290,8 @@ CUSTOMER = _any("कस्टमर्स", "कस्टमर", "कस्ट�
 SEND = _any("भेजो", "भेज दो", "भेज दे", "भेज दियो", "भेज दिओ", "भेज दीजिए", "भेजिए", "भेजें", "भेजना", "भेज", "भेजणा",
             "सेंड करो", "सेंड कर दो", "सेंड", "सैंड करो", "सैंड कर दो", "सैंड", "bhejo", "bhej do", "bhej",
             "send karo", "send kar do", "send", "ईमेल करो", "ईमेल कर दो", "मेल करो", "मेल कर दो", "email karo", "mail karo")
+MY = _any("मेरे", "मेरा", "मेरी", "माय", "हमारे", "हमारा", "हमारी", "अपने", "अपना", "ਮੇਰੇ", "ਮੇਰਾ", "ਮੇਰੀ", "ਮਾਈ",
+          "ਸਾਡੇ", "ਸਾਡਾ", "ਸਾਡੀ", "ਆਪਣੇ", "my", "mere", "mera", "meri", "humare", "apne")
 ALL = _any("सभी", "सारे", "सारियां", "सारेयां", "सब", "सबको", "सबनूं", "सारेआं", "सारिआं", "all", "sabhi", "saare", "sab")
 PAUSE = _any("पॉज़", "पॉज", "पोज", "pause", "रोक दो", "रोको", "रोक दियो", "रोक दिओ", "रोक", "roko", "rok do", "ठहरो",
              "होल्ड")
@@ -510,12 +512,15 @@ def to_english(text, facts):
     if span:
         words = words[:span[0]] + words[span[1]:]
     everyone = any(re.fullmatch(ALL, w) for w in words)
-    words = [w for w in words if not re.fullmatch(f"{CARRIER}|{CUSTOMER}|{ALL}", w)]
+    mine = any(re.fullmatch(MY, w) for w in words)  # "मेरे कस्टमर्स": "my customers", not a group called "मेरे"
+    words = [w for w in words if not re.fullmatch(f"{CARRIER}|{CUSTOMER}|{ALL}|{MY}", w)]
     what = f"the {template.replace('_', ' ')}" if template else "the email"
     tail = " with the last shipment" if last else ""
     if lane == "customers":
-        if everyone or not words:
+        if everyone:
             return f"{verb} {what} to all customers{tail}"
+        if not words:  # Chomu works out the group: your "My customers" group, or he asks which one
+            return f"{verb} {what} to {'my ' if mine else ''}customers{tail}"
         group, _span = best_name(words, [g["name"] for g in facts.groups()])
         return f"{verb} {what} to customers in {group or ' '.join(_original_list(text, words))}{tail}"
     if not words:
@@ -672,6 +677,14 @@ REPLIES = [
      lambda m, l: f"ਠੀਕ ਹੈ! {m['x']} ਦੇ ਕਸਟਮਰਾਂ ਲਈ {_what(l, m['w'])} ਤਿਆਰ ਕਰ ਰਿਹਾ ਹਾਂ।"),
     (r"You have no customers yet\..*", "अभी आपके कोई कस्टमर नहीं हैं। उन्हें Customer list पेज पर जोड़िए।",
      "ਹਾਲੇ ਤੁਹਾਡੇ ਕੋਈ ਕਸਟਮਰ ਨਹੀਂ ਹਨ। ਉਹਨਾਂ ਨੂੰ Customer list ਪੇਜ 'ਤੇ ਜੋੜੋ।"),
+    (r"Which customers should get it\? Your groups: (?P<g>.+?)\. Say, for example, \"send (?P<w>.+?) to (?P<f>.+?)\", "
+     r"or \"send .+? to all customers\"\.(?: Your send to (?P<p>.+?) isn't finished: (?P<n>[\d,]+) still to email\. .*)?",
+     lambda m, l: (f"किन कस्टमर्स को भेजूँ? आपके ग्रुप: {m['g']}। जैसे बोलिए: \"{m['f']} को भेजो\" या \"सब कस्टमर्स को भेजो\"।"
+                   + (f" {m['p']} वाली सेंड अधूरी है: {m['n']} को अभी ईमेल जाना बाकी है। उसे पूरा करने के लिए \"कस्टमर्स की सेंड जारी रखो\" बोलिए।"
+                      if m["p"] else "")),
+     lambda m, l: (f"ਕਿਹੜੇ ਕਸਟਮਰਾਂ ਨੂੰ ਭੇਜਾਂ? ਤੁਹਾਡੇ ਗਰੁੱਪ: {m['g']}। ਜਿਵੇਂ ਬੋਲੋ: \"{m['f']} ਨੂੰ ਭੇਜੋ\" ਜਾਂ \"ਸਾਰੇ ਕਸਟਮਰਾਂ ਨੂੰ ਭੇਜੋ\"।"
+                   + (f" {m['p']} ਵਾਲੀ ਸੈਂਡ ਅਧੂਰੀ ਹੈ: {m['n']} ਨੂੰ ਅਜੇ ਈਮੇਲ ਜਾਣੀ ਬਾਕੀ ਹੈ। ਉਹਨੂੰ ਪੂਰਾ ਕਰਨ ਲਈ \"ਕਸਟਮਰਾਂ ਦੀ ਸੈਂਡ ਜਾਰੀ ਰੱਖੋ\" ਬੋਲੋ।"
+                      if m["p"] else ""))),
     (r"I couldn't find a customer group called (?P<x>.+?)\. Your groups: (?P<y>.+?)\.?",
      "{x} नाम का कोई कस्टमर ग्रुप नहीं मिला। आपके ग्रुप: {y}।", "{x} ਨਾਮ ਦਾ ਕੋਈ ਕਸਟਮਰ ਗਰੁੱਪ ਨਹੀਂ ਲੱਭਿਆ। ਤੁਹਾਡੇ ਗਰੁੱਪ: {y}।"),
     (r"(?P<n>[\d,]+) emails? went out today, out of your daily limit of (?P<c>[\d,]+)\.",

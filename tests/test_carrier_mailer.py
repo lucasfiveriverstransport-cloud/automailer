@@ -860,8 +860,9 @@ class Assistant(Base):
                         ("stop sending to carriers", {"do": "stop", "lane": "carriers"})):
             with self.subTest(q):
                 self.assertEqual(act(q), want)
-        # starting a send is still set up and confirmed on the screen
-        self.assertEqual(act("start sending to customers")["do"], "setup")
+        # starting a send is still set up and confirmed on the screen (with no group named, he asks which first)
+        self.assertEqual(act("start sending to customers in Companies")["do"], "setup")
+        self.assertIn("Which customers", assistant.answer("start sending to customers", Facts())["say"])
         self.assertEqual(box.outbox, [])
 
     def test_hindi_and_punjabi(self):
@@ -884,7 +885,7 @@ class Assistant(Base):
                         "सभी कस्टमर्स को ईमेल भेजो": {"do": "setup", "audience": "customers", "groups": ["Companies", "Importers"], "send": True},
                         "इंपोर्टर्स के कस्टमर्स को कस्टमर इंट्रो भेजो":
                             {"do": "setup", "audience": "customers", "groups": ["Importers"], "template": "customer_intro", "send": True},
-                        "कस्टमर्स को कस्टमर फॉलो अप भेजो":
+                        "सब कस्टमर्स को कस्टमर फॉलो अप भेजो":
                             {"do": "setup", "audience": "customers", "groups": ["Companies", "Importers"], "template": "customer_follow_up",
                              "send": True},
                         "पंजाबी में बात करो": {"do": "language", "lang": "pa"}, "ਹਿੰਦੀ ਵਿੱਚ ਗੱਲ ਕਰੋ": {"do": "language", "lang": "hi"},
@@ -968,6 +969,46 @@ class Assistant(Base):
         state = web_app.api_state(None, {}, None)
         self.assertEqual(state["assistant"]["tavily"], {"saved": True, "end": "1234"})
         self.assertNotIn("abcdefghijklmnop", json.dumps(state))
+
+
+class CustomerGroups(unittest.TestCase):
+    """ "Send emails to my customers" with groups like the user's: never every list at once by mistake."""
+    class Mine(Facts):
+        def groups(self):
+            return [{"name": n, "count": 10} for n in ("China", "Companies", "Korea", "My customers", "My customers (sorted)")]
+
+        def jobs(self):
+            return {"customers": {"running": False, "resumable": True, "sent": 128, "failed": 0, "total": 2784,
+                                  "port": "China + JC Vietnam + Korea"}}
+
+    def groups_for(self, q, lang="en"):
+        r = assistant.answer(q, self.Mine(), spoken=True, lang=lang)
+        return r["action"]["groups"] if r["kind"] == "do" else r["say"]
+
+    def test_my_customers_is_the_group_of_that_name(self):
+        for q in ("send emails to my customers", "email my customers", "send the customer intro to my customers",
+                  "send email to my customer"):
+            with self.subTest(q):
+                self.assertEqual(self.groups_for(q), ["My customers"])
+        self.assertEqual(self.groups_for("send emails to my customers sorted"), ["My customers (sorted)"])
+        self.assertEqual(self.groups_for("send emails to China"), ["China"])
+        self.assertEqual(len(self.groups_for("send emails to all customers")), 5)
+
+    def test_no_group_named_means_he_asks_and_mentions_the_held_send(self):
+        say = self.groups_for("send emails to customers")
+        self.assertIn("Which customers should get it? Your groups: China, Companies, Korea, My customers", say)
+        self.assertIn("Your send to China + JC Vietnam + Korea isn't finished: 2,656 still to email.", say)
+        self.assertIn("continue sending to customers", say)
+        hi = self.groups_for("कस्टमर्स को ईमेल भेजो", "hi")
+        self.assertTrue(hi.startswith("किन कस्टमर्स को भेजूँ?") and "2,656" in hi, hi)
+        pa = self.groups_for("ਕਸਟਮਰਾਂ ਨੂੰ ਈਮੇਲ ਭੇਜੋ", "pa")
+        self.assertTrue(pa.startswith("ਕਿਹੜੇ ਕਸਟਮਰਾਂ ਨੂੰ ਭੇਜਾਂ?") and "2,656" in pa, pa)
+
+    def test_hindi_and_punjabi_my(self):
+        for q, lang in (("मेरे कस्टमर्स को ईमेल भेजो", "hi"), ("माय कस्टमर्स को ईमेल भेजो", "hi"), ("ਮੇਰੇ ਕਸਟਮਰਾਂ ਨੂੰ ਈਮੇਲ ਭੇਜੋ", "pa")):
+            with self.subTest(q):
+                self.assertEqual(self.groups_for(q, lang), ["My customers"])
+        self.assertEqual(len(self.groups_for("सब कस्टमर्स को ईमेल भेजो", "hi")), 5)
 
 
 class VoiceId(unittest.TestCase):
