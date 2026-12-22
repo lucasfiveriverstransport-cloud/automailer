@@ -348,8 +348,9 @@ def app_summary(facts):
         parts.append(f"emails sent today: {sent} of a daily limit of {cap}")
         for lane, j in (facts.jobs() or {}).items():
             done, total = j.get("sent", 0) + j.get("failed", 0), j.get("total", 0)
-            state = ("paused" if j.get("paused") else "sending now") if j.get("running") else (
-                "not finished, waiting for the user to continue it" if j.get("resumable") else "finished")
+            state = ("PAUSED, not sending now" if j.get("paused") else "sending now") if j.get("running") else (
+                "STOPPED, not sending now: not finished, it waits for the user to press Continue"
+                if j.get("resumable") else "finished")
             parts.append(f"{lane} send to {j.get('port') or 'a list'}: {state}, {done:,} of {total:,} done")
         groups = facts.groups()
         parts.append("customer groups: " + (", ".join(f"{g['name']} ({g['count']:,})" for g in groups[:30]) or "none"))

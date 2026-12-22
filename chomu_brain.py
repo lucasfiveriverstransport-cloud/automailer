@@ -93,8 +93,8 @@ def ollama_model(fresh=False):
 def _ollama(msgs, model):
     """Ollama's own chat: answer straight away, without thinking out loud first (a model that can't skip its thinking
     is asked again without that)."""
-    body = {"model": model, "messages": msgs, "stream": False, "keep_alive": "30m",
-            "options": {"num_ctx": 4096, "temperature": 0.6, "num_predict": 300}}
+    body = {"model": model, "messages": msgs, "stream": False, "keep_alive": "30m", "format": FORMAT,
+            "options": {"num_ctx": 4096, "temperature": 0.5, "num_predict": 220}}
     try:
         data = _post(OLLAMA + "/api/chat", {**body, "think": False}, {}, LOCAL_TIMEOUT, local=True)
     except urllib.error.HTTPError as e:
@@ -137,25 +137,58 @@ def _rate_ok():
         return True
 
 
+COMMANDS = ("send the rate request to carriers in <port> | send the <template> to <customer group> | "
+            "send emails to all customers | follow up on the last send | preview | send me a test | pause the send | "
+            "continue sending to customers | continue sending to carriers | stop the customer send | "
+            "stop the carrier send | how is the send going | how many emails went out today | "
+            "how many carriers in <port> | check for bounces | open the <page> page | show me the <template> template | "
+            "search <topic>")
+EXAMPLES = (
+    'User: could you get prices from the truckers down in Houston\n'
+    '{"command": "send the rate request to carriers in Houston", "reply": "Okay!"}\n'
+    'User: hold everything for now\n{"command": "pause the send", "reply": "Okay!"}\n'
+    'User: look up ABC Trucking on the internet\n{"command": "search ABC Trucking", "reply": "Okay!"}\n'
+    'User: I had a long day, the trucks were late again\n'
+    '{"command": "", "reply": "Oh no, late trucks are the worst! Did the customer get upset?"}\n'
+    'User: how far did my China send get?\n{"command": "how is the send going", "reply": "Okay!"}')
+FORMAT = {"type": "object", "properties": {"command": {"type": "string"}, "reply": {"type": "string"}},
+          "required": ["command", "reply"]}
+
+
 def system_prompt(lang, app):
     return (
         "You are Chomu, the friendly voice assistant inside Carrier Mailer, an app a freight broker uses to email "
         "rate requests to trucking carriers and introductions to customers. You talk like a cheerful, clever young "
-        "helper: warm, short and natural, and you keep the conversation going (you may ask one short question back). "
-        f"Reply in {LANG_NAMES.get(lang, 'English')}, in 1 to 3 short spoken sentences: no lists, markdown or emojis. "
-        "Never invent facts about the user's data: use only the app summary below. If you don't know something, say "
-        "so and offer to search: they can say \"search\" and the topic.\n\n"
-        "If the user wants Carrier Mailer to DO something, reply with exactly one line \"DO: \" and one English "
-        "command from this list, filled in with their words, and nothing else:\n"
-        "send the rate request to carriers in <port> | send the <template> to <customer group> | "
-        "send emails to all customers | follow up on the last send | preview | send it | send me a test | "
-        "pause the send | continue sending to customers | continue sending to carriers | stop the customer send | "
-        "stop the carrier send | how is the send going | how many emails went out today | how many carriers in <port> | "
-        "add carrier <email> to <port> | add customer <email> to <group> | add <email> to the do-not-email list | "
-        "check for bounces | open the <page> page | show me the <template> template | search <topic>\n"
-        "Only use DO when they clearly ask for an action; for a question or a chat, just answer. You cannot send an "
-        "email yourself: every send is confirmed by the user's click on the screen.\n\n"
-        f"App summary (now): {app}")
+        "helper: warm, short and natural, and you keep the conversation going (you may ask one short question back).\n\n"
+        "Answer ONLY with JSON: {\"command\": ..., \"reply\": ...}.\n"
+        "- command: when the user wants the app to do something or asks about their sends, one command from this "
+        f"list, filled in with their words: {COMMANDS}. Otherwise an empty string.\n"
+        f"- reply: what you say, in {LANG_NAMES.get(lang, 'English')}, 1 or 2 short spoken sentences, no lists, "
+        "markdown or emojis.\n"
+        "Rules: you cannot do anything yourself; only the command does it. Never say you did, are doing or will do "
+        "something (sending, fetching, pausing, holding) unless you set the command. Never suggest sending emails. "
+        "Never invent facts about the user's data: use only the app summary. If you don't know, say so and offer to "
+        "search.\n\nExamples:\n" + EXAMPLES + f"\n\nApp summary (now): {app}")
+
+
+def _parse(text):
+    """("do", command) or ("say", words) from what the AI wrote: the JSON form, a "DO:" line, or plain words."""
+    text = THINK_RE.sub("", str(text or "")).strip()
+    m = re.search(r"\{.*\}", text, re.S)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict):
+            cmd = obj.get("command")
+            if isinstance(cmd, str) and cmd.strip() and "<" not in cmd:
+                return "do", cmd.strip().strip('"')[:300]
+            return "say", _say(obj.get("reply") if isinstance(obj.get("reply"), str) else "")
+    m = DO_RE.search(text)
+    if m:
+        return "do", m.group(1).strip().strip('"').strip()[:300]
+    return "say", _say(text)
 
 
 def _say(text):
@@ -198,10 +231,7 @@ def ask(question, history, lang, app, keys):
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             problem = f"{label} didn't answer in time."
             continue
-        m = DO_RE.search(THINK_RE.sub("", text))
-        if m:
-            return "do", m.group(1).strip().strip('"').strip()[:300]
-        said = _say(text)
+        kind, said = _parse(text)
         if said:
-            return "say", said
+            return kind, said
     raise BrainError(problem)
