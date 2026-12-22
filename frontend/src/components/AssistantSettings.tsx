@@ -5,7 +5,8 @@
 import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import { useApp } from "../context";
-import { post } from "../lib/api";
+import { api, post } from "../lib/api";
+import type { BrainStatus } from "../lib/types";
 import { getLang, LANGS, onLangChange, setLang, type Lang } from "../lib/lang";
 import { browserVoices, canListen, chomuVoice, getHindiSound, getHindiVoiceChoice, getVoiceChoice, HINDI_SOUNDS, hindiVoices,
   listen, onVoicesChanged, setHindiSound, setHindiVoiceChoice, setVoiceChoice, speak, voiceLabel, type HindiSound } from "../lib/voice";
@@ -16,7 +17,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
-type KeyName = "tavily";
+type KeyName = "tavily" | "nvidia" | "openrouter" | "google";
 const AUTO = "auto"; // Chomu's own voice: a child's voice when Edge has one
 const TRY = "Hi! I'm Chomu, your Carrier Mailer helper. Ask me about any company, and I'll look it up for you!";
 const TRY_HI = "नमस्ते! मैं चोमू हूँ, आपका Carrier Mailer सहायक। किसी भी कंपनी के बारे में पूछिए!";
@@ -44,6 +45,8 @@ export default function AssistantSettings() {
         <KeyBox name="tavily" title="Tavily key (web search)" placeholder="tvly-…"
           hint="Needed to search the web. Free for 1,000 searches a month." />
       </div>
+
+      <BrainSettings />
 
       <div className="mt-5 grid gap-5 border-t pt-4 sm:grid-cols-2">
         <Field title="Chomu's voice" hint={voice === AUTO ? (kid ? `Free: ${kid.name.replace(/^Microsoft | Online.*$/g, "")}, a natural child's voice built into Edge.`
@@ -137,6 +140,43 @@ export default function AssistantSettings() {
         </More>
       </div>
     </Panel>
+  );
+}
+
+/** His free AI brain (as in OpenUltron): carries on the conversation when his own rules don't understand. */
+function BrainSettings() {
+  const { st } = useApp();
+  const [brain, setBrain] = useState<BrainStatus | null>(null);
+  const keys = st?.assistant;
+  const savedKeys = [keys?.nvidia?.saved, keys?.openrouter?.saved, keys?.google?.saved].join();
+  useEffect(() => {
+    let live = true;
+    api<{ brain: BrainStatus }>("/api/assistant/brain").then((r) => { if (live) setBrain(r.brain); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [savedKeys]);
+  return (
+    <div id="chomuBrain" className="mt-5 border-t pt-4">
+      <div className="text-[13px] font-medium">Chomu's brain: a free AI for chatting and questions</div>
+      <Hint>
+        {brain === null ? "Checking…"
+          : brain.on ? `On: ${brain.using} answers when his own rules don't understand you. He keeps the conversation going and turns what you ask into his commands. Every send still waits for your click.`
+          : "Off: he answers with his own rules only. For smarter chat, install the free AI on this computer (Ollama), or paste one free key below."}
+      </Hint>
+      <div className="mt-3 grid gap-5 sm:grid-cols-3">
+        <KeyBox name="openrouter" title="OpenRouter key (free AI)" placeholder="sk-or-…" optional
+          hint="Free models only, no card needed." />
+        <KeyBox name="google" title="Google AI Studio key (free AI)" placeholder="AIza…" optional
+          hint="Gemini's free tier." />
+        <KeyBox name="nvidia" title="NVIDIA key (free AI)" placeholder="nvapi-…" optional
+          hint="NVIDIA's free models." />
+      </div>
+      <More title="How do I set up his free brain?">
+        <Prose>
+          <p><b>On this computer (private, nothing leaves the laptop):</b> install Ollama from <code>ollama.com</code>, then in a terminal run <code>ollama pull qwen3.5:2b</code> (about 2.7 GB). Chomu finds it by himself. On this laptop an answer takes a few seconds.</p>
+          <p><b>Online (faster):</b> sign up for free at <code>openrouter.ai</code>, <code>aistudio.google.com</code> or <code>build.nvidia.com</code>, create an API key and paste it above. What you say to Chomu, the last few lines of the chat, and your group and port names and send counts go to that service. Email addresses never do.</p>
+        </Prose>
+      </More>
+    </div>
   );
 }
 

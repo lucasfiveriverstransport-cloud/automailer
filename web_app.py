@@ -1177,7 +1177,19 @@ def api_assistant_ask(h, q, b):
     last = b.get("last") if isinstance(b.get("last"), str) else ""
     return assistant.answer(b.get("text"), _Facts(), last=last[:assistant.MAX_QUESTION], spoken=b.get("spoken") is True,
                             lang=b.get("lang") if b.get("lang") in ("en", "hi", "pa") else "en",
-                            pending=b.get("pending"))
+                            pending=b.get("pending"), history=_history(b.get("history")))
+
+
+def _history(h):
+    """The conversation the page sends along for Chomu's free AI: at most 12 short lines."""
+    if not isinstance(h, list):
+        return []
+    return [{"who": "me" if x.get("who") == "me" else "you", "text": x["text"][:600]} for x in h[-12:]
+            if isinstance(x, dict) and isinstance(x.get("text"), str)]
+
+
+def api_assistant_brain(h, q, b):
+    return {"brain": assistant.chomu_brain.status(assistant.load_keys())}
 
 
 def api_assistant_google(h, q, b):
@@ -1270,6 +1282,7 @@ ROUTES = {
     ("POST", "/api/attachment/remove"): api_attachment_remove,
     ("POST", "/api/assistant/ask"): api_assistant_ask,
     ("POST", "/api/assistant/keys"): api_assistant_keys,
+    ("GET", "/api/assistant/brain"): api_assistant_brain,
     ("POST", "/api/assistant/google"): api_assistant_google,
     ("GET", "/api/voiceid"): api_voice_status,
     ("POST", "/api/voiceid/enroll"): api_voice_enroll,

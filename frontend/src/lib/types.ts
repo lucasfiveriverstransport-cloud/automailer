@@ -97,7 +97,13 @@ export interface CustomerCheckData {
 /** whether the web search key is saved, and its last 4 letters (the key itself never comes to the page) */
 export interface AssistantKeys {
   tavily: { saved: boolean; end: string };
+  /** free AI services for his brain (OpenUltron's free ones) */
+  nvidia: { saved: boolean; end: string };
+  openrouter: { saved: boolean; end: string };
+  google: { saved: boolean; end: string };
 }
+/** Chomu's free AI brain: the AI on this computer (Ollama), and which free online ones have a key */
+export interface BrainStatus { ollama: string | null; clouds: string[]; on: boolean; using: string }
 export interface SearchResult { title: string; url: string; site: string; text: string }
 export interface AskReply {
   say: string; kind: "chat" | "help" | "go" | "stats" | "search" | "google" | "do" | "refused" | "problem" | "quiet";

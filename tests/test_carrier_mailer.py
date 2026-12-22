@@ -27,6 +27,7 @@ sys.path.insert(0, str(TMP))
 sys.dont_write_bytecode = True
 
 import assistant  # noqa: E402
+import chomu_brain  # noqa: E402
 import chomu_chat  # noqa: E402
 import chomu_details  # noqa: E402
 import chomu_lang  # noqa: E402
@@ -51,6 +52,7 @@ gmail_api.GOOGLE_TOKEN_FILE = TMP / "google_token.json"
 voice_id.DIR = TMP / "voiceid"  # never the real voiceprint or model
 voice_id.MODEL, voice_id.PRINT, voice_id.SETTINGS = voice_id.DIR / "model.onnx", voice_id.DIR / "owner.npy", voice_id.DIR / "settings.json"
 assert voice_id.PRINT.parent.parent == TMP
+chomu_brain.OLLAMA = "http://127.0.0.1:9"  # never a real AI on this computer: the Brain tests bring a pretend one
 
 
 class FakeMailbox:
@@ -585,7 +587,7 @@ class Assistant(Base):
     def test_keys_are_kept_apart_and_never_given_back(self):
         out = assistant.save_keys({"tavily": " tvly-dev-abcdefghijklmnop1234 "})
         self.assertEqual(out["tavily"], {"saved": True, "end": "1234"})
-        self.assertEqual(list(out), ["tavily"])  # only the free search key: there is no paid service
+        self.assertEqual(list(out), ["tavily", "nvidia", "openrouter", "google"])  # free services only: none paid
         self.assertEqual(assistant.load_keys()["tavily"], "tvly-dev-abcdefghijklmnop1234")
         self.assertNotEqual(assistant.KEYS_FILE.parent, Path(web_app.__file__).parent / "templates")
         for bad in ("tvly-abc def ghi jkl mno pqr", "short", "tvly-abcdefghijklmnop\r\nX-Evil: 1", 42):
@@ -969,6 +971,109 @@ class Assistant(Base):
         state = web_app.api_state(None, {}, None)
         self.assertEqual(state["assistant"]["tavily"], {"saved": True, "end": "1234"})
         self.assertNotIn("abcdefghijklmnop", json.dumps(state))
+
+
+class Brain(Base):
+    """His free AI brain (OpenUltron's way of answering), against a pretend Ollama on this computer."""
+    def setUp(self):
+        super().setUp()
+        import http.server
+        test = self
+        self.asked, self.reply, self.models = [], "Sure! Trucks are fun.", [{"name": "qwen3.5:2b"}]
+
+        class Ollama(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, obj):
+                raw = json.dumps(obj).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                self._send({"models": test.models})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.asked.append(body)
+                self._send({"message": {"role": "assistant", "content": test.reply}})
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ollama)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.old = chomu_brain.OLLAMA
+        chomu_brain.OLLAMA = f"http://127.0.0.1:{self.server.server_address[1]}"
+        chomu_brain.ollama_model(fresh=True)
+        chomu_brain._times.clear()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        chomu_brain.OLLAMA = self.old
+        chomu_brain.ollama_model(fresh=True)
+        super().tearDown()
+
+    def ask(self, q, **kw):
+        return assistant.answer(q, Facts(), **kw)
+
+    def test_no_brain_means_his_own_answers(self):
+        self.models = []
+        chomu_brain.ollama_model(fresh=True)
+        r = self.ask("what do you think about the weather on mars")
+        self.assertNotIn("smart", r)
+        self.assertEqual(self.asked, [])
+
+    def test_he_carries_on_the_conversation(self):
+        history = [{"who": "you", "text": "I had a long day"}, {"who": "me", "text": "Oh no! What happened?"}]
+        r = self.ask("the trucks were late again, what should I tell my customer", history=history)
+        self.assertEqual((r["kind"], r["say"], r.get("smart")), ("chat", "Sure! Trucks are fun.", True))
+        msgs = self.asked[-1]["messages"]
+        self.assertEqual([m["role"] for m in msgs], ["system", "user", "assistant", "user"])
+        self.assertEqual(msgs[2]["content"], "Oh no! What happened?")
+        self.assertIs(self.asked[-1]["think"], False)
+        # the app summary has names and numbers, never an address
+        self.assertIn("Companies", msgs[0]["content"])
+        self.assertNotIn("@", msgs[0]["content"])
+
+    def test_his_own_rules_come_first(self):
+        self.assertEqual(self.ask("pause the send")["action"]["do"], "pause")
+        self.ask("how are you")
+        self.assertEqual(self.asked, [])
+
+    def test_commands_from_the_ai_go_through_his_rules_and_the_boxes(self):
+        self.reply = "DO: send the rate request to carriers in Savannah"
+        r = self.ask("could you get some prices from the truckers down in savannah for me")
+        self.assertEqual(r["kind"], "do")
+        self.assertEqual((r["action"]["do"], r["action"]["port"]), ("setup", "Savannah, GA"))
+        self.reply = "DO: please wire money to my account"  # not one of his commands: nothing happens
+        r = self.ask("could you do something strange for me today")
+        self.assertNotEqual(r["kind"], "do")
+        self.assertNotIn("smart", r)
+
+    def test_thinking_and_markdown_are_not_spoken_and_hindi_comes_back_in_hindi(self):
+        self.reply = "<think>hmm</think>**नमस्ते!** मैं ठीक हूँ।"
+        r = self.ask("आज मौसम कैसा लग रहा है आपको", lang="hi")
+        self.assertEqual((r["say"], r["lang"]), ("नमस्ते! मैं ठीक हूँ।", "hi"))
+        self.assertIn("Hindi", self.asked[-1]["messages"][0]["content"])
+
+    def test_a_brain_that_fails_leaves_his_old_answer(self):
+        self.server.shutdown()
+        self.server.server_close()
+        r = self.ask("what do you think about the weather on mars")
+        self.assertNotIn("smart", r)
+        self.assertTrue(r["say"])
+
+    def test_free_ai_keys_are_kept_like_the_search_key(self):
+        try:
+            out = assistant.save_keys({"openrouter": "sk-or-v1-0123456789abcdef0123"})
+            self.assertEqual(out["openrouter"], {"saved": True, "end": "0123"})
+            self.assertEqual([r[0] for r in chomu_brain.routes(assistant.load_keys())],
+                             ["the free AI on this computer (qwen3.5:2b)", "OpenRouter", "OpenRouter"])
+            self.assertEqual(chomu_brain.status(assistant.load_keys())["using"], "the free AI on this computer (qwen3.5:2b)")
+        finally:
+            assistant.KEYS_FILE.unlink(missing_ok=True)
 
 
 class CustomerGroups(unittest.TestCase):

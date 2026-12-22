@@ -58,6 +58,8 @@ version for people who prefer typing.
 | `chomu_details.py` | Shipment details said out loud ("delivery Atlanta Georgia 30336, 40 high cube") turned into what goes in each box |
 | `chomu_chat.py` | Chomu's small talk ("how are you?", jokes, the time), answered by him on this computer, free |
 | `voice_id.py` | Voice ID: Chomu answers only your voice when you say his name (learn it in Settings > Chomu). Free, on this computer; adapted from OpenUltron (Apache 2.0), voice model WeSpeaker ResNet34 (CC BY 4.0, 26.5 MB, downloaded once, fingerprint checked). Needs `pip install onnxruntime` |
+| `chomu_brain.py` | Chomu's free brain, OpenUltron's way of answering: when his own rules don't understand, a free AI carries on the conversation or turns what you said into one of his commands (which still need your click to send). Uses Ollama on this computer if installed (private), or a free key for NVIDIA, OpenRouter or Google AI Studio (Settings > Chomu). Off until one is set up |
+| `frontend/src/lib/neuralOrb.ts`, `orbStates.ts` | Chomu's animated orb, from OpenUltron (Apache 2.0): it moves differently when he is idle, listening, thinking and speaking, and flashes when he hears his name |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |

@@ -7,6 +7,7 @@
 // each wait for your click in a box on the screen. Only pausing happens straight away.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { cn } from "cn";
+import ChomuOrb from "./ChomuOrb";
 import { ArrowUp, ExternalLink, LoaderCircle, Mic, Search, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useApp } from "../context";
 import { errorText, fmt, nounFor, post } from "../lib/api";
@@ -67,6 +68,10 @@ export default function Assistant() {
   const changeLang = (l: Lang) => { langRef.current = l; setLangNow(l); setLang(l); };
   useEffect(() => onLangChange(() => { langRef.current = getLang(); setLangNow(getLang()); }), []); // chosen in Settings
   const [msgs, setMsgs] = useState<Message[]>(() => [{ id: 0, who: "me", text: hello(getLang()) }]);
+  const [beats, setBeats] = useState({ wakeAt: -Infinity, doneAt: -Infinity, errorAt: -Infinity }); // the orb's flashes
+  const beat = (k: "wakeAt" | "doneAt" | "errorAt") => setBeats((b) => ({ ...b, [k]: performance.now() }));
+  const said = useRef(msgs); // the conversation, for his free AI brain
+  said.current = msgs;
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
@@ -237,10 +242,12 @@ export default function Assistant() {
     let r: AskReply;
     try {
       r = await post<AskReply>("/api/assistant/ask", { text: question, last: lastQuestion.current, spoken, lang: langRef.current,
-        pending: p && { fields: p.fields, missing: p.missing, field: p.field, send: p.next === "send" } });
+        pending: p && { fields: p.fields, missing: p.missing, field: p.field, send: p.next === "send" },
+        history: said.current.slice(1).slice(-12).map((m) => ({ who: m.who, text: m.text })) });
     } catch (e) {
       r = { say: errorText(e), kind: "problem" };
     } finally { setBusy(false); }
+    beat(r.kind === "problem" ? "errorAt" : "doneAt");
     if (r.kind === "quiet") { setBubble(null); return; }
     if (r.topic) lastQuestion.current = r.topic;
     if (r.go) showTab(r.go);
@@ -283,6 +290,7 @@ export default function Assistant() {
   // the bubble above his button shows what he heard and his answer.
   wakeHandler.current = (rest: string) => {
     if (busy || listening) return;
+    beat("wakeAt");
     if (letterCount(rest) >= 2) { ask(rest, true); return; }
     const yeses = YES[langRef.current];
     const yes = yeses[Math.floor(Math.random() * yeses.length)];
@@ -324,6 +332,7 @@ export default function Assistant() {
   };
 
   const submit = (e: FormEvent) => { e.preventDefault(); ask(text, false); };
+  const phase = listening ? "listening" : busy ? "thinking" : talking ? "speaking" : "idle";
   const toggleMic = () => { if (listening) { userStopped.current = true; stopMic.current?.(); } else startListening(false); };
 
   return (
@@ -332,14 +341,19 @@ export default function Assistant() {
         aria-label={open ? "Close Chomu" : `Open Chomu, the assistant: ask about a company, by typing or talking${wakeOn ? ". He is listening for his name" : ""}`}
         title={wakeOn ? "Chomu is listening for his name" : "Chomu, the assistant"}
         onClick={() => setOpen((o) => !o)}
-        className="fixed right-5 bottom-5 z-40 grid size-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform outline-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50">
-        {open ? <X className="size-6" /> : listening ? <Mic className="size-6 animate-pulse" /> : <Sparkles className="size-6" />}
+        data-phase={phase}
+        className="fixed right-5 bottom-5 z-40 grid size-16 place-items-center overflow-visible rounded-full bg-slate-950 text-white shadow-lg ring-1 ring-blue-500/30 transition-transform outline-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50">
+        {open ? <X className="size-6" /> : (
+          <ChomuOrb phase={phase} beats={beats} size={104} className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+            {listening ? <Mic className="size-6 animate-pulse" /> : <Sparkles className="size-6" />}
+          </ChomuOrb>
+        )}
         {wakeOn && <span id="assistantWakeDot" aria-hidden className="absolute -top-0.5 -right-0.5 size-3.5 animate-pulse rounded-full border-2 border-card bg-emerald-500" />}
       </button>
 
       {!open && bubble && (
         <div id="chomuBubble" role="status" aria-live="polite" data-mode={bubble.mode}
-          className="animate-page-in fixed right-5 bottom-23 z-40 w-[340px] max-w-[calc(100vw-2.5rem)] rounded-xl border bg-card p-3 text-[13.5px] shadow-xl">
+          className="animate-page-in fixed right-5 bottom-25 z-40 w-[340px] max-w-[calc(100vw-2.5rem)] rounded-xl border bg-card p-3 text-[13.5px] shadow-xl">
           <div className="mb-1 flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground">
               {bubble.mode === "listening" ? <><Mic className="size-3.5 animate-pulse text-destructive" />Chomu is listening…</>
@@ -365,9 +379,12 @@ export default function Assistant() {
       {open && (
         <section id="assistantPanel" role="dialog" aria-label="Chomu, the assistant"
           onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
-          className="animate-page-in fixed right-5 bottom-23 z-40 flex max-h-[min(640px,calc(100vh-7.5rem))] w-[400px] max-w-[calc(100vw-2.5rem)] flex-col rounded-xl border bg-card shadow-2xl">
+          className="animate-page-in fixed right-5 bottom-25 z-40 flex max-h-[min(640px,calc(100vh-7.5rem))] w-[400px] max-w-[calc(100vw-2.5rem)] flex-col rounded-xl border bg-card shadow-2xl">
           <header className="flex items-start justify-between gap-3 border-b px-4 py-3">
-            <div className="min-w-0">
+            <ChomuOrb phase={phase} beats={beats} size={44} grains={16000} className="shrink-0 overflow-hidden rounded-full bg-slate-950 [&>canvas]:scale-150">
+              <Sparkles className="size-5" />
+            </ChomuOrb>
+            <div className="min-w-0 flex-1">
               <h2 className="text-[15px] font-semibold">Chomu</h2>
               <p className="text-[12px] text-muted-foreground">Your Carrier Mailer helper. Ask about a company, or tell me what to do.</p>
             </div>

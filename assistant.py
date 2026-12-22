@@ -23,6 +23,7 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 
+import chomu_brain
 import chomu_chat
 import chomu_details
 import chomu_lang
@@ -37,7 +38,7 @@ TIMEOUT = 25
 
 KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{16,200}$")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")  # hidden and direction-flipping letters
-SERVICES = {"tavily": "Tavily"}
+SERVICES = {"tavily": "Tavily", "nvidia": "NVIDIA", "openrouter": "OpenRouter", "google": "Google AI Studio"}
 
 
 class AssistantError(mailer.UserError):
@@ -281,13 +282,14 @@ def _count_words(n, one, many):
     return f"{n:,} {one if n == 1 else many}"
 
 
-def answer(text, facts, last="", spoken=False, lang="en", pending=None, **_ignored):
+def answer(text, facts, last="", spoken=False, lang="en", pending=None, history=None, **_ignored):
     """What to say back, and maybe something for the page to do: {"say", "kind", "speak"?, "go"?, "action"?,
     "answer"?, "results"?, "google"?, "need_key"?, "lang"}. kind "do" carries an action for the page to carry out
     with its own buttons and confirmations (nothing here sends). last: the question before, for "google it".
     spoken: heard through the microphone, where a word or two is usually chatter rather than something to look up.
     lang: the language Chomu speaks, "en", "hi" (Hindi) or "pa" (Punjabi); Hindi or Punjabi words are understood
     whatever it is, and the reply comes in the language you used.
+    history: the conversation so far ([{"who": "me" (Chomu) or "you", "text"}]), for the free AI brain.
     pending: the Send page's question waiting for an answer ({"fields", "missing", "field", "send"}: "What's the
     delivery?"), so "Atlanta Georgia 30336" goes in the Delivery box.
     facts: an object with first_name(), today() -> (sent, cap), jobs() -> {lane: job}, ports() -> [{name, count}],
@@ -328,10 +330,56 @@ def answer(text, facts, last="", spoken=False, lang="en", pending=None, **_ignor
                 r = _not_understood(head, spoken and len(head.split()) < 2, question=True)
         else:
             r = _answer(head, facts, last, spoken)
+    if (r.get("fallback") or r.get("say") == SEARCH_OFFER) and not details:
+        smart = _ask_brain(q, history, reply_lang, facts, last)
+        if smart:
+            return smart
     r.pop("fallback", None)
     if details and isinstance(r.get("action"), dict) and r["action"].get("do") == "setup":
         r["action"]["values"] = details
     return chomu_lang.translate_reply(r, reply_lang)
+
+
+def app_summary(facts):
+    """What the free AI may know about the app: names and numbers only, never an address."""
+    parts = [f"user's first name: {facts.first_name() or 'unknown'}"]
+    try:
+        sent, cap = facts.today()
+        parts.append(f"emails sent today: {sent} of a daily limit of {cap}")
+        for lane, j in (facts.jobs() or {}).items():
+            done, total = j.get("sent", 0) + j.get("failed", 0), j.get("total", 0)
+            state = ("paused" if j.get("paused") else "sending now") if j.get("running") else (
+                "not finished, waiting for the user to continue it" if j.get("resumable") else "finished")
+            parts.append(f"{lane} send to {j.get('port') or 'a list'}: {state}, {done:,} of {total:,} done")
+        groups = facts.groups()
+        parts.append("customer groups: " + (", ".join(f"{g['name']} ({g['count']:,})" for g in groups[:30]) or "none"))
+        ports = facts.ports()
+        parts.append(f"carrier list: {facts.total():,} addresses in {len(ports)} ports"
+                     + (" (" + ", ".join(p["name"] for p in ports[:25]) + (", ..." if len(ports) > 25 else "") + ")"
+                        if ports else ""))
+        parts.append("email templates: " + ", ".join(_label(t) for t in facts.templates()))
+    except Exception:  # noqa: BLE001 - a summary with less in it is still fine
+        pass
+    return "; ".join(parts) + "."
+
+
+def _ask_brain(q, history, lang, facts, last):
+    """When his rules don't understand: the free AI answers, or turns what you said into one of his commands (which
+    his rules then carry out, with the usual boxes). None when there is no free AI or it didn't answer."""
+    keys = load_keys()
+    if not chomu_brain.routes(keys):
+        return None
+    try:
+        kind, text = chomu_brain.ask(q, history if isinstance(history, list) else [], lang, app_summary(facts), keys)
+    except chomu_brain.BrainError:
+        return None
+    if kind == "do":
+        r = _answer(text, facts, last, False)
+        if r.get("fallback") or r.get("say") == SEARCH_OFFER:
+            return None
+        r.pop("fallback", None)
+        return chomu_lang.translate_reply(r, lang)
+    return {"say": text, "kind": "chat", "lang": lang, "smart": True}
 
 
 NOT_A_COMMAND = ("I didn't get that command. Say, for example: \"send the rate request to Houston\", then tell me the "
