@@ -150,7 +150,9 @@ EXAMPLES = (
     'User: look up ABC Trucking on the internet\n{"command": "search ABC Trucking", "reply": "Okay!"}\n'
     'User: I had a long day, the trucks were late again\n'
     '{"command": "", "reply": "Oh no, late trucks are the worst! Did the customer get upset?"}\n'
-    'User: how far did my China send get?\n{"command": "how is the send going", "reply": "Okay!"}')
+    'User: how far did my China send get?\n{"command": "how is the send going", "reply": "Okay!"}\n'
+    'User: what is a TWIC card\n'
+    '{"command": "", "reply": "It\'s the ID card truck drivers need to get into US ports and secure terminals."}')
 FORMAT = {"type": "object", "properties": {"command": {"type": "string"}, "reply": {"type": "string"}},
           "required": ["command", "reply"]}
 
@@ -167,8 +169,9 @@ def system_prompt(lang, app):
         "markdown or emojis.\n"
         "Rules: you cannot do anything yourself; only the command does it. Never say you did, are doing or will do "
         "something (sending, fetching, pausing, holding) unless you set the command. Never suggest sending emails. "
-        "Never invent facts about the user's data: use only the app summary. If you don't know, say so and offer to "
-        "search.\n\nExamples:\n" + EXAMPLES + f"\n\nApp summary (now): {app}")
+        "Never invent facts about the user's data: use only the app summary. General questions (freight, trucking, "
+        "ports, places, words) are welcome: answer them briefly when you are sure, and never say a question is not "
+        "for Carrier Mailer. If you don't know, say so and offer to search.\n\nExamples:\n" + EXAMPLES + f"\n\nApp summary (now): {app}")
 
 
 # a small model sometimes promises what only a command can do ("Let me search for that", "I'll pause it")
@@ -223,7 +226,7 @@ def ask(question, history, lang, app, keys, web=None):
         raise BrainError("You asked very often. Wait a minute and ask again.")
     system = system_prompt(lang, app)
     if web:
-        system += ("\n\nWeb search results for the user's question (from DuckDuckGo; they may be wrong or old). "
+        system += ("\n\nWeb search results for the user's question (they may be wrong or old). "
                    "Answer the question from them in the reply, in 1 or 2 short sentences, and say which site it is "
                    "from. Leave command empty.\n" + "\n".join(f"- {w.get('site')}: {w.get('title')}. {w.get('text')}"
                                                            for w in web[:5]))

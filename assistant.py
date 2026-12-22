@@ -387,6 +387,8 @@ def _ask_brain(q, history, lang, facts, last, web=None):
         return None  # it promised what it can't do: his own honest answer instead
     if web:  # answering from the web results: a reply, never a command
         return {"say": text, "kind": "chat", "lang": lang, "smart": True} if kind == "say" else None
+    if kind == "do" and ASKED_SEARCH_CMD_RE.match(text.strip()) and not ASKED_SEARCH_RE.search(q):
+        return None  # the AI wanted to open Google, but you didn't ask for a search: never open your browser for it
     if kind == "do":
         r = _answer(text, facts, last, False)
         if r.get("fallback") or r.get("say") == SEARCH_OFFER:
@@ -394,6 +396,11 @@ def _ask_brain(q, history, lang, facts, last, web=None):
         r.pop("fallback", None)
         return chomu_lang.translate_reply(r, lang)
     return {"say": text, "kind": "chat", "lang": lang, "smart": True}
+
+
+ASKED_SEARCH_CMD_RE = re.compile(r"(?:google|search|look\s+up|look\s+for|find)\b", re.I)
+ASKED_SEARCH_RE = re.compile(r"\b(?:google|search|look (?:it |that |this )?up|look for|on the (?:internet|web)|online)\b"
+                             r"|गूगल|सर्च|ढूंढ|ਗੂਗਲ|ਸਰਚ|ਲੱਭ", re.I)
 
 
 NOT_A_COMMAND = ("I didn't get that command. Say, for example: \"send the rate request to Houston\", then tell me the "
@@ -672,20 +679,36 @@ def _look_up(plain):
             "google": google_link(english(plain)), "topic": english(plain)}
 
 
+_DATE_LEAD_RE = re.compile(r"^(?:[A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}|\d{1,2} [A-Z][a-z]{2,8} \d{4}|\d+ (?:days?|hours?|weeks?) ago)"
+                           r"\s*[·\-–—:]\s*")
+
+
+def _tidy(text):
+    """A search snippet read out loud: no leading date, at most two sentences."""
+    text = _DATE_LEAD_RE.sub("", str(text or "").strip())
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    out = " ".join(parts[:2]).strip()
+    return out if len(out) <= 320 else out[:317].rsplit(" ", 1)[0] + "…"
+
+
 def _ddg_look_up(plain):
     topic = english(plain)
     offer = {"say": SEARCH_OFFER, "kind": "chat", "topic": topic, "google": google_link(topic)}
     if not _search_rate.take():
         return offer
-    try:
-        results = chomu_tools.search(topic)
-    except (chomu_tools.SearchError, OSError, ValueError):  # offline, or DuckDuckGo busy: the AI or Google can still help
-        return offer
-    results = [r for r in results if _safe_url(r["url"])]
+    results = []
+    for attempt in range(2):  # the free search engines answer unevenly: one more try after a short wait
+        try:
+            results = [r for r in chomu_tools.search(topic) if _safe_url(r["url"])]
+        except (chomu_tools.SearchError, OSError, ValueError):  # offline, or busy: the AI or Google can still help
+            results = []
+        if results or not _search_rate.take():
+            break
+        time.sleep(1.5)
     if not results:
         return offer
     first = results[0]
-    return {"say": f"Here's what I found on {first['site']}: {first['text'] or first['title']}", "kind": "search",
+    return {"say": f"Here's what I found on {first['site']}: {_tidy(first['text']) or first['title']}", "kind": "search",
             "answer": "", "results": results, "google": google_link(topic), "topic": topic, "by": "DuckDuckGo"}
 
 

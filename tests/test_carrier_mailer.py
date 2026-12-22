@@ -1084,6 +1084,15 @@ class Brain(Base):
         self.reply = "Ha! I'll be here if you need me."  # a promise to chat is fine
         self.assertTrue(self.ask("the trucks were late again, what should I tell my customer").get("smart"))
 
+    def test_the_ai_opens_google_only_when_you_asked_for_a_search(self):
+        self.reply = '{"command": "search J.B. Hunt CEO", "reply": "Okay!"}'
+        with unittest.mock.patch.object(assistant, "open_url") as opened:
+            r = self.ask("the trucks were late again, what should I tell my customer")
+            opened.assert_not_called()
+            self.assertNotEqual(r["kind"], "google")
+            self.ask("could you look that up on the internet for me please")
+            opened.assert_called_once()
+
     def test_a_brain_that_fails_leaves_his_old_answer(self):
         self.server.shutdown()
         self.server.server_close()
@@ -1210,6 +1219,22 @@ class Tools(unittest.TestCase):
         with unittest.mock.patch.dict(sys.modules, {"ddgs": None}), \
                 unittest.mock.patch.object(chomu_tools, "_ddg_html", side_effect=chomu_tools.SearchError("busy")):
             self.assertRaises(chomu_tools.SearchError, real, "who owns Maersk")  # not installed: his old answer
+
+    def test_a_busy_search_is_tried_once_more_and_the_snippet_is_tidied(self):
+        calls = []
+
+        def flaky(q, most=5, timeout=15):
+            calls.append(q)
+            if len(calls) == 1:
+                raise chomu_tools.SearchError("busy")
+            return [{"title": "FTL vs LTL", "url": "https://www.maersk.com/news/ftl", "site": "maersk.com",
+                     "text": "Mar 11, 2024 · FTL stands for full truckload. One shipper fills the truck. More text here."}]
+
+        chomu_tools.search = flaky
+        with unittest.mock.patch.object(assistant.time, "sleep"):
+            r = assistant.answer("what does FTL mean in trucking", Facts())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(r["say"], "Here's what I found on maersk.com: FTL stands for full truckload. One shipper fills the truck.")
 
     def test_the_log_writes_down_what_he_did_with_secrets_hidden(self):
         page = web_app.api_assistant_ask(None, {}, {"text": "pause the send", "lang": "en"})
