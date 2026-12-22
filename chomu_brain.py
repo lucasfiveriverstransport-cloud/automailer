@@ -171,6 +171,18 @@ def system_prompt(lang, app):
         "search.\n\nExamples:\n" + EXAMPLES + f"\n\nApp summary (now): {app}")
 
 
+# a small model sometimes promises what only a command can do ("Let me search for that", "I'll pause it")
+PROMISE_RE = re.compile(r"\b(?:let me|i'?ll|i will|i'?m going to|i am going to|i'?m|i am|i can)\s+(?:now\s+|just\s+|quickly\s+)?"
+                        r"(?:search|look(?:ing)? (?:it |that )?up|look(?:ing)? into|check(?:ing)?|find(?:ing)?|fetch(?:ing)?|"
+                        r"send(?:ing)?|pause|pausing|hold|holding|stop(?:ping)?|set(?:ting)? (?:it |that )?up|email(?:ing)?|"
+                        r"remind(?:ing)?|book(?:ing)?|call(?:ing)?|get(?:ting)? (?:you |those |the )?(?:prices|rates|quotes))\b", re.I)
+
+
+def promises(text):
+    """True when the words claim an action the AI can't take itself."""
+    return bool(PROMISE_RE.search(str(text or "")))
+
+
 def _parse(text):
     """("do", command) or ("say", words) from what the AI wrote: the JSON form, a "DO:" line, or plain words."""
     text = THINK_RE.sub("", str(text or "")).strip()
@@ -201,7 +213,7 @@ def _say(text):
     return text
 
 
-def ask(question, history, lang, app, keys):
+def ask(question, history, lang, app, keys, web=None):
     """Ask the free AI. Returns ("say", text) or ("do", english command). Raises BrainError when there is no brain or
     none answered. history: [{"who": "me"|"you", "text"}], oldest first (me = Chomu)."""
     tried = routes(keys)
@@ -209,7 +221,13 @@ def ask(question, history, lang, app, keys):
         raise BrainError("no brain")
     if not _rate_ok():
         raise BrainError("You asked very often. Wait a minute and ask again.")
-    msgs = [{"role": "system", "content": system_prompt(lang, app)}]
+    system = system_prompt(lang, app)
+    if web:
+        system += ("\n\nWeb search results for the user's question (from DuckDuckGo; they may be wrong or old). "
+                   "Answer the question from them in the reply, in 1 or 2 short sentences, and say which site it is "
+                   "from. Leave command empty.\n" + "\n".join(f"- {w.get('site')}: {w.get('title')}. {w.get('text')}"
+                                                           for w in web[:5]))
+    msgs = [{"role": "system", "content": system}]
     for h in (history or [])[-HISTORY_TURNS:]:
         if isinstance(h, dict) and isinstance(h.get("text"), str) and h.get("text").strip():
             msgs.append({"role": "assistant" if h.get("who") == "me" else "user", "content": h["text"][:600]})

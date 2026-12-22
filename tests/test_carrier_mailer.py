@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 from collections import Counter
 from pathlib import Path
@@ -31,6 +32,7 @@ import chomu_brain  # noqa: E402
 import chomu_chat  # noqa: E402
 import chomu_details  # noqa: E402
 import chomu_lang  # noqa: E402
+import chomu_tools  # noqa: E402
 import customer_link  # noqa: E402
 import customers  # noqa: E402
 import extract_emails  # noqa: E402
@@ -52,6 +54,16 @@ gmail_api.GOOGLE_TOKEN_FILE = TMP / "google_token.json"
 voice_id.DIR = TMP / "voiceid"  # never the real voiceprint or model
 voice_id.MODEL, voice_id.PRINT, voice_id.SETTINGS = voice_id.DIR / "model.onnx", voice_id.DIR / "owner.npy", voice_id.DIR / "settings.json"
 assert voice_id.PRINT.parent.parent == TMP
+chomu_tools.LOG_FILE, chomu_tools.REMINDERS_FILE = TMP / "chomu_actions.log", TMP / "chomu_reminders.json"
+PRESSED = []
+assistant.press_media = lambda action, level=None: PRESSED.append((action, level)) or f"pressed {action}"
+
+
+def _no_web(*a, **k):
+    raise chomu_tools.SearchError("no web in the tests")
+
+
+chomu_tools.search = _no_web  # never DuckDuckGo from the tests; the Tools tests bring pretend results
 chomu_brain.OLLAMA = "http://127.0.0.1:9"  # never a real AI on this computer: the Brain tests bring a pretend one
 
 
@@ -601,7 +613,7 @@ class Assistant(Base):
         assistant.save_keys({"tavily": "tvly-dev-abcdefghijklmnop1234"})
         self.svc.answers["/search"] = (200, "application/json", TAVILY_REPLY)
         r = assistant.answer("Chomu, who owns ABC Trucking?", Facts())
-        self.assertEqual(r["kind"], "search")
+        self.assertEqual(r["kind"], "search", r)
         self.assertEqual(r["say"], "ABC Trucking is a carrier in Savannah, GA.")
         self.assertEqual([x["url"] for x in r["results"]], ["https://www.abc-trucking.example/"])  # bad links dropped
         self.assertEqual(r["results"][0]["site"], "abc-trucking.example")
@@ -1007,6 +1019,7 @@ class Brain(Base):
         chomu_brain.OLLAMA = f"http://127.0.0.1:{self.server.server_address[1]}"
         chomu_brain.ollama_model(fresh=True)
         chomu_brain._times.clear()
+        assistant.KEYS_FILE.unlink(missing_ok=True)
 
     def tearDown(self):
         self.server.shutdown()
@@ -1058,6 +1071,16 @@ class Brain(Base):
         self.assertEqual((r["say"], r["lang"]), ("नमस्ते! मैं ठीक हूँ।", "hi"))
         self.assertIn("Hindi", self.asked[-1]["messages"][0]["content"])
 
+    def test_an_ai_that_promises_what_it_cannot_do_is_not_believed(self):
+        for promise in ("Sure thing! Let me search for that.", "Got it, I'll pause everything for you.",
+                        "I'm getting those rates from Houston right away."):
+            with self.subTest(promise):
+                self.reply = promise
+                r = self.ask("the trucks were late again, what should I tell my customer")
+                self.assertNotIn("smart", r)
+        self.reply = "Ha! I'll be here if you need me."  # a promise to chat is fine
+        self.assertTrue(self.ask("the trucks were late again, what should I tell my customer").get("smart"))
+
     def test_a_brain_that_fails_leaves_his_old_answer(self):
         self.server.shutdown()
         self.server.server_close()
@@ -1074,6 +1097,102 @@ class Brain(Base):
             self.assertEqual(chomu_brain.status(assistant.load_keys())["using"], "the free AI on this computer (qwen3.5:2b)")
         finally:
             assistant.KEYS_FILE.unlink(missing_ok=True)
+
+
+class Tools(unittest.TestCase):
+    """OpenUltron's extras: secret hiding, the action log, reminders, media keys and free DuckDuckGo search."""
+    def setUp(self):
+        chomu_tools.REMINDERS_FILE.unlink(missing_ok=True)
+        chomu_tools.LOG_FILE.unlink(missing_ok=True)
+        PRESSED.clear()
+        assistant.KEYS_FILE.unlink(missing_ok=True)  # no Tavily key: questions go to DuckDuckGo
+        assistant._search_rate.times.clear()
+
+    def tearDown(self):
+        chomu_tools.search = _no_web
+
+    def test_secrets_are_hidden(self):
+        s = chomu_tools.scrub
+        self.assertEqual(s("my card is 4111 1111 1111 1111 exp 12/29"), "my card is [card number hidden] exp 12/29")
+        self.assertEqual(s("call 9876543210 or 1-800-555-0199"), "call 9876543210 or 1-800-555-0199")  # phones stay
+        self.assertEqual(s("container MSKU1234567, 40 HC, 30336"), "container MSKU1234567, 40 HC, 30336")
+        self.assertEqual(s("the code is 482913"), "the code is [hidden]")
+        self.assertEqual(s("OTP: 1234"), "OTP: [hidden]")
+        self.assertEqual(s("password: hunter2 thanks"), "password: [hidden] thanks")
+        self.assertEqual(s("key sk-abcdefghijklmnopqrstuvwxyz123"), "key [key hidden]")
+        self.assertEqual(s("tvly-abcdefghijklmnop"), "[key hidden]")
+
+    def test_reminders_understand_the_time(self):
+        now = chomu_tools.datetime(2026, 12, 22, 10, 0)
+        p = lambda t: chomu_tools.parse_reminder(t, now)  # noqa: E731
+        self.assertEqual(p("remind me to call the carrier at 3"), (chomu_tools.datetime(2026, 12, 22, 15, 0), "call the carrier"))
+        self.assertEqual(p("remind me in 20 minutes to check the send"),
+                         (chomu_tools.datetime(2026, 12, 22, 10, 20), "check the send"))
+        self.assertEqual(p("remind me to email John tomorrow at 9 am"), (chomu_tools.datetime(2026, 12, 23, 9, 0), "email John"))
+        self.assertEqual(p("remind me at 4:30 pm to send the invoice"),
+                         (chomu_tools.datetime(2026, 12, 22, 16, 30), "send the invoice"))
+        self.assertEqual(p("set a reminder to follow up with ABC Logistics in an hour"),
+                         (chomu_tools.datetime(2026, 12, 22, 11, 0), "follow up with ABC Logistics"))
+        self.assertEqual(p("remind me at 8 to lock up"), (chomu_tools.datetime(2026, 12, 22, 20, 0), "lock up"))  # 8 am passed
+        self.assertEqual(p("remind me to call the carrier"), (None, "call the carrier"))
+        self.assertIsNone(p("send the rate request to Houston"))
+
+    def test_reminders_are_kept_said_when_due_and_cancelled(self):
+        r = assistant.answer("remind me in 5 minutes to call the carrier", Facts())
+        self.assertIn("I'll remind you to call the carrier at", r["say"])
+        self.assertIn("call the carrier", assistant.answer("what are my reminders", Facts())["say"])
+        self.assertEqual(chomu_tools.due(), [])  # not yet
+        later = chomu_tools.datetime.now() + chomu_tools.timedelta(minutes=6)
+        self.assertEqual([d["what"] for d in chomu_tools.due(later)], ["call the carrier"])
+        self.assertEqual(chomu_tools.due(later), [])  # said once
+        assistant.answer("remind me tomorrow at 9 to send the invoice", Facts())
+        self.assertEqual(assistant.answer("cancel my reminders", Facts())["say"], "Okay, 1 reminder cancelled.")
+        self.assertIn("When should I remind you", assistant.answer("remind me to call John", Facts())["say"])
+
+    def test_instant_media_commands_and_pause_still_pauses_the_send(self):
+        for q, want in (("pause the music", "play_pause"), ("play the music", "play_pause"), ("next song", "next"),
+                        ("volume up", "volume_up"), ("turn the volume down", "volume_down"), ("mute", "mute")):
+            with self.subTest(q):
+                PRESSED.clear()
+                self.assertEqual(assistant.answer(q, Facts())["kind"], "chat")
+                self.assertEqual(PRESSED, [(want, None)])
+        PRESSED.clear()
+        assistant.answer("set the volume to 40", Facts())
+        self.assertEqual(PRESSED, [("set_volume", 40)])
+        PRESSED.clear()
+        for q in ("pause", "pause the send", "stop the carrier send", "continue sending"):
+            with self.subTest(q):
+                self.assertEqual(assistant.answer(q, Facts())["kind"], "do")
+        self.assertEqual(PRESSED, [])
+
+    def test_free_duckduckgo_answers_questions_without_a_key(self):
+        asked = []
+
+        def fake(q, most=5, timeout=15):
+            asked.append(q)
+            return [{"title": "A.P. Moller-Maersk", "url": "https://en.wikipedia.org/wiki/Maersk", "site": "en.wikipedia.org",
+                     "text": "Maersk is owned by the A.P. Moller Holding and the Moller family."}]
+
+        chomu_tools.search = fake
+        r = assistant.answer("who owns Maersk", Facts())
+        self.assertEqual(r["kind"], "search", r)
+        self.assertEqual(r["say"], "Here's what I found on en.wikipedia.org: Maersk is owned by the A.P. Moller Holding "
+                                   "and the Moller family.")
+        self.assertEqual(asked, ["who owns Maersk"])
+        # "search ..." still opens Google, as you asked for it
+        with unittest.mock.patch.object(assistant, "open_url") as opened:
+            self.assertEqual(assistant.answer("search ABC Trucking", Facts())["kind"], "google")
+            opened.assert_called_once()
+
+    def test_the_log_writes_down_what_he_did_with_secrets_hidden(self):
+        page = web_app.api_assistant_ask(None, {}, {"text": "pause the send", "lang": "en"})
+        self.assertEqual(page["action"]["do"], "pause")
+        self.assertNotIn("by", page)
+        web_app.api_assistant_ask(None, {}, {"text": "my card is 4111111111111111 remind me at 5 to pay it", "lang": "en"})
+        log = chomu_tools.recent()
+        self.assertEqual([(l["heard"], l["by"]) for l in log][-1], ("pause the send", "his rules"))
+        self.assertNotIn("4111111111111111", json.dumps(log))
+        self.assertIn('"do": "pause"', log[-1]["did"])
 
 
 class CustomerGroups(unittest.TestCase):

@@ -12,6 +12,7 @@ The Tavily key is kept outside the Carrier Mailer folder (next to the sign-in fi
 program or uploaded to GitHub, and the page is only ever told whether it is saved and its last 4 letters.
 """
 import json
+from datetime import datetime
 import os
 import re
 import threading
@@ -25,6 +26,7 @@ from pathlib import Path
 
 import chomu_brain
 import chomu_chat
+import chomu_tools
 import chomu_details
 import chomu_lang
 import mailer
@@ -334,6 +336,10 @@ def answer(text, facts, last="", spoken=False, lang="en", pending=None, history=
         smart = _ask_brain(q, history, reply_lang, facts, last)
         if smart:
             return smart
+    if r.get("kind") == "search" and r.get("results") and not r.get("answer"):
+        smart = _ask_brain(q, history, reply_lang, facts, last, web=r["results"])
+        if smart:
+            return {**r, "say": smart["say"], "answer": smart["say"], "smart": True, "lang": reply_lang}
     r.pop("fallback", None)
     if details and isinstance(r.get("action"), dict) and r["action"].get("do") == "setup":
         r["action"]["values"] = details
@@ -364,16 +370,23 @@ def app_summary(facts):
     return "; ".join(parts) + "."
 
 
-def _ask_brain(q, history, lang, facts, last):
+def _ask_brain(q, history, lang, facts, last, web=None):
     """When his rules don't understand: the free AI answers, or turns what you said into one of his commands (which
     his rules then carry out, with the usual boxes). None when there is no free AI or it didn't answer."""
     keys = load_keys()
     if not chomu_brain.routes(keys):
         return None
     try:
-        kind, text = chomu_brain.ask(q, history if isinstance(history, list) else [], lang, app_summary(facts), keys)
+        kind, text = chomu_brain.ask(chomu_tools.scrub(q), [{**h, "text": chomu_tools.scrub(h.get("text"))}
+                                                           for h in (history if isinstance(history, list) else [])
+                                                           if isinstance(h, dict)],
+                                     lang, app_summary(facts), keys, web=web)
     except chomu_brain.BrainError:
         return None
+    if kind == "say" and chomu_brain.promises(text):
+        return None  # it promised what it can't do: his own honest answer instead
+    if web:  # answering from the web results: a reply, never a command
+        return {"say": text, "kind": "chat", "lang": lang, "smart": True} if kind == "say" else None
     if kind == "do":
         r = _answer(text, facts, last, False)
         if r.get("fallback") or r.get("say") == SEARCH_OFFER:
@@ -537,6 +550,10 @@ def _answer(q, facts, last, spoken):
     if re.search(r"\b(?:help|what can you do|what can i (?:say|ask)|how do i use you)\b", low):
         return {"say": HELP, "kind": "help", "speak": HELP_SHORT}
 
+    tool = _tools(plain, low)
+    if tool:
+        return tool
+
     stats = _stats(low, words, facts)
     if stats:
         return stats
@@ -574,6 +591,50 @@ NOT_UNDERSTOOD = ("Hmm, I didn't quite get that. You can chat with me, ask how t
                   "\"send the rate request to Houston\". To look something up, say \"search\" and the words.")
 
 
+def press_media(action, level=None):
+    """The keyboard's media keys (the tests replace this, so they never change your volume)."""
+    return chomu_tools.media(action, level)
+
+
+def _tools(plain, low):
+    """OpenUltron's instant commands and reminders: volume, mute, music; "remind me to call the carrier at 3"."""
+    m = chomu_tools.media_command(low)
+    if m:
+        try:
+            return {"say": press_media(*m), "kind": "chat", "by": "media keys"}
+        except (OSError, AttributeError, ValueError):
+            return {"say": "I couldn't reach this computer's volume keys.", "kind": "problem"}
+    if chomu_tools.LIST_RE.match(low):
+        items = chomu_tools.reminders()
+        if not items:
+            return {"say": "You have no reminders.", "kind": "chat", "by": "reminders"}
+        now = datetime.now()
+        said = "; ".join(f"{r['what']} {chomu_tools.spoken_time(datetime.fromisoformat(r['at']), now)}" for r in items[:5])
+        more = f", and {len(items) - 5} more" if len(items) > 5 else ""
+        return {"say": f"Your reminders: {said}{more}.", "kind": "chat", "by": "reminders"}
+    m = chomu_tools.CANCEL_RE.match(low)
+    if m:
+        n = chomu_tools.cancel_reminders(None if m.group("all") else m.group("what"))
+        return {"say": f"Okay, {_count_words(n, 'reminder', 'reminders')} cancelled." if n
+                else "I couldn't find that reminder.", "kind": "chat", "by": "reminders"}
+    r = chomu_tools.parse_reminder(plain)
+    if r:
+        when, what = r
+        if not what:
+            return {"say": "What should I remind you about? Say, for example: \"remind me to call the carrier at 3\".",
+                    "kind": "chat", "by": "reminders"}
+        if not when:
+            return {"say": f"When should I remind you to {what}? Say, for example: \"remind me to {what} at 3\", or "
+                           f"\"in 20 minutes\".", "kind": "chat", "by": "reminders"}
+        try:
+            chomu_tools.add_reminder(when, what)
+        except ValueError as e:
+            return {"say": str(e), "kind": "problem"}
+        return {"say": f"Okay! I'll remind you to {what} {chomu_tools.spoken_time(when)}. Keep Carrier Mailer open, "
+                       "and I'll say it out loud.", "kind": "chat", "by": "reminders"}
+    return None
+
+
 def _not_understood(plain, chatter=False, question=False):
     """What his own rules don't understand. A question goes to the free web search when its key is saved; Google is
     never opened unless you ask him to search. Anything else gets a friendly "I didn't get that"."""
@@ -582,13 +643,14 @@ def _not_understood(plain, chatter=False, question=False):
     topic = english(plain)
     if not question:
         return {"say": NOT_UNDERSTOOD, "kind": "chat", "fallback": True, "topic": topic}
-    if not has_search_key():
-        return {"say": SEARCH_OFFER, "kind": "chat", "topic": topic, "google": google_link(topic)}
     return _look_up(plain)
 
 
 def _look_up(plain):
-    """A question for the web search (Tavily, free), asked in English."""
+    """A question for the web search, asked in English: Tavily when its free key is saved, else DuckDuckGo (free, no
+    key, OpenUltron's default)."""
+    if not has_search_key():
+        return _ddg_look_up(plain)
     try:
         found = search(plain)
     except AssistantError as e:  # used up, busy...: say so; Google only if you ask
@@ -608,6 +670,23 @@ def _look_up(plain):
         say = "I couldn't find anything on that. Try asking another way, or say \"google it\"."
     return {"say": say, "kind": "search", "answer": found["answer"], "results": found["results"],
             "google": google_link(english(plain)), "topic": english(plain)}
+
+
+def _ddg_look_up(plain):
+    topic = english(plain)
+    offer = {"say": SEARCH_OFFER, "kind": "chat", "topic": topic, "google": google_link(topic)}
+    if not _search_rate.take():
+        return offer
+    try:
+        results = chomu_tools.search(topic)
+    except (chomu_tools.SearchError, OSError, ValueError):  # offline, or DuckDuckGo busy: the AI or Google can still help
+        return offer
+    results = [r for r in results if _safe_url(r["url"])]
+    if not results:
+        return offer
+    first = results[0]
+    return {"say": f"Here's what I found on {first['site']}: {first['text'] or first['title']}", "kind": "search",
+            "answer": "", "results": results, "google": google_link(topic), "topic": topic, "by": "DuckDuckGo"}
 
 
 # ------------------------------------------------------------------ Google

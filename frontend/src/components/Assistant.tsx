@@ -8,9 +8,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { cn } from "cn";
 import ChomuOrb from "./ChomuOrb";
+import { isOwnEcho, rememberSpoken } from "../lib/echo";
 import { ArrowUp, ExternalLink, LoaderCircle, Mic, Search, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useApp } from "../context";
-import { errorText, fmt, nounFor, post } from "../lib/api";
+import { api, errorText, fmt, nounFor, post } from "../lib/api";
 import { getPending, runChomu, type ChomuAction } from "../lib/chomu";
 import { getLang, HELLO_IN, LANGS, letterCount, onLangChange, pressIt, SAID_NO, SAID_YES, setLang, tr, YES, type Lang } from "../lib/lang";
 import type { AskReply, BadEmails, Jobs, Lane, SearchResult } from "../lib/types";
@@ -119,6 +120,7 @@ export default function Assistant() {
     const next = speech.current.chain.then(async () => {
       if (turn !== speech.current.turn) return;
       setTalking(true);
+      rememberSpoken(words);
       try { await speak(words); } finally { setTalking(false); }
     });
     speech.current.chain = next.catch(() => {});
@@ -279,6 +281,7 @@ export default function Assistant() {
     stopMic.current = listen((words) => { setText(words); setBubble({ mode: "listening", text: words }); }, (said, problem) => {
       setListening(false);
       stopMic.current = null;
+      if (said && isOwnEcho(said)) { setBubble(null); return; } // his own voice from the speakers: not you
       if (said) { ask(said, true); return; }
       setBubble(null);
       if (problem && MIC_PROBLEMS[problem]) toast(MIC_PROBLEMS[problem], true);
@@ -289,7 +292,7 @@ export default function Assistant() {
   // "Chomu, …": answer the rest; just "Chomu": say yes and listen for the question. His window stays as it is:
   // the bubble above his button shows what he heard and his answer.
   wakeHandler.current = (rest: string) => {
-    if (busy || listening) return;
+    if (busy || listening || isOwnEcho(rest)) return;
     beat("wakeAt");
     if (letterCount(rest) >= 2) { ask(rest, true); return; }
     const yeses = YES[langRef.current];
@@ -333,6 +336,25 @@ export default function Assistant() {
 
   const submit = (e: FormEvent) => { e.preventDefault(); ask(text, false); };
   const phase = listening ? "listening" : busy ? "thinking" : talking ? "speaking" : "idle";
+  // reminders ("remind me to call the carrier at 3"): the program keeps them; every half minute the page asks which
+  // are due, and Chomu says them out loud and shows them
+  const remind = useRef<(what: string) => void>(() => {});
+  remind.current = (what: string) => {
+    const text = `Reminder: ${what}.`;
+    add({ who: "me", text });
+    setBubble({ mode: "reply", text });
+    beat("doneAt");
+    toast(text);
+    say(text);
+  };
+  useEffect(() => {
+    const check = () => api<{ due: { what: string }[] }>("/api/assistant/reminders")
+      .then((r) => r.due.forEach((d) => remind.current(d.what))).catch(() => undefined);
+    check();
+    const t = setInterval(check, 30_000);
+    return () => clearInterval(t);
+  }, []);
+
   const toggleMic = () => { if (listening) { userStopped.current = true; stopMic.current?.(); } else startListening(false); };
 
   return (

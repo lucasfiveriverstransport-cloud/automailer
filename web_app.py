@@ -1175,6 +1175,24 @@ class _Facts:
 
 def api_assistant_ask(h, q, b):
     last = b.get("last") if isinstance(b.get("last"), str) else ""
+    r = _ask(b, last)
+    by = r.pop("by", None) or ("the free AI" if r.get("smart") else "his rules")
+    if r.get("kind") != "quiet":
+        assistant.chomu_tools.log(b.get("text") if isinstance(b.get("text"), str) else "", r, by)
+    return r
+
+
+def api_assistant_reminders(h, q, b):
+    """Reminders whose time has come (the page asks every half minute, and Chomu says them)."""
+    return {"due": assistant.chomu_tools.due(), "next": assistant.chomu_tools.reminders()[:10]}
+
+
+def api_assistant_log(h, q, b):
+    """What Chomu was asked and did, newest first (secrets hidden)."""
+    return {"log": assistant.chomu_tools.recent(100)}
+
+
+def _ask(b, last):
     return assistant.answer(b.get("text"), _Facts(), last=last[:assistant.MAX_QUESTION], spoken=b.get("spoken") is True,
                             lang=b.get("lang") if b.get("lang") in ("en", "hi", "pa") else "en",
                             pending=b.get("pending"), history=_history(b.get("history")))
@@ -1283,6 +1301,8 @@ ROUTES = {
     ("POST", "/api/assistant/ask"): api_assistant_ask,
     ("POST", "/api/assistant/keys"): api_assistant_keys,
     ("GET", "/api/assistant/brain"): api_assistant_brain,
+    ("GET", "/api/assistant/reminders"): api_assistant_reminders,
+    ("GET", "/api/assistant/log"): api_assistant_log,
     ("POST", "/api/assistant/google"): api_assistant_google,
     ("GET", "/api/voiceid"): api_voice_status,
     ("POST", "/api/voiceid/enroll"): api_voice_enroll,

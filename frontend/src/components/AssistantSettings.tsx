@@ -126,6 +126,7 @@ export default function AssistantSettings() {
             <p>The free plan gives 1,000 searches a month. Each question you ask uses one. If they run out, Chomu tells you, and searching works again next month.</p>
           </Prose>
         </More>
+        <ChomuLog />
         <More title="What is kept private">
           <Prose>
             <ul>
@@ -140,6 +141,50 @@ export default function AssistantSettings() {
         </More>
       </div>
     </Panel>
+  );
+}
+
+interface LogLine { at: string; heard: string; kind: string; by: string; did: string; said: string }
+interface Reminder { id: string; at: string; what: string }
+
+/** OpenUltron's action log: what Chomu was asked and what he did (card numbers, codes and passwords hidden),
+ * and the reminders still to come. Kept on this computer. */
+function ChomuLog() {
+  const [open, setOpen] = useState(false);
+  const [log, setLog] = useState<LogLine[] | null>(null);
+  const [next, setNext] = useState<Reminder[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    api<{ log: LogLine[] }>("/api/assistant/log").then((r) => setLog(r.log)).catch(() => setLog([]));
+    api<{ next: Reminder[] }>("/api/assistant/reminders").then((r) => setNext(r.next)).catch(() => undefined);
+  }, [open]);
+  const when = (at: string) => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <details id="chomuLog" className="rounded-md border px-3 py-2 text-[13px]" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="cursor-pointer font-medium">What Chomu did (his log) and your reminders</summary>
+      <div className="mt-2 space-y-3">
+        <div>
+          <div className="font-medium">Reminders still to come</div>
+          {next.length ? <ul className="list-disc pl-5">{next.map((r) => <li key={r.id}>{when(r.at)}: {r.what}</li>)}</ul>
+            : <Hint>None. Say "Chomu, remind me to call the carrier at 3".</Hint>}
+        </div>
+        <div>
+          <div className="font-medium">His last 100 answers, newest first</div>
+          <Hint>Kept on this computer. Card numbers, codes and passwords are hidden before anything is written down.</Hint>
+          {log === null ? <Hint>Loading…</Hint> : !log.length ? <Hint>Nothing yet.</Hint> : (
+            <ul className="mt-1 max-h-72 space-y-1.5 overflow-auto">
+              {log.map((l, i) => (
+                <li key={i} className="border-b pb-1.5 last:border-0">
+                  <span className="text-muted-foreground">{when(l.at)} · {l.by}</span>
+                  <div>You: {l.heard}</div>
+                  <div>Chomu: {l.said || "(said nothing)"}{l.did && <span className="text-muted-foreground"> · set up: {l.did}</span>}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </details>
   );
 }
 
