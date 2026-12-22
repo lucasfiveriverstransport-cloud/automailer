@@ -33,10 +33,11 @@ export default function Sidebar() {
   const running = LANE_NAMES.map((l) => jobs[l]).filter((j): j is Job => !!j?.running);
 
   return (
-    <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col overflow-y-auto border-r bg-sidebar px-3 py-4 max-md:static max-md:h-auto max-md:w-full max-md:border-r-0 max-md:border-b">
+    <aside className="glass sticky top-0 z-10 flex h-screen w-60 shrink-0 flex-col overflow-y-auto border-r bg-sidebar px-3 py-5 max-md:static max-md:h-auto max-md:w-full max-md:border-r-0 max-md:border-b">
       <div className="mb-5 flex items-center gap-2.5 px-2">
         <svg viewBox="0 0 32 32" className="size-8 shrink-0" aria-hidden="true">
-          <rect width="32" height="32" rx="7" className="fill-primary" />
+          <defs><linearGradient id="appIcon" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#3b9bff" /><stop offset="1" stopColor="#0062e0" /></linearGradient></defs>
+          <rect width="32" height="32" rx="8" fill="url(#appIcon)" />
           <path d="M7 11.5h18v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 7 21.5z M7 11.5 10 8h12l3 3.5" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" />
           <path d="m7.5 12 8.5 6 8.5-6" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
         </svg>
@@ -48,13 +49,13 @@ export default function Sidebar() {
 
       <nav id="tabs" ref={nav} className="relative flex flex-col max-md:flex-row max-md:flex-wrap max-md:gap-1" aria-label="Pages">
         {pill && <span aria-hidden="true" style={{ transform: `translateY(${pill.y}px)`, height: pill.h }}
-          className="absolute inset-x-0 top-0 rounded-md bg-sidebar-active max-md:hidden shadow-[0_0_0_1px_var(--border),0_1px_2px_rgb(15_23_42/0.06)] transition-transform duration-200 ease-out" />}
+          className="absolute inset-x-0 top-0 rounded-lg bg-sidebar-active max-md:hidden transition-transform duration-300 ease-[cubic-bezier(0.2,0.9,0.25,1)]" />}
         {MENU.map(([group, items]) => (
           <div key={group} className="mb-3 max-md:contents">
-            {group && <div className="mb-1 px-2.5 text-xs font-medium text-muted-foreground max-md:hidden">{group}</div>}
+            {group && <div className="mb-1 px-2.5 text-[11px] font-semibold text-muted-foreground/80 max-md:hidden">{group}</div>}
             {items.map(([name, text, Icon]) => (
               <button key={name} type="button" data-tab={name} aria-current={tab === name ? "page" : undefined} onClick={() => showTab(name)}
-                className={cn("group relative flex h-8.5 w-full items-center max-md:w-auto gap-2.5 rounded-md px-2.5 text-left text-[13.5px] font-medium outline-none",
+                className={cn("group relative flex h-8 w-full items-center max-md:w-auto gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-medium outline-none",
                   "transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50",
                   tab === name ? "text-foreground max-md:bg-sidebar-active max-md:shadow-sm" : "text-foreground/70 hover:text-foreground")}>
                 <Icon className={cn("size-4 shrink-0 transition-colors", tab === name ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
@@ -90,7 +91,7 @@ function SideJob({ job: j }: { job: Job }) {
   const held = j.paused || !!j.waiting || !!j.resting;
   return (
     <button type="button" title="Show this send" onClick={() => { showTab("send"); scrollToId("jobCard-" + j.lane); }}
-      className="w-full rounded-lg border bg-card px-3 py-2.5 text-left shadow-[0_1px_2px_rgb(15_23_42/0.05)] transition-colors outline-none hover:border-input focus-visible:ring-[3px] focus-visible:ring-ring/50">
+      className="w-full rounded-xl bg-card px-3 py-2.5 text-left shadow-card transition-colors outline-none hover:bg-card/80 focus-visible:ring-[3px] focus-visible:ring-ring/50">
       <span className="mb-2 flex items-center gap-2 text-[13px]">
         <span className="relative flex size-2">
           {!held && <span className="absolute inset-0 animate-ping rounded-full bg-primary/60" />}

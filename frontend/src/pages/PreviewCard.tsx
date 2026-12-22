@@ -192,7 +192,7 @@ function SpamCheck({ p, onRest }: { p: PreviewData; onRest: (days: number) => Pr
   if (!p.to_send && !p.rested) return null;
   const n = p.spam_check.length;
   return (
-    <section id="spamCheck" aria-label="Spam check" className="overflow-hidden rounded-xl border bg-card shadow-[0_1px_2px_rgb(15_23_42/0.04)]">
+    <section id="spamCheck" aria-label="Spam check" className="overflow-hidden rounded-2xl border-0 bg-card shadow-card">
       <div className="flex items-start gap-3 px-6 py-4">
         {n ? <ShieldAlert className="mt-0.5 size-5 shrink-0 text-warning" /> : <ShieldCheck className="mt-0.5 size-5 shrink-0 text-success" />}
         <div className="min-w-0 flex-1">
@@ -226,7 +226,7 @@ const Line = ({ name, children }: { name: string; children: ReactNode }) => (
 // one email as a reader sees it
 function Email({ p, from, bcc, who }: { p: PreviewData; from: string; bcc: boolean; who: string }) {
   return (
-    <section className="overflow-hidden rounded-xl border bg-card shadow-[0_1px_2px_rgb(15_23_42/0.04)]" aria-label="Sample email">
+    <section className="overflow-hidden rounded-2xl border-0 bg-card shadow-card" aria-label="Sample email">
       <div className="border-b px-6 pt-5 pb-4">
         <h2 className="flex items-start gap-2 text-lg leading-snug font-semibold tracking-[-0.01em]">
           {p.importance === "high" && <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-label="High importance" />}

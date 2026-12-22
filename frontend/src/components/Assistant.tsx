@@ -1,4 +1,4 @@
-// Chomu, the assistant: a round button at the bottom right of every page. He is always on: say "Chomu" and what you
+// Chomu, the assistant: a glass pill in the middle at the bottom of every page; opened, he fills the middle of the screen (Siri style). He is always on: say "Chomu" and what you
 // need from any page (or type, or press the microphone in his window). He answers out loud and in a small bubble above
 // his button, so his chat window does not have to be open. He searches the web for company
 // information, opens Google in your browser, opens pages and reads out numbers. He only ever speaks to answer you.
@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { cn } from "cn";
 import ChomuOrb from "./ChomuOrb";
 import { isOwnEcho, rememberSpoken } from "../lib/echo";
-import { ArrowUp, ExternalLink, LoaderCircle, Mic, Search, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, ExternalLink, Mic, Search, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useApp } from "../context";
 import { api, errorText, fmt, nounFor, post } from "../lib/api";
 import { getPending, runChomu, type ChomuAction } from "../lib/chomu";
@@ -357,150 +357,157 @@ export default function Assistant() {
 
   const toggleMic = () => { if (listening) { userStopped.current = true; stopMic.current?.(); } else startListening(false); };
 
+  const glowing = phase === "listening" || phase === "thinking";
+  const stopAll = () => { if (listening) { userStopped.current = true; stopMic.current?.(); } hush(); };
+  const latest = msgs.length - 1;
+
   return (
     <>
-      <button type="button" id="assistantButton" aria-expanded={open} aria-controls="assistantPanel"
-        aria-label={open ? "Close Chomu" : `Open Chomu, the assistant: ask about a company, by typing or talking${wakeOn ? ". He is listening for his name" : ""}`}
-        title={wakeOn ? "Chomu is listening for his name" : "Chomu, the assistant"}
-        onClick={() => setOpen((o) => !o)}
-        data-phase={phase}
-        className="fixed right-5 bottom-5 z-40 grid size-16 place-items-center overflow-visible rounded-full bg-slate-950 text-white shadow-lg ring-1 ring-blue-500/30 transition-transform outline-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50">
-        {open ? <X className="size-6" /> : (
-          <ChomuOrb phase={phase} beats={beats} size={104} className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-            {listening ? <Mic className="size-6 animate-pulse" /> : <Sparkles className="size-6" />}
-          </ChomuOrb>
-        )}
-        {wakeOn && <span id="assistantWakeDot" aria-hidden className="absolute -top-0.5 -right-0.5 size-3.5 animate-pulse rounded-full border-2 border-card bg-emerald-500" />}
-      </button>
+      {/* Siri style: a coloured glow runs around the edges of the window while he listens or thinks */}
+      {(glowing || (open && talking)) && <div aria-hidden className={cn("siri-glow", !glowing && "soft")} />}
 
+      {/* closed: a glass pill in the middle at the bottom of every page */}
+      {!open && (
+        <button type="button" id="assistantButton" aria-expanded={open} aria-controls="assistantPanel"
+          aria-label={`Open Chomu, the assistant: ask about a company, by typing or talking${wakeOn ? ". He is listening for his name" : ""}`}
+          title={wakeOn ? "Chomu is listening for his name" : "Chomu, the assistant"}
+          onClick={() => setOpen(true)} data-phase={phase}
+          className="glass animate-siri-in fixed bottom-5 left-1/2 z-40 flex h-14 -translate-x-1/2 items-center gap-3 rounded-full py-1.5 pr-5 pl-1.5 shadow-[0_8px_32px_rgb(0_0_0/0.18),0_0_0_0.5px_rgb(0_0_0/0.08)] transition-transform outline-none hover:scale-[1.03] focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:left-auto max-md:right-4 max-md:translate-x-0">
+          <span className="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-slate-950 text-white">
+            <ChomuOrb phase={phase} beats={beats} size={72} grains={14000} className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+              {listening ? <Mic className="size-5 animate-pulse" /> : <Sparkles className="size-5" />}
+            </ChomuOrb>
+          </span>
+          <span className="text-left leading-tight">
+            <span className="block text-[14px] font-semibold">{listening ? "Listening…" : busy ? "Thinking…" : "Ask Chomu"}</span>
+            <span className="block text-[11.5px] text-muted-foreground">{wakeOn ? "or just say \u201cChomu\u201d" : "type or talk"}</span>
+          </span>
+          {wakeOn && <span id="assistantWakeDot" aria-hidden className="absolute top-1 left-10 size-3 animate-pulse rounded-full border-2 border-card bg-emerald-500" />}
+        </button>
+      )}
+
+      {/* closed, but he heard his name: what he hears and says shows in the middle, above his pill */}
       {!open && bubble && (
         <div id="chomuBubble" role="status" aria-live="polite" data-mode={bubble.mode}
-          className="animate-page-in fixed right-5 bottom-25 z-40 w-[340px] max-w-[calc(100vw-2.5rem)] rounded-xl border bg-card p-3 text-[13.5px] shadow-xl">
-          <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground">
-              {bubble.mode === "listening" ? <><Mic className="size-3.5 animate-pulse text-destructive" />Chomu is listening…</>
-                : bubble.mode === "thinking" ? <><LoaderCircle className="size-3.5 animate-spin" />Chomu</> : <><Sparkles className="size-3.5" />Chomu</>}
-            </span>
-            <span className="flex gap-1">
-              {(listening || talking) && (
-                <Button type="button" size="xs" variant="ghost" onClick={() => { if (listening) { userStopped.current = true; stopMic.current?.(); } hush(); }}>
-                  <Square />Stop</Button>
-              )}
-              <Button type="button" size="xs" variant="ghost" onClick={() => setOpen(true)}>Open chat</Button>
-              <Button type="button" size="icon-xs" variant="ghost" aria-label="Hide" onClick={() => setBubble(null)}><X /></Button>
-            </span>
+          className="glass animate-siri-in fixed bottom-22 left-1/2 z-40 w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 rounded-3xl p-5 text-center shadow-[0_12px_48px_rgb(0_0_0/0.2),0_0_0_0.5px_rgb(0_0_0/0.08)]">
+          <p className={cn("line-clamp-5 text-[19px] leading-snug font-semibold tracking-[-0.01em] whitespace-pre-wrap",
+            bubble.mode !== "reply" && "text-muted-foreground")}>
+            {bubble.text || (bubble.mode === "listening" ? "Go ahead, I'm listening…" : bubble.mode === "thinking" ? "One moment…" : "")}</p>
+          <div className="mt-3 flex items-center justify-center gap-1.5">
+            {bubble.mode === "reply" && bubble.question && (
+              <Button type="button" size="xs" variant="outline" onClick={() => google(bubble.question!)}><Search />Search on Google</Button>
+            )}
+            {(listening || talking) && <Button type="button" size="xs" variant="ghost" onClick={stopAll}><Square />Stop</Button>}
+            <Button type="button" size="xs" variant="ghost" onClick={() => setOpen(true)}>Open Chomu</Button>
+            <Button type="button" size="icon-xs" variant="ghost" aria-label="Hide" onClick={() => setBubble(null)}><X /></Button>
           </div>
-          <p className={cn("line-clamp-5 whitespace-pre-wrap", bubble.mode !== "reply" && "text-muted-foreground italic")}>
-            {bubble.text || (bubble.mode === "listening" ? "Speak now…" : "")}</p>
-          {bubble.mode === "reply" && bubble.question && (
-            <Button type="button" size="xs" variant="outline" className="mt-2" onClick={() => google(bubble.question!)}><Search />Search on Google</Button>
-          )}
         </div>
       )}
 
+      {/* open: the page dims and blurs, and Chomu fills the middle of the screen */}
       {open && (
-        <section id="assistantPanel" role="dialog" aria-label="Chomu, the assistant"
+        <section id="assistantPanel" role="dialog" aria-modal="true" aria-label="Chomu, the assistant"
           onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
-          className="animate-page-in fixed right-5 bottom-25 z-40 flex max-h-[min(640px,calc(100vh-7.5rem))] w-[400px] max-w-[calc(100vw-2.5rem)] flex-col rounded-xl border bg-card shadow-2xl">
-          <header className="flex items-start justify-between gap-3 border-b px-4 py-3">
-            <ChomuOrb phase={phase} beats={beats} size={44} grains={16000} className="shrink-0 overflow-hidden rounded-full bg-slate-950 [&>canvas]:scale-150">
-              <Sparkles className="size-5" />
-            </ChomuOrb>
-            <div className="min-w-0 flex-1">
-              <h2 className="text-[15px] font-semibold">Chomu</h2>
-              <p className="text-[12px] text-muted-foreground">Your Carrier Mailer helper. Ask about a company, or tell me what to do.</p>
-            </div>
-            <div className="flex shrink-0 gap-1">
-              <Button type="button" variant="ghost" size="icon" aria-pressed={mute} id="assistantMute"
-                aria-label={mute ? "Answers are not read out. Click to hear them." : "Answers are read out. Click to stop that."}
-                title={mute ? "Read answers out loud" : "Don't read answers out loud"}
-                onClick={() => { const m = !mute; setMute(m); store("cm.assistant.mute", m); if (m) hush(); }}>
-                {mute ? <VolumeX /> : <Volume2 />}
-              </Button>
-              <Button type="button" variant="ghost" size="icon" aria-label="Close Chomu" onClick={() => setOpen(false)}><X /></Button>
-            </div>
-          </header>
-
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite" id="assistantMessages">
-            {msgs.map((m) => (
-              <div key={m.id} className={cn("flex", m.who === "you" ? "justify-end" : "justify-start")}>
-                <div className={cn("max-w-[88%] rounded-lg px-3 py-2 text-[13.5px] leading-relaxed break-words",
-                  m.who === "you" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground")}>
-                  <p className="whitespace-pre-wrap">{m.text}</p>
-                  {m.question && (
-                    <Button type="button" size="sm" variant="outline" className="mt-2 mr-2" onClick={() => google(m.question!)}>
-                      <Search />Search on Google</Button>
-                  )}
-                  {m.needKey && (
-                    <Button type="button" size="sm" variant="outline" className="mt-2"
-                      onClick={() => { showTab("settings"); scrollToId("assistantSettings"); }}>Open Settings</Button>
-                  )}
-                  {!!m.results?.length && (
-                    <ul className="mt-2 space-y-2 border-t border-border/60 pt-2" aria-label="Sources">
-                      {m.results.map((r) => (
-                        <li key={r.url}>
-                          <a href={r.url} target="_blank" rel="noopener noreferrer"
-                            className="inline-flex items-start gap-1 font-medium text-primary hover:underline">
-                            <span>{r.title}</span><ExternalLink className="mt-1 size-3 shrink-0" /></a>
-                          <div className="text-[11.5px] text-muted-foreground">{r.site}</div>
-                          {r.text && <p className="line-clamp-3 text-[12.5px] text-muted-foreground">{r.text}</p>}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-            ))}
-            {busy && (
-              <div className="flex items-center gap-2 text-[13px] text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />Looking that up…</div>
-            )}
-            <div ref={bottom} />
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}
+          className="fixed inset-0 z-40 flex flex-col items-center bg-white/45 backdrop-blur-2xl backdrop-saturate-150 [animation:page-in_0.3s_ease-out] dark:bg-black/45">
+          <div className="flex w-full max-w-[760px] items-center justify-end gap-1 px-5 pt-4">
+            <Button type="button" variant="ghost" size="icon" aria-pressed={mute} id="assistantMute" className="rounded-full"
+              aria-label={mute ? "Answers are not read out. Click to hear them." : "Answers are read out. Click to stop that."}
+              title={mute ? "Read answers out loud" : "Don't read answers out loud"}
+              onClick={() => { const m = !mute; setMute(m); store("cm.assistant.mute", m); if (m) hush(); }}>
+              {mute ? <VolumeX /> : <Volume2 />}
+            </Button>
+            <Button type="button" variant="ghost" size="icon" className="rounded-full" aria-label="Close Chomu" onClick={() => setOpen(false)}><X /></Button>
           </div>
 
-          <footer className="space-y-2 border-t px-4 py-3">
-            <form onSubmit={submit} className="flex items-center gap-2">
-              <Input ref={box} id="assistantInput" value={text} maxLength={300} disabled={listening}
-                placeholder={listening ? "Listening… speak now" : "Ask, or tell me what to do (say \"help\")"}
-                aria-label="Your question" onChange={(e) => setText(e.target.value)} />
-              <Button type="button" size="icon" id="assistantMic" variant={listening ? "destructive" : "outline"}
-                aria-pressed={listening} aria-label={listening ? "Stop listening" : "Talk: ask your question out loud"}
-                title={listening ? "Stop listening" : "Talk"} onClick={toggleMic}
-                className={cn(listening && "animate-pulse")}><Mic /></Button>
-              <Button type="submit" size="icon" aria-label="Ask" disabled={busy || !text.trim() || listening}><ArrowUp /></Button>
-            </form>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-[12px] font-medium">
-                <Switch checked={wakeOn} id="assistantWake" onCheckedChange={switchWake} />
-                Answer when I say "Chomu"
-              </label>
-              <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                Language
-                <select id="assistantLang" value={lang} aria-label="Chomu's language: what he listens for and speaks"
-                  title={LANGS.find((l) => l.id === lang)?.hint}
-                  onChange={(e) => { const l = e.target.value as Lang; changeLang(l); hush(); tell(LANG_SET[l]); }}
-                  className="h-7 rounded-md border bg-card px-1.5 text-[12px] text-foreground">
-                  {LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
-              </label>
+          {/* the conversation: your words small and grey, his answers large, the newest at the bottom */}
+          <div className="w-full min-h-0 flex-1 overflow-y-auto px-5 [mask-image:linear-gradient(to_bottom,transparent,#000_56px)]"
+            aria-live="polite" id="assistantMessages" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+            <div className="mx-auto flex min-h-full max-w-[640px] flex-col justify-end gap-4 pt-14 pb-4">
+              {msgs.map((m, i) => (
+                <div key={m.id} className={cn("animate-siri-in", m.who === "you" ? "text-center" : "text-center",
+                  i < latest - 1 && "opacity-55 transition-opacity hover:opacity-100")}>
+                  {m.who === "you" ? (
+                    <p className="text-[15px] text-muted-foreground italic">&ldquo;{m.text}&rdquo;</p>
+                  ) : (
+                    <div className={cn("glass mx-auto inline-block max-w-full rounded-3xl px-6 py-4 text-left shadow-card",
+                      i === latest ? "text-[21px] leading-snug font-semibold tracking-[-0.015em]" : "text-[15px] leading-relaxed")}>
+                      <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                      {(m.question || m.needKey) && (
+                        <div className="mt-3 flex flex-wrap gap-2 text-sm font-normal tracking-normal">
+                          {m.question && <Button type="button" size="sm" variant="outline" onClick={() => google(m.question!)}><Search />Search on Google</Button>}
+                          {m.needKey && <Button type="button" size="sm" variant="outline"
+                            onClick={() => { showTab("settings"); scrollToId("assistantSettings"); setOpen(false); }}>Open Settings</Button>}
+                        </div>
+                      )}
+                      {!!m.results?.length && (
+                        <ul className="mt-3 grid gap-2 border-t border-border pt-3 text-[13px] font-normal tracking-normal sm:grid-cols-2" aria-label="Sources">
+                          {m.results.slice(0, 4).map((r) => (
+                            <li key={r.url} className="rounded-xl bg-card/70 p-2.5">
+                              <a href={r.url} target="_blank" rel="noopener noreferrer"
+                                className="inline-flex items-start gap-1 font-medium text-primary hover:underline">
+                                <span className="line-clamp-1">{r.title}</span><ExternalLink className="mt-1 size-3 shrink-0" /></a>
+                              <div className="text-[11.5px] text-muted-foreground">{r.site}</div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+              <div ref={bottom} />
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
-                <Switch checked={handsFree} id="assistantHandsFree"
-                  onCheckedChange={(on) => { setHandsFree(on); store("cm.assistant.handsfree", on); }} />
-                Keep talking (listen again after each answer)
-              </label>
-              {talking && (
-                <Button type="button" size="sm" variant="ghost" onClick={hush}>
-                  <Square />Stop talking</Button>
-              )}
-            </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              Chomu never sends an email without your click in a box on the screen. Web searches go to Tavily; Google opens in
-              your browser; when you talk, your voice goes to Microsoft's speech service.
-              {wakeOn ? " While \"Answer when I say Chomu\" is on, the microphone stays on while Carrier Mailer is open, so Microsoft's speech service hears what is said near it; only sentences with his name are used."
-                : " He is not listening for his name now: press the microphone to talk to him."}
-            </p>
-          </footer>
+          </div>
+
+          {/* the orb in the middle: press it to talk */}
+          <button type="button" id="assistantMic" onClick={toggleMic} aria-pressed={listening}
+            aria-label={listening ? "Stop listening" : "Talk: ask your question out loud"} title={listening ? "Stop listening" : "Talk"}
+            className="relative my-2 grid size-36 shrink-0 place-items-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+            <ChomuOrb phase={phase} beats={beats} size={230} className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+              <span className="grid size-20 place-items-center rounded-full bg-slate-950 text-white"><Mic className="size-7" /></span>
+            </ChomuOrb>
+          </button>
+          <p className="mb-3 h-5 text-[13px] font-medium text-muted-foreground">
+            {listening ? "Listening… speak now" : busy ? "Thinking…" : talking ? "Speaking" : "Tap the orb to talk, or type below"}
+            {talking && <button type="button" onClick={hush} className="ml-2 text-primary hover:underline">Stop</button>}
+          </p>
+
+          {/* a Spotlight-style box to type in */}
+          <form onSubmit={submit} className="glass flex w-[min(640px,calc(100vw-2rem))] items-center gap-2 rounded-2xl py-2 pr-2 pl-4 shadow-[0_8px_32px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.08)]">
+            <Sparkles className="size-5 shrink-0 text-primary" />
+            <Input ref={box} id="assistantInput" value={text} maxLength={300} disabled={listening}
+              placeholder={listening ? "Listening… speak now" : "Ask Chomu, or tell him what to do"}
+              aria-label="Your question" onChange={(e) => setText(e.target.value)}
+              className="h-10 border-0 bg-transparent text-[16px] shadow-none focus-visible:ring-0 dark:bg-transparent" />
+            <Button type="submit" size="icon" className="rounded-full" aria-label="Ask" disabled={busy || !text.trim() || listening}><ArrowUp /></Button>
+          </form>
+
+          <div className="flex w-[min(640px,calc(100vw-2rem))] flex-wrap items-center justify-center gap-x-5 gap-y-2 py-3 text-[12px] text-muted-foreground">
+            <label className="flex items-center gap-2 font-medium text-foreground/80">
+              <Switch checked={wakeOn} id="assistantWake" onCheckedChange={switchWake} />
+              Answer when I say "Chomu"
+            </label>
+            <label className="flex items-center gap-2">
+              <Switch checked={handsFree} id="assistantHandsFree"
+                onCheckedChange={(on) => { setHandsFree(on); store("cm.assistant.handsfree", on); }} />
+              Keep talking
+            </label>
+            <label className="flex items-center gap-1.5">
+              Language
+              <select id="assistantLang" value={lang} aria-label="Chomu's language: what he listens for and speaks"
+                title={LANGS.find((l) => l.id === lang)?.hint}
+                onChange={(e) => { const l = e.target.value as Lang; changeLang(l); hush(); tell(LANG_SET[l]); }}
+                className="h-7 rounded-lg border-0 bg-secondary px-2 text-[12px] text-foreground">
+                {LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </label>
+          </div>
+          <p className="mb-4 max-w-[640px] px-5 text-center text-[11px] leading-snug text-muted-foreground/80">
+            Chomu never sends an email without your click in a box on the screen. Questions go to free web search engines,
+            and his AI runs on this laptop. When you talk, your voice goes to Microsoft's speech service
+            {wakeOn ? "; while he listens for his name, only sentences with \u201cChomu\u201d are used." : "."}
+          </p>
         </section>
       )}
     </>
