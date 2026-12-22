@@ -14,7 +14,8 @@ import { getPending, runChomu, type ChomuAction } from "../lib/chomu";
 import { getLang, HELLO_IN, LANGS, letterCount, onLangChange, pressIt, SAID_NO, SAID_YES, setLang, tr, YES, type Lang } from "../lib/lang";
 import type { AskReply, BadEmails, Jobs, Lane, SearchResult } from "../lib/types";
 import { ask as confirm, openBox, sayNo } from "./confirm";
-import { canListen, listen, speak, startWake, stopSpeaking, stopWake } from "../lib/voice";
+import { canListen, listen, setVoiceGate, speak, startWake, stopSpeaking, stopWake } from "../lib/voice";
+import { isOwner, onVoiceIdChange, startTap, stopTap, voiceIdStatus } from "../lib/voiceprint";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
@@ -301,6 +302,20 @@ export default function Assistant() {
     });
     return () => stopWake();
   }, [wakeOn, lang, toast]); // a new language: listen again, in that language
+  // Voice ID: while he listens for his name and has learned your voice, the microphone's last seconds are kept so he
+  // can check it was you (Settings > Chomu > Voice ID)
+  const [voiceOnly, setVoiceOnly] = useState(false);
+  useEffect(() => {
+    const check = () => voiceIdStatus().then((v) => setVoiceOnly(v.on && v.model && !v.missing), () => setVoiceOnly(false));
+    check();
+    return onVoiceIdChange(check);
+  }, []);
+  useEffect(() => {
+    if (!wakeOn || !voiceOnly) return;
+    let live = true;
+    startTap().then((ok) => { if (live && ok) setVoiceGate(() => isOwner()); });
+    return () => { live = false; setVoiceGate(null); stopTap(); };
+  }, [wakeOn, voiceOnly]);
   const switchWake = (on: boolean) => {
     setWakeOn(on);
     store("cm.assistant.wake", on);

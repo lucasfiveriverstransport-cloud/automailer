@@ -11,6 +11,7 @@ import { browserVoices, canListen, chomuVoice, getHindiSound, getHindiVoiceChoic
   listen, onVoicesChanged, setHindiSound, setHindiVoiceChoice, setVoiceChoice, speak, voiceLabel, type HindiSound } from "../lib/voice";
 import { findWake, forgetNames, learnedNames, learnName } from "../lib/wake";
 import { BusyButton, Field, Hint, More, Panel, Prose } from "./shared";
+import VoiceIdSettings from "./VoiceIdSettings";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
@@ -109,7 +110,7 @@ export default function AssistantSettings() {
           {canListen() && <TeachName />}
         </div>
       </div>
-
+      {canListen() && <VoiceIdSettings />}
 
       <div className="mt-5 space-y-3 border-t pt-4">
         <More title="How do I get the free Tavily key? (about 2 minutes)">
@@ -129,6 +130,7 @@ export default function AssistantSettings() {
               <li>Chomu can set up a send and pause one, but no email goes out on his word alone: sending, continuing, stopping, a test email and the do-not-email list each show a box on the screen, and only your click does it.</li>
               <li>Chomu is always on: while Carrier Mailer is open, the microphone stays on and Microsoft's speech service hears what is said near it, so he can hear his name (only sentences with his name are used). Turn off "Answer when I say Chomu" in his window to stop that.</li>
               <li>Small talk ("how are you?") is answered by Chomu himself, on this computer. A company question goes to Tavily (if its free key is saved); Google opens only when you ask him to search ("search ABC Trucking"), always in English. When you talk, your voice goes to Microsoft's speech service to be turned into words. Chomu's own voice is made by Edge.</li>
+              <li>Voice ID keeps a voiceprint of you (256 numbers, not a recording) on this computer, outside the Carrier Mailer folder. To check it was you, the last few seconds of sound are compared with it here, on this computer: nothing is uploaded. While it is on, the microphone's last 10 seconds are held in memory only. "Forget my voice" deletes the voiceprint.</li>
               <li>Your carrier and customer lists never leave this computer, unless you say an address or name in a question yourself.</li>
             </ul>
           </Prose>

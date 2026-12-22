@@ -25,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import assistant  # noqa: E402
+import voice_id  # noqa: E402
 import customer_link  # noqa: E402
 import customers  # noqa: E402
 import extract_emails  # noqa: E402
@@ -1188,6 +1189,36 @@ def api_assistant_keys(h, q, b):
     return {"assistant": assistant.save_keys({k: b[k] for k in assistant.SERVICES if k in b})}
 
 
+def _voice(fn, *args):
+    try:
+        return {"voice_id": fn(*args)}
+    except voice_id.VoiceIdError as e:
+        raise mailer.UserError(str(e)) from None
+
+
+def api_voice_status(h, q, b):
+    return {"voice_id": voice_id.status()}
+
+
+def api_voice_enroll(h, q, b):
+    clips = b.get("clips")
+    if not isinstance(clips, list) or not all(isinstance(c, str) for c in clips) or len(clips) > 5:
+        raise mailer.UserError("Bad request")
+    return _voice(voice_id.enroll, clips)
+
+
+def api_voice_check(h, q, b):
+    return voice_id.check(b.get("clip") if isinstance(b.get("clip"), str) else "")
+
+
+def api_voice_forget(h, q, b):
+    return _voice(voice_id.forget)
+
+
+def api_voice_on(h, q, b):
+    return _voice(voice_id.set_on, b.get("on") is True)
+
+
 ROUTES = {
     ("GET", "/api/state"): api_state,
     ("GET", "/api/services"): api_services,
@@ -1240,6 +1271,11 @@ ROUTES = {
     ("POST", "/api/assistant/ask"): api_assistant_ask,
     ("POST", "/api/assistant/keys"): api_assistant_keys,
     ("POST", "/api/assistant/google"): api_assistant_google,
+    ("GET", "/api/voiceid"): api_voice_status,
+    ("POST", "/api/voiceid/enroll"): api_voice_enroll,
+    ("POST", "/api/voiceid/check"): api_voice_check,
+    ("POST", "/api/voiceid/forget"): api_voice_forget,
+    ("POST", "/api/voiceid/on"): api_voice_on,
 }
 
 

@@ -183,7 +183,10 @@ export function listen(onText: (words: string) => void, onEnd: (said: string, pr
 // Only while you switched on "Answer when I say Chomu": the microphone stays on and Edge's speech service writes
 // down what it hears; everything without his name is thrown away at once, here in the page. Paused while Chomu
 // talks or listens to a question.
-interface WakeHandler { onWake: (rest: string) => void; onProblem: (problem: string) => void }
+interface WakeHandler { onWake: (rest: string) => void; onProblem: (problem: string) => void; onIgnored?: () => void }
+// Voice ID (voiceprint.ts): when set, asked whether it was your voice before he answers to his name
+let voiceGate: (() => Promise<boolean>) | null = null;
+export const setVoiceGate = (gate: (() => Promise<boolean>) | null) => { voiceGate = gate; };
 let wake: WakeHandler | null = null;
 let wakeRec: Recognition | null = null;
 let paused = 0;
@@ -210,6 +213,9 @@ function dropWakeRec() {
   r.onresult = r.onerror = r.onend = null;
   try { r.abort(); } catch { /* already stopped */ }
 }
+/** Stop listening for his name for a while (learning your voice): each hold needs a release */
+export const holdWake = () => pauseWake();
+export const releaseWake = () => resumeWake();
 function pauseWake() { paused++; clearTimeout(restartTimer); dropWakeRec(); }
 function resumeWake() { paused = Math.max(0, paused - 1); if (!paused) scheduleWake(700); }
 function scheduleWake(ms: number) {
@@ -238,7 +244,9 @@ function runWake() {
         const h = wake;
         dropWakeRec();
         scheduleWake(1500); // if nothing follows (no reply to speak, no question to hear), keep waiting for his name
-        h.onWake(hit.rest);
+        if (!voiceGate) { h.onWake(hit.rest); return; }
+        // Voice ID: only your voice wakes him; the TV and other people are ignored without a word
+        voiceGate().then((yours) => { if (wake !== h) return; if (yours) h.onWake(hit.rest); else h.onIgnored?.(); });
         return;
       }
     }

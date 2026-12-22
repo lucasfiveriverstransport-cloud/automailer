@@ -57,6 +57,7 @@ version for people who prefer typing.
 | `chomu_lang.py` | Chomu in Hindi and Punjabi: understands both (and Hinglish) and translates his replies |
 | `chomu_details.py` | Shipment details said out loud ("delivery Atlanta Georgia 30336, 40 high cube") turned into what goes in each box |
 | `chomu_chat.py` | Chomu's small talk ("how are you?", jokes, the time), answered by him on this computer, free |
+| `voice_id.py` | Voice ID: Chomu answers only your voice when you say his name (learn it in Settings > Chomu). Free, on this computer; adapted from OpenUltron (Apache 2.0), voice model WeSpeaker ResNet34 (CC BY 4.0, 26.5 MB, downloaded once, fingerprint checked). Needs `pip install onnxruntime` |
 | `extract_emails.py` | Reads the carrier spreadsheet and writes the two CSV files below |
 | `customers.py` | Reads customer spreadsheets (any layout) into `customer_emails.csv` |
 | `customer_emails.csv` | The customer list: group, email, contact name, company, city |

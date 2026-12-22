@@ -36,6 +36,7 @@ import extract_emails  # noqa: E402
 import gmail_api  # noqa: E402
 import mailer  # noqa: E402
 import outlook_graph  # noqa: E402
+import voice_id  # noqa: E402
 import web_app  # noqa: E402
 
 # nothing below may run unless every file it can touch is in the temporary folder
@@ -47,6 +48,9 @@ assert assistant.KEYS_FILE.parent == TMP
 OPENED = []  # Google pages Chomu would have opened: no browser window opens during the tests
 assistant.open_url = OPENED.append
 gmail_api.GOOGLE_TOKEN_FILE = TMP / "google_token.json"
+voice_id.DIR = TMP / "voiceid"  # never the real voiceprint or model
+voice_id.MODEL, voice_id.PRINT, voice_id.SETTINGS = voice_id.DIR / "model.onnx", voice_id.DIR / "owner.npy", voice_id.DIR / "settings.json"
+assert voice_id.PRINT.parent.parent == TMP
 
 
 class FakeMailbox:
@@ -964,6 +968,94 @@ class Assistant(Base):
         state = web_app.api_state(None, {}, None)
         self.assertEqual(state["assistant"]["tavily"], {"saved": True, "end": "1234"})
         self.assertNotIn("abcdefghijklmnop", json.dumps(state))
+
+
+class VoiceId(unittest.TestCase):
+    """Voice ID with a pretend voice model: each "voice" is a fixed direction, so who is speaking is known."""
+    setUpClass = classmethod(Page.setUpClass.__func__)
+    tearDownClass = classmethod(Page.tearDownClass.__func__)
+    ask = Page.ask
+    @staticmethod
+    def clip(voice, seconds=2.0):
+        import base64
+        import numpy as np
+        t = np.arange(int(16000 * seconds)) / 16000
+        a = 0.3 * np.sin(2 * np.pi * (180 if voice == "me" else 330) * t)  # the pitch stands for the voice
+        return base64.b64encode((a * 32767).astype("<i2").tobytes()).decode()
+
+    def setUp(self):
+        import numpy as np
+        shutil.rmtree(voice_id.DIR, ignore_errors=True)
+        voice_id.last.clear()
+        voice_id._owner.cache_clear()
+        self.real = voice_id.embed, voice_id.ensure_model
+
+        def embed(audio):  # "me" and "tv" come out nearly at right angles, like two different people
+            f = np.abs(np.fft.rfft(audio))
+            v = np.array([1.0, 0.1]) if f.argmax() * 16000 / len(audio) < 250 else np.array([0.1, 1.0])
+            return v / np.linalg.norm(v)
+
+        def ensure_model(opener=None):
+            voice_id.DIR.mkdir(parents=True, exist_ok=True)
+            voice_id.MODEL.write_bytes(b"pretend")
+        voice_id.embed, voice_id.ensure_model = embed, ensure_model
+
+    def tearDown(self):
+        voice_id.embed, voice_id.ensure_model = self.real
+        shutil.rmtree(voice_id.DIR, ignore_errors=True)
+
+    def test_everyone_is_heard_until_the_voice_is_learned(self):
+        self.assertEqual(self.ask("/api/voiceid/check", {"clip": self.clip("tv")})[1]["owner"], True)
+        st = self.ask("/api/voiceid")[1]["voice_id"]
+        self.assertFalse(st["learned"])
+        self.assertFalse(st["on"])
+
+    def test_only_my_voice_wakes_him_once_learned(self):
+        status, out = self.ask("/api/voiceid/enroll", {"clips": [self.clip("me")] * 3})
+        self.assertEqual(status, 200, out)
+        self.assertTrue(out["voice_id"]["on"])
+        self.assertTrue(self.ask("/api/voiceid/check", {"clip": self.clip("me")})[1]["owner"])
+        self.assertFalse(self.ask("/api/voiceid/check", {"clip": self.clip("tv")})[1]["owner"])
+        self.assertTrue(self.ask("/api/voiceid/check", {"clip": self.clip("tv", 0.4)})[1]["owner"], "too short to tell: let through")
+        self.assertEqual(self.ask("/api/voiceid")[1]["voice_id"]["last"]["owner"], True)
+        self.ask("/api/voiceid/on", {"on": False})  # switched off: everyone again, the voice stays learned
+        self.assertTrue(self.ask("/api/voiceid/check", {"clip": self.clip("tv")})[1]["owner"])
+        self.assertTrue(self.ask("/api/voiceid")[1]["voice_id"]["learned"])
+        self.ask("/api/voiceid/on", {"on": True})
+        self.ask("/api/voiceid/forget", {})
+        self.assertTrue(self.ask("/api/voiceid/check", {"clip": self.clip("tv")})[1]["owner"])
+        self.assertFalse(voice_id.PRINT.exists())
+
+    def test_he_never_goes_deaf(self):
+        self.ask("/api/voiceid/enroll", {"clips": [self.clip("me")] * 3})
+        voice_id.embed = lambda audio: 1 / 0  # a broken model
+        self.assertTrue(self.ask("/api/voiceid/check", {"clip": self.clip("tv")})[1]["owner"])
+        self.assertTrue(self.ask("/api/voiceid/check", {"clip": "not sound!"})[1]["owner"])
+        self.assertTrue(self.ask("/api/voiceid/check", {})[1]["owner"])
+
+    def test_learning_needs_real_speech(self):
+        status, out = self.ask("/api/voiceid/enroll", {"clips": [self.clip("me", 0.3)] * 3})
+        self.assertEqual(status, 400)
+        self.assertIn("couldn't hear you", out["error"])
+        self.assertEqual(self.ask("/api/voiceid/enroll", {"clips": "x"})[0], 400)
+        self.assertFalse(voice_id.PRINT.exists())
+
+    def test_a_wrong_model_download_is_refused(self):
+        import io
+        voice_id.ensure_model = self.real[1]
+
+        class Reply(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): self.close()
+        with self.assertRaises(voice_id.VoiceIdError):
+            voice_id.ensure_model(opener=lambda url, timeout: Reply(b"not the real model"))
+        self.assertFalse(voice_id.MODEL.exists())
+        self.assertFalse(voice_id.MODEL.with_suffix(".part").exists())
+
+    def test_reading_lines_are_not_commands(self):
+        for line in voice_id.LINES:
+            r = assistant.answer(line.split(",", 1)[1], Facts())
+            self.assertNotEqual(r.get("kind"), "do", line)
 
 
 def tearDownModule():
