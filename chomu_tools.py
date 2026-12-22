@@ -148,8 +148,47 @@ def _real_url(href):
 
 
 def search(query, most=5, timeout=15):
-    """[{"title", "url", "site", "text"}] from DuckDuckGo, for an English query."""
+    """[{"title", "url", "site", "text"}] from DuckDuckGo, for an English query. When DuckDuckGo blocks us,
+    the free ddgs package (if installed) tries other free search engines, as OpenUltron does."""
     q = scrub(" ".join(str(query).split()))[:300]
+    try:
+        found = _ddg_html(q, most, timeout)
+        if found:
+            return found
+    except SearchError:
+        if not _ddgs_ready():
+            raise
+    if not _ddgs_ready():
+        return []
+    return _ddgs(q, most, timeout)
+
+
+def _ddgs_ready():
+    try:
+        import ddgs  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _ddgs(q, most, timeout):
+    from ddgs import DDGS
+    try:
+        rows = DDGS(timeout=timeout).text(q, max_results=most) or []
+    except Exception:
+        raise SearchError("The web search is busy. Try again in a minute.") from None
+    results = []
+    for row in rows[:most]:
+        url = str(row.get("href") or row.get("url") or "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        site = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
+        results.append({"title": scrub(_plain(str(row.get("title") or ""), 160)) or site, "url": url, "site": site,
+                        "text": scrub(_plain(str(row.get("body") or ""), 400))})
+    return results
+
+
+def _ddg_html(q, most, timeout):
     req = urllib.request.Request(DDG_URL + urllib.parse.quote_plus(q), headers={
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36",
         "Accept-Language": "en-US,en;q=0.8"})

@@ -59,6 +59,9 @@ PRESSED = []
 assistant.press_media = lambda action, level=None: PRESSED.append((action, level)) or f"pressed {action}"
 
 
+REAL_SEARCH = chomu_tools.search
+
+
 def _no_web(*a, **k):
     raise chomu_tools.SearchError("no web in the tests")
 
@@ -1183,6 +1186,30 @@ class Tools(unittest.TestCase):
         with unittest.mock.patch.object(assistant, "open_url") as opened:
             self.assertEqual(assistant.answer("search ABC Trucking", Facts())["kind"], "google")
             opened.assert_called_once()
+
+    def test_when_duckduckgo_blocks_the_ddgs_package_answers(self):
+        import sys
+        import types
+        real = REAL_SEARCH
+        fake = types.ModuleType("ddgs")
+
+        class DDGS:
+            def __init__(self, timeout=None):
+                pass
+
+            def text(self, q, max_results=5):
+                return [{"title": "Maersk - Wikipedia", "href": "https://en.wikipedia.org/wiki/Maersk",
+                         "body": "Owned by A.P. Moller Holding. Card 4111 1111 1111 1111."}]
+
+        fake.DDGS = DDGS
+        with unittest.mock.patch.dict(sys.modules, {"ddgs": fake}), \
+                unittest.mock.patch.object(chomu_tools, "_ddg_html", side_effect=chomu_tools.SearchError("busy")):
+            got = real("who owns Maersk")
+        self.assertEqual(got, [{"title": "Maersk - Wikipedia", "url": "https://en.wikipedia.org/wiki/Maersk",
+                                "site": "en.wikipedia.org", "text": "Owned by A.P. Moller Holding. Card [card number hidden]."}])
+        with unittest.mock.patch.dict(sys.modules, {"ddgs": None}), \
+                unittest.mock.patch.object(chomu_tools, "_ddg_html", side_effect=chomu_tools.SearchError("busy")):
+            self.assertRaises(chomu_tools.SearchError, real, "who owns Maersk")  # not installed: his old answer
 
     def test_the_log_writes_down_what_he_did_with_secrets_hidden(self):
         page = web_app.api_assistant_ask(None, {}, {"text": "pause the send", "lang": "en"})
