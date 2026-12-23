@@ -594,8 +594,7 @@ def _answer(q, facts, last, spoken):
     if spoken and (YES_RE.match(low) or CANCEL_RE.match(low)):  # "yes", "no", "okay": nothing to look up
         return {"say": "Sorry, I didn't get that. Ask about a company, or say \"help\" to hear what I can do.",
                 "kind": "chat"}
-    return _not_understood(plain, spoken and len(words) < 3 and not LOOKUP_RE.search(low),
-                           question=bool(LOOKUP_RE.search(low)) or q.rstrip().endswith("?"))
+    return _not_understood(plain, spoken and len(words) < 3 and not LOOKUP_RE.search(low), question=_web_question(q, low))
 
 
 SEARCH_OFFER = "I don't know that one myself. Say \"search it\" and I'll open Google for it, in English."
@@ -645,6 +644,24 @@ def _tools(plain, low):
         return {"say": f"Okay! I'll remind you to {what} {chomu_tools.spoken_time(when)}. Keep Carrier Mailer open, "
                        "and I'll say it out loud.", "kind": "chat", "by": "reminders"}
     return None
+
+
+# a question for the web: about the world (a company, a word, a place), not about you, your sends or Chomu. Anything
+# else goes straight to his AI, which answers in 2-3 seconds; a web search can take up to 6.
+WEB_Q_RE = re.compile(r"^(?:who|whose|what|what's|whats|where|when|which|why|how|is|are|does|do|can|could|tell me|find|"
+                      r"look up|info)\b", re.I)
+ABOUT_US_RE = re.compile(r"\b(?:my|our|me|i|i'm|im|we|us|you|your|yours|send|sending|sent|emails?|customers?|carriers?|"
+                         r"chomu|reminders?|today)\b", re.I)
+INDIC_RE = re.compile(r"[\u0900-\u0a7f]")
+
+
+def _web_question(q, low):
+    if INDIC_RE.search(q):  # Hindi and Punjabi: a web question only when it says so with a question mark
+        return q.rstrip().endswith("?") and not ABOUT_US_RE.search(english(q))
+    if ABOUT_US_RE.search(low):
+        return bool(re.search(r"\b(?:who owns|owner|ceo|founder|headquarter\w*|mc number|dot number)\b", low))
+    return bool(WEB_Q_RE.search(low) or FACT_RE.search(low) or q.rstrip().endswith("?")
+                or re.search(r"\b(?:inc|llc|ltd|corp|logistics|trucking|transport|freight|lines|express)\b", low))
 
 
 def _not_understood(plain, chatter=False, question=False):
@@ -702,13 +719,14 @@ def _ddg_look_up(plain):
     if not _search_rate.take():
         return offer
     results = []
-    for attempt in range(2):  # the free search engines answer unevenly: one more try after a short wait
+    for attempt in range(2):  # the free search engines answer unevenly: one more try after a quick refusal
+        started = time.monotonic()
         try:
             results = [r for r in chomu_tools.search(topic) if _safe_url(r["url"])]
         except (chomu_tools.SearchError, OSError, ValueError):  # offline, or busy: the AI or Google can still help
             results = []
-        if results or not _search_rate.take():
-            break
+        if results or time.monotonic() - started > 3 or not _search_rate.take():
+            break  # found, or it timed out (trying again would only make you wait longer)
         time.sleep(0.5)
     if not results:
         return offer

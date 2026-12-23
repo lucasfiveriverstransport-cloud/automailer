@@ -1243,6 +1243,15 @@ class Tools(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(r["say"], "Here's what I found on maersk.com: FTL stands for full truckload. One shipper fills the truck.")
 
+    def test_only_questions_about_the_world_go_to_the_web(self):
+        w = lambda q: assistant._web_question(q, q.lower())  # noqa: E731
+        for q in ("who owns Maersk", "what is a bill of lading", "how far is Houston from Dallas", "ABC Trucking LLC",
+                  "who is the CEO of my carrier ABC Trucking"):
+            self.assertTrue(w(q), q)
+        for q in ("how far did my customer emails get", "I had a long day", "who are you", "what is my customers email count",
+                  "मेरा दिन बहुत खराब था", "how many emails went out today"):
+            self.assertFalse(w(q), q)
+
     def test_the_log_writes_down_what_he_did_with_secrets_hidden(self):
         page = web_app.api_assistant_ask(None, {}, {"text": "pause the send", "lang": "en"})
         self.assertEqual(page["action"]["do"], "pause")

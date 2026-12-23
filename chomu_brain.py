@@ -22,7 +22,9 @@ import urllib.request
 
 OLLAMA = "http://127.0.0.1:11434"
 # small free models that run on a laptop without a graphics card, best first
-OLLAMA_MODELS = ("qwen3.5:2b", "qwen3.5:4b", "qwen3:4b", "qwen3:1.7b", "gemma3:4b", "llama3.2:3b", "gemma3:1b")
+# qwen3:1.7b first: Ollama remembers his instructions between questions with it (qwen3.5's design can't), so on this
+# laptop a chat takes about 2.5 s instead of 16 s, with the same commands understood
+OLLAMA_MODELS = ("qwen3:1.7b", "qwen3.5:2b", "qwen3.5:4b", "qwen3:4b", "gemma3:4b", "llama3.2:3b", "gemma3:1b")
 # Checked 2026-12-21 (OpenUltron's list). Free models only: they are tried in this order.
 CLOUDS = {
     "nvidia": {"name": "NVIDIA", "url": "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -154,7 +156,8 @@ COMMANDS = ("send the rate request to carriers in <port> | send the <template> t
 EXAMPLES = (
     'get prices from the truckers in Houston -> {"command": "send the rate request to carriers in Houston", "reply": "Okay!"}\n'
     'hold everything -> {"command": "pause the send", "reply": "Okay!"}\n'
-    'the trucks were late again -> {"command": "", "reply": "Oh no, late trucks are the worst! Was the customer upset?"}\n'
+    'how far did my China send get -> {"command": "how is the send going", "reply": "Okay!"}\n'
+    'the trucks were late again -> {"command": "", "reply": "Oh no, that\'s frustrating! What happened?"}\n'
     'what is a TWIC card -> {"command": "", "reply": "It\'s the ID truck drivers need to get into US ports."}')
 FORMAT = {"type": "object", "properties": {"command": {"type": "string"}, "reply": {"type": "string"}},
           "required": ["command", "reply"]}
@@ -200,6 +203,14 @@ def _parse(text):
             if isinstance(cmd, str) and cmd.strip() and "<" not in cmd:
                 return "do", cmd.strip().strip('"')[:300]
             return "say", _say(obj.get("reply") if isinstance(obj.get("reply"), str) else "")
+    if text.startswith("{"):  # cut off before the end (a long reply): take what is there
+        c = re.search(r'"command"\s*:\s*"([^"]+)"', text)
+        if c and "<" not in c.group(1):
+            return "do", c.group(1).strip()[:300]
+        rp = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)', text)
+        if rp:
+            words = rp.group(1).replace('\\"', '"')
+            return "say", _say(words[:max(words.rfind("."), words.rfind("?"), words.rfind("!"), words.rfind("।")) + 1] or words)
     m = DO_RE.search(text)
     if m:
         return "do", m.group(1).strip().strip('"').strip()[:300]
@@ -240,7 +251,9 @@ def ask(question, history, lang, app, keys, web=None):
     problem = "The AI didn't answer."
     for label, url, headers, extra, local in tried:
         try:
-            text = _ollama(msgs, extra["model"], 80 if web else None) if local else _post(
+            # Hindi and Punjabi letters take more room than English words: more space, so no reply is cut off
+            most = (140 if lang in ("hi", "pa") else 80) if web else (220 if lang in ("hi", "pa") else None)
+            text = _ollama(msgs, extra["model"], most) if local else _post(
                 url, {"messages": msgs, "temperature": 0.6, "max_tokens": 300, "stream": False, **extra}, headers,
                 CLOUD_TIMEOUT)["choices"][0]["message"].get("content") or ""
         except urllib.error.HTTPError as e:
