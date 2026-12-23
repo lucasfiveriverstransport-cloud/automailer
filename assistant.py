@@ -704,7 +704,7 @@ def _ddg_look_up(plain):
             results = []
         if results or not _search_rate.take():
             break
-        time.sleep(1.5)
+        time.sleep(0.5)
     if not results:
         return offer
     first = results[0]

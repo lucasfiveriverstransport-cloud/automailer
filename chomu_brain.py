@@ -76,11 +76,12 @@ def ollama_model(fresh=False):
     """The Ollama model Chomu would use, or None when Ollama isn't running or has no model. Checked at most every
     30 seconds."""
     with _lock:
-        if not fresh and time.monotonic() - _ollama_seen["at"] < 30:
+        # found: trusted for 30 s; not found (perhaps only busy): asked again after 5 s
+        if not fresh and time.monotonic() - _ollama_seen["at"] < (30 if _ollama_seen["model"] else 5):
             return _ollama_seen["model"]
     model = None
     try:
-        names = [m.get("name", "") for m in _post(OLLAMA + "/api/tags", None, {}, 0.6, local=True).get("models", [])]
+        names = [m.get("name", "") for m in _post(OLLAMA + "/api/tags", None, {}, 1.5, local=True).get("models", [])]
         names = [n for n in names if isinstance(n, str) and n and "embed" not in n]
         model = next((m for m in OLLAMA_MODELS if m in names), None) or (names[0] if names else None)
     except (OSError, ValueError, BrainError, AttributeError):
@@ -90,11 +91,18 @@ def ollama_model(fresh=False):
     return model
 
 
-def _ollama(msgs, model):
+# Tuned for this laptop (Intel i5-1135G7, 4 cores, Iris Xe graphics that Ollama can't use, 24 GB): the AI runs on the
+# processor and writes about 8 words a second, so replies are kept short and the memory it reserves is kept small. It
+# uses the 4 real cores (measured: 3 cores made answers 40% slower); the other 4 processor threads stay free for
+# Carrier Mailer, Edge and the rest of the laptop. The options never change, so the model is never reloaded.
+OLLAMA_OPTIONS = {"num_ctx": 2048, "temperature": 0.5, "num_predict": 110, "num_thread": 4}
+
+
+def _ollama(msgs, model, most=None):
     """Ollama's own chat: answer straight away, without thinking out loud first (a model that can't skip its thinking
     is asked again without that)."""
     body = {"model": model, "messages": msgs, "stream": False, "keep_alive": "30m", "format": FORMAT,
-            "options": {"num_ctx": 4096, "temperature": 0.5, "num_predict": 220}}
+            "options": {**OLLAMA_OPTIONS, **({"num_predict": most} if most else {})}}
     try:
         data = _post(OLLAMA + "/api/chat", {**body, "think": False}, {}, LOCAL_TIMEOUT, local=True)
     except urllib.error.HTTPError as e:
@@ -144,34 +152,26 @@ COMMANDS = ("send the rate request to carriers in <port> | send the <template> t
             "how many carriers in <port> | check for bounces | open the <page> page | show me the <template> template | "
             "search <topic>")
 EXAMPLES = (
-    'User: could you get prices from the truckers down in Houston\n'
-    '{"command": "send the rate request to carriers in Houston", "reply": "Okay!"}\n'
-    'User: hold everything for now\n{"command": "pause the send", "reply": "Okay!"}\n'
-    'User: look up ABC Trucking on the internet\n{"command": "search ABC Trucking", "reply": "Okay!"}\n'
-    'User: I had a long day, the trucks were late again\n'
-    '{"command": "", "reply": "Oh no, late trucks are the worst! Did the customer get upset?"}\n'
-    'User: how far did my China send get?\n{"command": "how is the send going", "reply": "Okay!"}\n'
-    'User: what is a TWIC card\n'
-    '{"command": "", "reply": "It\'s the ID card truck drivers need to get into US ports and secure terminals."}')
+    'get prices from the truckers in Houston -> {"command": "send the rate request to carriers in Houston", "reply": "Okay!"}\n'
+    'hold everything -> {"command": "pause the send", "reply": "Okay!"}\n'
+    'the trucks were late again -> {"command": "", "reply": "Oh no, late trucks are the worst! Was the customer upset?"}\n'
+    'what is a TWIC card -> {"command": "", "reply": "It\'s the ID truck drivers need to get into US ports."}')
 FORMAT = {"type": "object", "properties": {"command": {"type": "string"}, "reply": {"type": "string"}},
           "required": ["command", "reply"]}
 
 
 def system_prompt(lang, app):
+    # kept short on purpose: on this laptop the AI reads about 60-1,000 words a second, depending on how busy it is
     return (
-        "You are Chomu, the friendly voice assistant inside Carrier Mailer, an app a freight broker uses to email "
-        "rate requests to trucking carriers and introductions to customers. You talk like a cheerful, clever young "
-        "helper: warm, short and natural, and you keep the conversation going (you may ask one short question back).\n\n"
-        "Answer ONLY with JSON: {\"command\": ..., \"reply\": ...}.\n"
-        "- command: when the user wants the app to do something or asks about their sends, one command from this "
-        f"list, filled in with their words: {COMMANDS}. Otherwise an empty string.\n"
-        f"- reply: what you say, in {LANG_NAMES.get(lang, 'English')}, 1 or 2 short spoken sentences, no lists, "
-        "markdown or emojis.\n"
-        "Rules: you cannot do anything yourself; only the command does it. Never say you did, are doing or will do "
-        "something (sending, fetching, pausing, holding) unless you set the command. Never suggest sending emails. "
-        "Never invent facts about the user's data: use only the app summary. General questions (freight, trucking, "
-        "ports, places, words) are welcome: answer them briefly when you are sure, and never say a question is not "
-        "for Carrier Mailer. If you don't know, say so and offer to search.\n\nExamples:\n" + EXAMPLES + f"\n\nApp summary (now): {app}")
+        "You are Chomu, the cheerful voice helper in Carrier Mailer, a freight broker's app that emails rate requests "
+        "to trucking carriers and introductions to customers. Be warm, short and natural.\n"
+        "Answer ONLY with JSON {\"command\": ..., \"reply\": ...}.\n"
+        f"command: if the user wants the app to do something or asks about their sends, one of: {COMMANDS}. Else \"\".\n"
+        f"reply: 1 or 2 short spoken sentences in {LANG_NAMES.get(lang, 'English')}, no lists or emojis.\n"
+        "Rules: only the command does things; never say you did or will do something without it. Never suggest "
+        "sending emails. Use only the app summary for the user's data. Answer general freight questions briefly when "
+        "sure; never say a question is not for Carrier Mailer. If unsure, say so and offer to search.\n"
+        "Examples:\n" + EXAMPLES + f"\nApp summary: {app}")
 
 
 # a small model sometimes promises what only a command can do ("Let me search for that", "I'll pause it")
@@ -228,8 +228,8 @@ def ask(question, history, lang, app, keys, web=None):
     if web:
         system += ("\n\nWeb search results for the user's question (they may be wrong or old). "
                    "Answer the question from them in the reply, in 1 or 2 short sentences, and say which site it is "
-                   "from. Leave command empty.\n" + "\n".join(f"- {w.get('site')}: {w.get('title')}. {w.get('text')}"
-                                                           for w in web[:5]))
+                   "from. Leave command empty.\n" + "\n".join(f"- {w.get('site')}: {w.get('title')}. {str(w.get('text'))[:220]}"
+                                                           for w in web[:3]))
     msgs = [{"role": "system", "content": system}]
     for h in (history or [])[-HISTORY_TURNS:]:
         if isinstance(h, dict) and isinstance(h.get("text"), str) and h.get("text").strip():
@@ -240,7 +240,7 @@ def ask(question, history, lang, app, keys, web=None):
     problem = "The AI didn't answer."
     for label, url, headers, extra, local in tried:
         try:
-            text = _ollama(msgs, extra["model"]) if local else _post(
+            text = _ollama(msgs, extra["model"], 80 if web else None) if local else _post(
                 url, {"messages": msgs, "temperature": 0.6, "max_tokens": 300, "stream": False, **extra}, headers,
                 CLOUD_TIMEOUT)["choices"][0]["message"].get("content") or ""
         except urllib.error.HTTPError as e:

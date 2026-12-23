@@ -147,7 +147,7 @@ def _real_url(href):
     return href
 
 
-def search(query, most=5, timeout=15):
+def search(query, most=5, timeout=8):
     """[{"title", "url", "site", "text"}] from DuckDuckGo, for an English query. When DuckDuckGo blocks us,
     the free ddgs package (if installed) tries other free search engines, as OpenUltron does."""
     q = scrub(" ".join(str(query).split()))[:300]
