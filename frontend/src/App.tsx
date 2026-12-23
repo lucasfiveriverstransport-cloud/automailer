@@ -10,6 +10,7 @@ import SetupChecklist from "./components/SetupChecklist";
 import Sidebar from "./components/Sidebar";
 import { Button } from "./components/ui/button";
 import { Toaster } from "./components/ui/sonner";
+import { startTilt } from "./lib/tilt";
 import { TooltipProvider } from "./components/ui/tooltip";
 import SendPage from "./pages/SendPage";
 import CarrierListPage from "./pages/CarrierListPage";
@@ -116,6 +117,7 @@ export default function App() {
 
   // first load
   useEffect(() => { refresh().catch(() => {}); }, [refresh]);
+  useEffect(() => startTilt(), []);
   // keep the page up to date by itself: every few seconds while something is wrong, else once a minute (so "sent
   // today" starts again after midnight), and straight away when you come back to a page that was left open
   useEffect(() => {
@@ -199,6 +201,7 @@ export default function App() {
   return (
     <AppContext.Provider value={ctx}>
       <TooltipProvider delayDuration={250}>
+        <div className="scene" aria-hidden="true"><i /><i /><i /></div>
         <div className="flex min-h-screen max-md:flex-col">
           <Sidebar />
           <main className="min-w-0 flex-1 px-8 pt-7 pb-16 max-md:px-4">

@@ -137,7 +137,7 @@ export default function JobCard({ lane, job, onHide }: { lane: Lane; job: Job; o
 
   return (
     <section id={"jobCard-" + lane} data-state={state} aria-label={`Send to ${lane}`}
-      className="mb-6 overflow-hidden rounded-2xl border-0 bg-card shadow-card">
+      data-depth className="mb-6 overflow-hidden rounded-2xl border-0 bg-card shadow-card">
       <div className="px-5 pt-4.5 pb-5">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">

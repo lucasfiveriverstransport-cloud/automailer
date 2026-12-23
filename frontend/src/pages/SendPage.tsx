@@ -524,7 +524,7 @@ export default function SendPage() {
             </Panel>
           </div>
 
-          <aside className="rounded-xl border bg-card p-5 shadow-[0_1px_2px_rgb(15_23_42/0.04)] lg:sticky lg:top-7" aria-label="Your send">
+          <aside data-tilt className="relative rounded-2xl border-0 bg-card p-5 shadow-card lg:sticky lg:top-7" aria-label="Your send">
             <h2 className="mb-1 text-[15px] font-semibold tracking-[-0.01em]">Your send</h2>
             <Summary st={st} audience={audience} port={port} services={services} svcOn={svcOn} groups={groups} groupsOn={groupsOn}
               fuCampaign={fuCampaign} fuDays={fuDays} fuSkip={fuSkip} template={template} fields={fields} values={values}

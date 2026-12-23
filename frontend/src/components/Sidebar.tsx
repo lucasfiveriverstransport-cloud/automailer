@@ -1,3 +1,4 @@
+import type React from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { Building2, Ban, FileText, History, Monitor, Moon, Palette, Send, Settings, Sun, Truck, type LucideIcon } from "lucide-react";
@@ -7,6 +8,10 @@ import { setTheme, useDark, useTheme, type Theme } from "../lib/theme";
 import type { AppState, Job, TabName } from "../lib/types";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+
+// each page's icon sits on a glossy tile in its own colour
+const TILE: Record<TabName, string> = { send: "#007aff", history: "#ff9500", templates: "#af52de", list: "#34c759",
+  customers: "#5ac8fa", unsub: "#ff3b30", settings: "#8e8e93" };
 
 const MENU: [string, [TabName, string, LucideIcon][]][] = [
   ["Email", [["send", "Send emails", Send], ["history", "History", History], ["templates", "Templates & signature", FileText]]],
@@ -55,10 +60,10 @@ export default function Sidebar() {
             {group && <div className="mb-1 px-2.5 text-[11px] font-semibold text-muted-foreground/80 max-md:hidden">{group}</div>}
             {items.map(([name, text, Icon]) => (
               <button key={name} type="button" data-tab={name} aria-current={tab === name ? "page" : undefined} onClick={() => showTab(name)}
-                className={cn("group relative flex h-8 w-full items-center max-md:w-auto gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-medium outline-none",
+                className={cn("group relative flex h-9 w-full items-center max-md:w-auto gap-2.5 rounded-lg px-2 text-left text-[13.5px] font-medium outline-none",
                   "transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50",
                   tab === name ? "text-foreground max-md:bg-sidebar-active max-md:shadow-sm" : "text-foreground/70 hover:text-foreground")}>
-                <Icon className={cn("size-4 shrink-0 transition-colors", tab === name ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
+                <span className="tile shrink-0" style={{ "--tile": TILE[name] } as React.CSSProperties}><Icon /></span>
                 {text}
               </button>
             ))}
@@ -90,8 +95,8 @@ function SideJob({ job: j }: { job: Job }) {
   const done = j.sent + j.failed;
   const held = j.paused || !!j.waiting || !!j.resting;
   return (
-    <button type="button" title="Show this send" onClick={() => { showTab("send"); scrollToId("jobCard-" + j.lane); }}
-      className="w-full rounded-xl bg-card px-3 py-2.5 text-left shadow-card transition-colors outline-none hover:bg-card/80 focus-visible:ring-[3px] focus-visible:ring-ring/50">
+    <button type="button" data-tilt title="Show this send" onClick={() => { showTab("send"); scrollToId("jobCard-" + j.lane); }}
+      className="relative w-full rounded-xl bg-card px-3 py-2.5 text-left shadow-card transition-colors outline-none hover:bg-card/80 focus-visible:ring-[3px] focus-visible:ring-ring/50">
       <span className="mb-2 flex items-center gap-2 text-[13px]">
         <span className="relative flex size-2">
           {!held && <span className="absolute inset-0 animate-ping rounded-full bg-primary/60" />}

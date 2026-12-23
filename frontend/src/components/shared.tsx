@@ -63,7 +63,7 @@ export function PageHeader({ title, sub, children }: { title: string; sub: strin
 export function Panel({ title, sub, actions, children, className, flush = false, ...rest }:
   Omit<ComponentProps<"section">, "title"> & { title?: ReactNode; sub?: ReactNode; actions?: ReactNode; flush?: boolean }) {
   return (
-    <section className={cn("rounded-2xl border-0 bg-card shadow-card", className)} {...rest}>
+    <section data-depth className={cn("rounded-2xl border-0 bg-card shadow-card", className)} {...rest}>
       {title && (
         <div className={cn("flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-4.5", flush && "pb-3.5")}>
           <div className="min-w-0">
