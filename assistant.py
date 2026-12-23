@@ -332,7 +332,9 @@ def answer(text, facts, last="", spoken=False, lang="en", pending=None, history=
                 r = _not_understood(head, spoken and len(head.split()) < 2, question=True)
         else:
             r = _answer(head, facts, last, spoken)
-    if (r.get("fallback") or r.get("say") == SEARCH_OFFER) and not details:
+    if r.get("say") == SEARCH_OFFER and FACT_RE.search(q):
+        pass  # who owns / who runs / phone / address...: the web didn't answer, and a small AI would guess, so he says so
+    elif (r.get("fallback") or r.get("say") == SEARCH_OFFER) and not details:
         smart = _ask_brain(q, history, reply_lang, facts, last)
         if smart:
             return smart
@@ -398,6 +400,9 @@ def _ask_brain(q, history, lang, facts, last, web=None):
     return {"say": text, "kind": "chat", "lang": lang, "smart": True}
 
 
+# questions about a real company or person, where only the web may answer (the small AI invents owners and CEOs)
+FACT_RE = re.compile(r"\b(?:who|whose|whom|owner|owns|owned|ceo|founder|founded|president|headquarter\w*|address|phone|"
+                     r"email|website|revenue|mc number|dot number|located|based in)\b", re.I)
 ASKED_SEARCH_CMD_RE = re.compile(r"(?:google|search|look\s+up|look\s+for|find)\b", re.I)
 ASKED_SEARCH_RE = re.compile(r"\b(?:google|search|look (?:it |that |this )?up|look for|on the (?:internet|web)|online)\b"
                              r"|गूगल|सर्च|ढूंढ|ਗੂਗਲ|ਸਰਚ|ਲੱਭ", re.I)

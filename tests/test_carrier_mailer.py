@@ -1093,6 +1093,13 @@ class Brain(Base):
             self.ask("could you look that up on the internet for me please")
             opened.assert_called_once()
 
+    def test_when_the_web_fails_the_ai_does_not_guess_who_owns_a_company(self):
+        self.reply = "Maersk is owned by DaimlerChrysler."
+        r = self.ask("who owns Maersk")
+        self.assertNotIn("smart", r)
+        self.assertNotIn("DaimlerChrysler", r["say"])
+        self.assertEqual(self.asked, [])
+
     def test_a_brain_that_fails_leaves_his_old_answer(self):
         self.server.shutdown()
         self.server.server_close()
